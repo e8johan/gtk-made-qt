@@ -20,207 +20,373 @@
 
 class GtkQtItemModel;
 
+/* paths and models are in treemodel.cpp; the view knows models only
+ * through the GtkTreeModel interface */
 /* ======================================================================
- * Rows and stores
+ * Cell renderers: GTK's classes with their virtual functions. The stock
+ * renderers' properties hold the current cell's values; the view shows
+ * them with Qt's item painting, and they draw themselves (through Qt, onto
+ * the caller's cairo context) when a program's renderer renders them.
  * ====================================================================== */
-struct Row {
-  std::vector<GValue> values;
-  Row *parent = nullptr;
-  QList<Row *> children;
-  ~Row () { for (GValue &v : values) if (G_IS_VALUE (&v)) g_value_unset (&v); qDeleteAll (children); }
-  int index () const { return parent ? parent->children.indexOf (const_cast<Row *> (this)) : 0; }
-};
-
-struct SortFunc { GtkTreeIterCompareFunc func; gpointer data; GDestroyNotify destroy; };
-
-struct StoreData {
-  QVector<GType> types;
-  Row root;
-  gint stamp = g_random_int ();
-  QList<QPointer<GtkQtItemModel>> adapters;
-  int sort_column = GTK_TREE_SORTABLE_UNSORTED_SORT_COLUMN_ID;
-  GtkSortType sort_order = GTK_SORT_ASCENDING;
-  QMap<int, SortFunc> sort_funcs;
-  bool is_list = true;
-  QList<GtkTreeRowReference *> refs;
-};
-
-/* a row reference holds the row itself: rows keep their Row through
- * inserts, moves and sorting, and the store clears it when the row goes */
-struct _GtkTreeRowReference { GtkTreeModel *model; Row *row; };
-
-struct StoreObj { GObject parent_instance; gpointer priv; };
-static StoreData *store (gpointer model) { return static_cast<StoreData *> (((StoreObj *) model)->priv); }
-
-/* GtkTreeModel as a real (empty) interface so it can be used as a property type */
-extern "C" GType gtk_tree_model_get_type (void)
-{
-  static GType t = 0;
-  if (!t) {
-    t = g_type_register_static_simple (G_TYPE_INTERFACE, "GtkTreeModel", sizeof (GTypeInterface), nullptr, 0, nullptr, (GTypeFlags) 0);
-    g_type_interface_add_prerequisite (t, G_TYPE_OBJECT);
-  }
-  return t;
-}
-
-static void model_iface_init (gpointer, gpointer) {}
-
-struct _GtkListStore { GObject parent_instance; gpointer priv; };
-struct _GtkTreeStore { GObject parent_instance; gpointer priv; };
-typedef struct { GObjectClass parent_class; } GtkListStoreClass;
-typedef struct { GObjectClass parent_class; } GtkTreeStoreClass;
-
-static void store_finalize_impl (GObject *o)
-{
-  StoreData *d = store (o);
-  for (SortFunc &f : d->sort_funcs) if (f.destroy) f.destroy (f.data);
-  delete d;
-}
-
-G_DEFINE_TYPE_WITH_CODE (GtkListStore, gtk_list_store, G_TYPE_OBJECT,
-                         G_IMPLEMENT_INTERFACE (gtk_tree_model_get_type (), model_iface_init))
-G_DEFINE_TYPE_WITH_CODE (GtkTreeStore, gtk_tree_store, G_TYPE_OBJECT,
-                         G_IMPLEMENT_INTERFACE (gtk_tree_model_get_type (), model_iface_init))
-
-static void gtk_list_store_init (GtkListStore *s) { s->priv = new StoreData; }
-static void gtk_tree_store_init (GtkTreeStore *s) { s->priv = new StoreData; store (s)->is_list = false; }
-static void list_finalize (GObject *o) { store_finalize_impl (o); G_OBJECT_CLASS (gtk_list_store_parent_class)->finalize (o); }
-static void tree_finalize (GObject *o) { store_finalize_impl (o); G_OBJECT_CLASS (gtk_tree_store_parent_class)->finalize (o); }
-
-static void model_signals (GType t)
-{
-  g_signal_new ("row-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_POINTER, G_TYPE_POINTER);
-  g_signal_new ("row-inserted", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_POINTER, G_TYPE_POINTER);
-  g_signal_new ("row-deleted", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_POINTER);
-  g_signal_new ("sort-column-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
-}
-
-static void gtk_list_store_class_init (GtkListStoreClass *klass) { G_OBJECT_CLASS (klass)->finalize = list_finalize; model_signals (G_TYPE_FROM_CLASS (klass)); }
-static void gtk_tree_store_class_init (GtkTreeStoreClass *klass) { G_OBJECT_CLASS (klass)->finalize = tree_finalize; model_signals (G_TYPE_FROM_CLASS (klass)); }
-
-static Row *iter_row (GtkTreeModel *m, GtkTreeIter *it) { return it && it->stamp == store (m)->stamp ? static_cast<Row *> (it->user_data) : nullptr; }
-static void set_iter (GtkTreeModel *m, GtkTreeIter *it, Row *r)
-{
-  if (!it) return;
-  it->stamp = r ? store (m)->stamp : 0;
-  it->user_data = r;
-  it->user_data2 = it->user_data3 = nullptr;
-}
-
-static Row *new_row (StoreData *d)
-{
-  auto *r = new Row;
-  r->values.resize (d->types.size ());
-  for (int i = 0; i < d->types.size (); i++) {
-    r->values[i] = G_VALUE_INIT;
-    g_value_init (&r->values[i], d->types[i]);
-  }
-  return r;
-}
-
-/* ======================================================================
- * GtkTreePath
- * ====================================================================== */
-struct _GtkTreePath { std::vector<gint> idx; };
-
-extern "C" {
-GType gtk_tree_path_get_type (void)
-{
-  static GType t = g_boxed_type_register_static ("GtkTreePath", (GBoxedCopyFunc) gtk_tree_path_copy, (GBoxedFreeFunc) gtk_tree_path_free);
-  return t;
-}
-GType gtk_tree_iter_get_type (void)
-{
-  static GType t = g_boxed_type_register_static ("GtkTreeIter", (GBoxedCopyFunc) gtk_tree_iter_copy, (GBoxedFreeFunc) gtk_tree_iter_free);
-  return t;
-}
-GtkTreePath *gtk_tree_path_new (void) { return new GtkTreePath; }
-GtkTreePath *gtk_tree_path_new_first (void) { auto *p = new GtkTreePath; p->idx.push_back (0); return p; }
-
-GtkTreePath *gtk_tree_path_new_from_string (const gchar *path)
-{
-  auto *p = new GtkTreePath;
-  for (const QString &s : gtkqt_str (path).split (':', Qt::SkipEmptyParts)) p->idx.push_back (s.toInt ());
-  if (p->idx.empty ()) { delete p; return nullptr; }
-  return p;
-}
-
-GtkTreePath *gtk_tree_path_new_from_indices (gint first_index, ...)
-{
-  auto *p = new GtkTreePath;
-  va_list ap;
-  va_start (ap, first_index);
-  for (gint i = first_index; i != -1; i = va_arg (ap, gint)) p->idx.push_back (i);
-  va_end (ap);
-  return p;
-}
-
-GtkTreePath *gtk_tree_path_copy (const GtkTreePath *path) { return path ? new GtkTreePath (*path) : nullptr; }
-void gtk_tree_path_free (GtkTreePath *path) { delete path; }
-
-gchar *gtk_tree_path_to_string (GtkTreePath *path)
-{
-  QStringList l;
-  for (int i : path->idx) l << QString::number (i);
-  return g_strdup (l.join (':').toUtf8 ().constData ());
-}
-
-void gtk_tree_path_append_index (GtkTreePath *path, gint i) { path->idx.push_back (i); }
-void gtk_tree_path_prepend_index (GtkTreePath *path, gint i) { path->idx.insert (path->idx.begin (), i); }
-gint gtk_tree_path_get_depth (GtkTreePath *path) { return path->idx.size (); }
-gint *gtk_tree_path_get_indices (GtkTreePath *path) { return path->idx.empty () ? nullptr : path->idx.data (); }
-gint *gtk_tree_path_get_indices_with_depth (GtkTreePath *path, gint *depth) { if (depth) *depth = path->idx.size (); return gtk_tree_path_get_indices (path); }
-
-gint gtk_tree_path_compare (const GtkTreePath *a, const GtkTreePath *b)
-{
-  return a->idx < b->idx ? -1 : a->idx == b->idx ? 0 : 1;
-}
-
-void gtk_tree_path_next (GtkTreePath *path) { if (!path->idx.empty ()) path->idx.back ()++; }
-gboolean gtk_tree_path_prev (GtkTreePath *path) { if (path->idx.empty () || path->idx.back () == 0) return FALSE; path->idx.back ()--; return TRUE; }
-gboolean gtk_tree_path_up (GtkTreePath *path) { if (path->idx.empty ()) return FALSE; path->idx.pop_back (); return !path->idx.empty (); }
-void gtk_tree_path_down (GtkTreePath *path) { path->idx.push_back (0); }
-
-GtkTreeIter *gtk_tree_iter_copy (GtkTreeIter *iter) { return (GtkTreeIter *) g_memdup2 (iter, sizeof (GtkTreeIter)); }
-void gtk_tree_iter_free (GtkTreeIter *iter) { g_free (iter); }
-} /* extern "C" */
-
-static GtkTreePath *row_path (Row *r)
-{
-  auto *p = new GtkTreePath;
-  for (Row *x = r; x && x->parent; x = x->parent) p->idx.insert (p->idx.begin (), x->index ());
-  return p;
-}
-
-static Row *path_row (StoreData *d, GtkTreePath *p)
-{
-  Row *r = &d->root;
-  for (int i : p->idx) {
-    if (i < 0 || i >= r->children.size ()) return nullptr;
-    r = r->children[i];
-  }
-  return r == &d->root ? nullptr : r;
-}
-
-/* ======================================================================
- * Cell renderers (properties hold the current cell's values)
- * ====================================================================== */
-enum RendererKind { R_TEXT, R_TOGGLE, R_PIXBUF, R_PROGRESS, R_SPIN, R_COMBO };
+enum RendererKind { R_CUSTOM, R_TEXT, R_TOGGLE, R_PIXBUF, R_PROGRESS, R_SPIN, R_COMBO };
 struct RendererData {
-  RendererKind kind;
-  QString text, markup, foreground, background, icon_name;
+  RendererKind kind = R_CUSTOM;
+  QString text, markup, foreground, background, icon_name, font;
+  bool text_null = true;                  /* progress: "text" NULL shows the percentage */
   GdkPixbuf *pixbuf = nullptr;
-  int weight = 400, value = 0;
-  bool active = false, activatable = true, visible = true, editable = false, radio = false, sensitive = true;
-  float xalign = 0;
+  int weight = 400, value = 0, ellipsize = 0, stock_size = 1;
+  double scale = 1.0, size_points = 0;
+  bool active = false, activatable = true, editable = false, radio = false, inconsistent = false;
   ~RendererData () { if (pixbuf) g_object_unref (pixbuf); }
 };
 
 static RendererData *rd (gpointer c) { return static_cast<RendererData *> (((GtkCellRenderer *) c)->priv); }
 
+/* ---------- the stock renderers' sizes and painting, through Qt ---------- */
+static QWidget *cell_qwidget (GtkWidget *w) { return w ? gtkqt_qw (w) : nullptr; }
+
+static QFont cell_font (GtkCellRenderer *c, GtkWidget *w)
+{
+  RendererData *d = rd (c);
+  QWidget *qw = cell_qwidget (w);
+  QFont f = qw ? qw->font () : QApplication::font ();
+  if (!d->font.isEmpty ()) {
+    PangoFontDescription *pd = pango_font_description_from_string (d->font.toUtf8 ().constData ());
+    PangoFontMask set = pango_font_description_get_set_fields (pd);
+    QFont pf = gtkqt_font_from_pango (pd);
+    if (set & PANGO_FONT_MASK_FAMILY) f.setFamily (pf.family ());
+    if (set & PANGO_FONT_MASK_SIZE) f.setPointSizeF (pf.pointSizeF () > 0 ? pf.pointSizeF () : f.pointSizeF ());
+    if (set & PANGO_FONT_MASK_WEIGHT) f.setWeight (pf.weight ());
+    if (set & PANGO_FONT_MASK_STYLE) f.setItalic (pf.italic ());
+    pango_font_description_free (pd);
+  }
+  if (d->size_points > 0) f.setPointSizeF (d->size_points);
+  if (d->weight != 400) {
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    f.setWeight (QFont::Weight (qBound (1, d->weight, 1000)));
+#else
+    f.setWeight (d->weight >= 700 ? QFont::Bold : d->weight >= 600 ? QFont::DemiBold : d->weight < 400 ? QFont::Light : QFont::Normal);
+#endif
+  }
+  if (d->scale != 1.0 && d->scale > 0) {
+    if (f.pointSizeF () > 0) f.setPointSizeF (f.pointSizeF () * d->scale);
+    else f.setPixelSize (qMax (1, int (f.pixelSize () * d->scale)));
+  }
+  return f;
+}
+
+static QString plain_text (RendererData *d)
+{
+  if (!d->text.isEmpty () || d->markup.isEmpty ()) return d->text;
+  return QTextDocumentFragment::fromHtml (gtkqt_markup_to_html (d->markup.toUtf8 ().constData ())).toPlainText ();
+}
+
+static QPixmap cell_pixmap (GtkCellRenderer *c, GtkWidget *w)
+{
+  RendererData *d = rd (c);
+  if (d->pixbuf) return QPixmap::fromImage (gtkqt_pixbuf_image (d->pixbuf));
+  if (d->icon_name.isEmpty ()) return QPixmap ();
+  int px = gtkqt_icon_size_px ((GtkIconSize) d->stock_size);
+  QWidget *qw = cell_qwidget (w);
+  return gtkqt_icon (d->icon_name.toUtf8 ().constData ()).pixmap (QSize (px, px), qw ? qw->devicePixelRatioF () : 1.0);
+}
+
+/* the content's natural size, without padding; min_width for ellipsized text */
+static QSize builtin_content_size (GtkCellRenderer *c, GtkWidget *w, int *min_width = nullptr)
+{
+  RendererData *d = rd (c);
+  QWidget *qw = cell_qwidget (w);
+  QStyle *st = qw ? qw->style () : QApplication::style ();
+  QSize sz;
+  switch (d->kind) {
+  case R_TOGGLE: {
+    int ind = st->pixelMetric (d->radio ? QStyle::PM_ExclusiveIndicatorWidth : QStyle::PM_IndicatorWidth, nullptr, qw);
+    sz = QSize (ind, ind);
+    break;
+  }
+  case R_PIXBUF: {
+    QPixmap pm = cell_pixmap (c, w);
+    sz = pm.isNull () ? QSize (0, 0) : pm.size () / pm.devicePixelRatio ();
+    break;
+  }
+  case R_PROGRESS: {
+    QFontMetrics fm (cell_font (c, w));
+    QString t = d->text_null ? QStringLiteral ("%1 %").arg (d->value) : d->text;
+    sz = QSize (qMax (fm.horizontalAdvance (t), 60), fm.height () + 4);
+    break;
+  }
+  default: {
+    QFont f = cell_font (c, w);
+    if (d->text.isEmpty () && !d->markup.isEmpty ()) {
+      QTextDocument doc;
+      doc.setDefaultFont (f);
+      doc.setDocumentMargin (0);
+      doc.setHtml (gtkqt_markup_to_html (d->markup.toUtf8 ().constData ()));
+      sz = doc.size ().toSize ();
+    } else {
+      QFontMetrics fm (f);
+      QStringList lines = d->text.split ('\n');
+      int wmax = 0;
+      for (const QString &l : lines) wmax = qMax (wmax, fm.horizontalAdvance (l));
+      sz = QSize (wmax, fm.lineSpacing () * lines.size ());
+    }
+    if (min_width && d->ellipsize != PANGO_ELLIPSIZE_NONE) *min_width = QFontMetrics (f).horizontalAdvance (QStringLiteral ("…"));
+    break;
+  }
+  }
+  if (min_width && (d->kind != R_TEXT && d->kind != R_SPIN && d->kind != R_COMBO || d->ellipsize == PANGO_ELLIPSIZE_NONE))
+    *min_width = sz.width ();
+  return sz;
+}
+
+static void builtin_paint (GtkCellRenderer *c, QPainter *p, GtkWidget *w, const QRect &area, GtkCellRendererState flags)
+{
+  RendererData *d = rd (c);
+  QWidget *qw = cell_qwidget (w);
+  QStyle *st = qw ? qw->style () : QApplication::style ();
+  QPalette pal = qw ? qw->palette () : QApplication::palette ();
+  bool sensitive = c->sensitive && !(flags & GTK_CELL_RENDERER_INSENSITIVE);
+  bool selected = flags & GTK_CELL_RENDERER_SELECTED;
+  pal.setCurrentColorGroup (sensitive ? QPalette::Active : QPalette::Disabled);
+  if (c->cell_background_set && !d->background.isEmpty ()) p->fillRect (area, QColor (d->background));
+  QRect r = area.adjusted (c->xpad, c->ypad, -c->xpad, -c->ypad);
+  if (r.width () <= 0 || r.height () <= 0) return;
+  QSize content = builtin_content_size (c, w);
+  auto aligned = [&] (QSize sz) {
+    int x = r.x () + qRound (c->xalign * qMax (0, r.width () - sz.width ()));
+    int y = r.y () + qRound (c->yalign * qMax (0, r.height () - sz.height ()));
+    return QRect (QPoint (x, y), sz.boundedTo (r.size ()));
+  };
+  switch (d->kind) {
+  case R_TOGGLE: {
+    QStyleOptionButton o;
+    if (qw) o.initFrom (qw);
+    o.rect = aligned (content);
+    o.state = (sensitive ? QStyle::State_Enabled : QStyle::State_None)
+              | (d->inconsistent ? QStyle::State_NoChange : d->active ? QStyle::State_On : QStyle::State_Off);
+    st->drawPrimitive (d->radio ? QStyle::PE_IndicatorRadioButton : QStyle::PE_IndicatorCheckBox, &o, p, qw);
+    break;
+  }
+  case R_PIXBUF: {
+    QPixmap pm = cell_pixmap (c, w);
+    if (pm.isNull ()) break;
+    if (!sensitive) {
+      QStyleOption so;   /* the style reads the palette from it */
+      if (qw) so.initFrom (qw);
+      so.palette = pal;
+      pm = st->generatedIconPixmap (QIcon::Disabled, pm, &so);
+    }
+    p->drawPixmap (aligned (pm.size () / pm.devicePixelRatio ()), pm);
+    break;
+  }
+  case R_PROGRESS: {
+    QStyleOptionProgressBar bar;
+    if (qw) bar.initFrom (qw);
+    bar.state = (sensitive ? QStyle::State_Enabled : QStyle::State_None) | QStyle::State_Horizontal;
+    bar.rect = r;
+    bar.minimum = 0;
+    bar.maximum = 100;
+    bar.progress = qBound (0, d->value, 100);
+    bar.text = d->text_null ? QStringLiteral ("%1 %").arg (d->value) : d->text;
+    bar.textVisible = !bar.text.isEmpty ();
+    bar.palette = pal;
+    st->drawControl (QStyle::CE_ProgressBar, &bar, p, qw);
+    break;
+  }
+  default: {
+    QFont f = cell_font (c, w);
+    QColor fg = !d->foreground.isEmpty () ? QColor (d->foreground)
+                : pal.color (selected ? QPalette::HighlightedText : QPalette::Text);
+    p->save ();
+    p->setClipRect (r);
+    if (d->text.isEmpty () && !d->markup.isEmpty ()) {
+      QTextDocument doc;
+      doc.setDefaultFont (f);
+      doc.setDocumentMargin (0);
+      doc.setDefaultStyleSheet (QStringLiteral ("body { color: %1; }").arg (fg.name ()));
+      doc.setHtml (QStringLiteral ("<body>") + gtkqt_markup_to_html (d->markup.toUtf8 ().constData ()) + QStringLiteral ("</body>"));
+      QRect t = aligned (doc.size ().toSize ());
+      p->translate (t.topLeft ());
+      doc.drawContents (p);
+    } else {
+      p->setFont (f);
+      p->setPen (fg);
+      QFontMetrics fm (f);
+      QString text = d->text;
+      if (d->ellipsize != PANGO_ELLIPSIZE_NONE && !text.contains ('\n') && fm.horizontalAdvance (text) > r.width ()) {
+        Qt::TextElideMode mode = d->ellipsize == PANGO_ELLIPSIZE_START ? Qt::ElideLeft
+                                 : d->ellipsize == PANGO_ELLIPSIZE_MIDDLE ? Qt::ElideMiddle : Qt::ElideRight;
+        text = fm.elidedText (text, mode, r.width ());
+      }
+      QStringList lines = text.split ('\n');
+      int wmax = 0;
+      for (const QString &l : lines) wmax = qMax (wmax, fm.horizontalAdvance (l));
+      QRect t = aligned (QSize (wmax, fm.lineSpacing () * lines.size ()));
+      Qt::Alignment h = c->xalign > 0.75 ? Qt::AlignRight : c->xalign > 0.25 ? Qt::AlignHCenter : Qt::AlignLeft;
+      p->drawText (QRect (t.x (), t.y (), qMax (wmax, t.width ()), t.height () + fm.descent ()), h | Qt::AlignTop, text);
+    }
+    p->restore ();
+    break;
+  }
+  }
+}
+
+/* paint on a cairo context through a Qt image */
+static void paint_on_cairo (cairo_t *cr, const QRect &area, qreal dpr, const std::function<void (QPainter *, const QRect &)> &paint)
+{
+  if (area.width () <= 0 || area.height () <= 0) return;
+  QImage img (QSize (qCeil (area.width () * dpr), qCeil (area.height () * dpr)), QImage::Format_ARGB32_Premultiplied);
+  img.setDevicePixelRatio (dpr);
+  img.fill (Qt::transparent);
+  {
+    QPainter p (&img);
+    p.setRenderHint (QPainter::Antialiasing);
+    paint (&p, QRect (QPoint (0, 0), area.size ()));
+  }
+  cairo_surface_t *surf = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
+                                                               img.bytesPerLine ());
+  cairo_surface_set_device_scale (surf, dpr, dpr);
+  cairo_save (cr);
+  cairo_set_source_surface (cr, surf, area.x (), area.y ());
+  cairo_rectangle (cr, area.x (), area.y (), area.width (), area.height ());
+  cairo_fill (cr);
+  cairo_restore (cr);
+  cairo_surface_destroy (surf);
+}
+
+static qreal widget_dpr (GtkWidget *w)
+{
+  QWidget *qw = cell_qwidget (w);
+  return qw ? qw->devicePixelRatioF () : qApp ? qApp->devicePixelRatio () : 1.0;
+}
+
+/* the stock renderers' class functions */
+static void builtin_render (GtkCellRenderer *c, cairo_t *cr, GtkWidget *w, const GdkRectangle *, const GdkRectangle *area,
+                            GtkCellRendererState flags)
+{
+  if (!area) return;
+  paint_on_cairo (cr, QRect (area->x, area->y, area->width, area->height), widget_dpr (w),
+                  [&] (QPainter *p, const QRect &r) { builtin_paint (c, p, w, r, flags); });
+}
+/* the same, for GTK 2 programs: their render functions take a GdkDrawable */
+static void builtin_render2 (GtkCellRenderer *c, GdkDrawable *window, GtkWidget *w, GdkRectangle *bg, GdkRectangle *area,
+                             GdkRectangle *, GtkCellRendererState flags)
+{
+  cairo_t *cr = gdk_cairo_create (window);
+  builtin_render (c, cr, w, bg, area, flags);
+  cairo_destroy (cr);
+}
+typedef void (*Render2Func) (GtkCellRenderer *, GdkDrawable *, GtkWidget *, GdkRectangle *, GdkRectangle *, GdkRectangle *,
+                             GtkCellRendererState);
+typedef void (*Render3Func) (GtkCellRenderer *, cairo_t *, GtkWidget *, const GdkRectangle *, const GdkRectangle *,
+                             GtkCellRendererState);
+
+static void builtin_get_size (GtkCellRenderer *c, GtkWidget *w, const GdkRectangle *area, gint *x_off, gint *y_off, gint *width,
+                              gint *height)
+{
+  QSize sz = builtin_content_size (c, w) + QSize (2 * c->xpad, 2 * c->ypad);
+  if (c->width >= 0) sz.setWidth (c->width);
+  if (c->height >= 0) sz.setHeight (c->height);
+  if (width) *width = sz.width ();
+  if (height) *height = sz.height ();
+  if (area) {
+    if (x_off) *x_off = qMax (0, qRound (c->xalign * (area->width - sz.width ())));
+    if (y_off) *y_off = qMax (0, qRound (c->yalign * (area->height - sz.height ())));
+  } else {
+    if (x_off) *x_off = 0;
+    if (y_off) *y_off = 0;
+  }
+}
+static void builtin_pref_width (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
+{
+  int mw = 0;
+  QSize sz = builtin_content_size (c, w, &mw);
+  int pad = 2 * c->xpad;
+  if (c->width >= 0) { if (min) *min = c->width; if (nat) *nat = c->width; return; }
+  if (min) *min = mw + pad;
+  if (nat) *nat = sz.width () + pad;
+}
+
+static bool builtin_renders (GtkCellRenderer *c)
+{
+  auto r = (gpointer) GTK_CELL_RENDERER_GET_CLASS (c)->render;
+  return r == (gpointer) builtin_render || r == (gpointer) builtin_render2;
+}
+
+/* a cell the view cannot show with Qt's painting */
+static bool renders_itself (GtkCellRenderer *c)
+{
+  return GTK_CELL_RENDERER_GET_CLASS (c)->render && !builtin_renders (c);
+}
+
+/* render with the class's function, whichever generation it is */
+static void call_render (GtkCellRenderer *c, cairo_t *cr, GtkWidget *w, const GdkRectangle *bg, const GdkRectangle *area,
+                         GtkCellRendererState flags)
+{
+  GtkCellRendererClass *k = GTK_CELL_RENDERER_GET_CLASS (c);
+  if (!k->render || !c->visible) return;
+  if (builtin_renders (c)) { builtin_render (c, cr, w, bg, area, flags); return; }
+  if (gtkqt_api >= 3) { ((Render3Func) (gpointer) k->render) (c, cr, w, bg, area, flags); return; }
+  /* a GTK 2 renderer: onto a pixmap of the area, then onto cr */
+  if (!area || area->width <= 0 || area->height <= 0) return;
+  GdkPixmap *pm = gdk_pixmap_new (nullptr, area->width, area->height, 24);
+  cairo_t *pcr = gdk_cairo_create (pm);
+  QWidget *qw = cell_qwidget (w);
+  QColor base = (qw ? qw->palette () : QApplication::palette ()).color ((flags & GTK_CELL_RENDERER_SELECTED) ? QPalette::Highlight : QPalette::Base);
+  cairo_set_source_rgb (pcr, base.redF (), base.greenF (), base.blueF ());
+  cairo_paint (pcr);
+  cairo_destroy (pcr);
+  GdkRectangle local = { 0, 0, area->width, area->height };
+  ((Render2Func) (gpointer) k->render) (c, pm, w, &local, &local, &local, flags);
+  GdkPixbuf *pb = gdk_pixbuf_get_from_drawable (nullptr, pm, nullptr, 0, 0, 0, 0, area->width, area->height);
+  if (pb) {
+    cairo_save (cr);
+    gdk_cairo_set_source_pixbuf (cr, pb, area->x, area->y);
+    cairo_rectangle (cr, area->x, area->y, area->width, area->height);
+    cairo_fill (cr);
+    cairo_restore (cr);
+    g_object_unref (pb);
+  }
+  g_object_unref (pm);
+}
+
+/* ---------- GtkCellRenderer ---------- */
 G_DEFINE_TYPE (GtkCellRenderer, gtk_cell_renderer, G_TYPE_INITIALLY_UNOWNED)
-static void gtk_cell_renderer_init (GtkCellRenderer *c) { c->priv = new RendererData; }
+static void gtk_cell_renderer_init (GtkCellRenderer *c)
+{
+  c->priv = new RendererData;
+  c->xalign = c->yalign = 0.5f;
+  c->width = c->height = -1;
+  c->visible = c->sensitive = 1;
+}
 static void renderer_finalize (GObject *o) { delete rd (o); G_OBJECT_CLASS (gtk_cell_renderer_parent_class)->finalize (o); }
+
+/* the base class's sizes come from get_size, as GTK 3's do */
+static GtkSizeRequestMode base_request_mode (GtkCellRenderer *) { return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH; }
+static void base_pref_width (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
+{
+  gint wd = 0;
+  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, &wd, nullptr);
+  if (c->width >= 0) wd = c->width;
+  if (min) *min = wd;
+  if (nat) *nat = wd;
+}
+static void base_pref_height (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
+{
+  gint h = 0;
+  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, nullptr, &h);
+  if (c->height >= 0) h = c->height;
+  if (min) *min = h;
+  if (nat) *nat = h;
+}
+static void base_height_for_width (GtkCellRenderer *c, GtkWidget *w, gint, gint *min, gint *nat)
+{
+  GTK_CELL_RENDERER_GET_CLASS (c)->get_preferred_height (c, w, min, nat);
+}
+static void base_width_for_height (GtkCellRenderer *c, GtkWidget *w, gint, gint *min, gint *nat)
+{
+  GTK_CELL_RENDERER_GET_CLASS (c)->get_preferred_width (c, w, min, nat);
+}
 
 #define RSTR(name, field) \
   gtkqt_prop (klass, g_param_spec_string (name, nullptr, nullptr, nullptr, RW), \
@@ -230,104 +396,389 @@ static void renderer_finalize (GObject *o) { delete rd (o); G_OBJECT_CLASS (gtk_
   gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, FALSE, RW), \
               [] (GObject *o, const GValue *v) { rd (o)->field = g_value_get_boolean (v); }, \
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, rd (o)->field); })
+#define RIGNORE_BOOL(name) \
+  gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, FALSE, RW), [] (GObject *, const GValue *) {}, nullptr)
+
+static QString color_name (const GdkRGBA *c) { return c ? QColor::fromRgbF (c->red, c->green, c->blue, c->alpha).name (QColor::HexArgb) : QString (); }
+static QString gdk_color_name (const GdkColor *c) { return c ? QColor (c->red >> 8, c->green >> 8, c->blue >> 8).name () : QString (); }
 
 static void gtk_cell_renderer_class_init (GtkCellRendererClass *klass)
 {
   G_OBJECT_CLASS (klass)->finalize = renderer_finalize;
+  klass->get_request_mode = base_request_mode;
+  klass->get_preferred_width = base_pref_width;
+  klass->get_preferred_height = base_pref_height;
+  klass->get_preferred_height_for_width = base_height_for_width;
+  klass->get_preferred_width_for_height = base_width_for_height;
+  gtkqt_prop (klass, g_param_spec_boolean ("visible", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->visible = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, ((GtkCellRenderer *) o)->visible); });
+  gtkqt_prop (klass, g_param_spec_boolean ("sensitive", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->sensitive = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, ((GtkCellRenderer *) o)->sensitive); });
+  gtkqt_prop (klass, g_param_spec_float ("xalign", nullptr, nullptr, 0, 1, 0.5, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->xalign = g_value_get_float (v); },
+              [] (GObject *o, GValue *v) { g_value_set_float (v, ((GtkCellRenderer *) o)->xalign); });
+  gtkqt_prop (klass, g_param_spec_float ("yalign", nullptr, nullptr, 0, 1, 0.5, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->yalign = g_value_get_float (v); },
+              [] (GObject *o, GValue *v) { g_value_set_float (v, ((GtkCellRenderer *) o)->yalign); });
+  gtkqt_prop (klass, g_param_spec_uint ("xpad", nullptr, nullptr, 0, G_MAXUINT16, 0, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->xpad = g_value_get_uint (v); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, ((GtkCellRenderer *) o)->xpad); });
+  gtkqt_prop (klass, g_param_spec_uint ("ypad", nullptr, nullptr, 0, G_MAXUINT16, 0, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->ypad = g_value_get_uint (v); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, ((GtkCellRenderer *) o)->ypad); });
+  gtkqt_prop (klass, g_param_spec_int ("width", nullptr, nullptr, -1, G_MAXINT, -1, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->width = g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, ((GtkCellRenderer *) o)->width); });
+  gtkqt_prop (klass, g_param_spec_int ("height", nullptr, nullptr, -1, G_MAXINT, -1, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->height = g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, ((GtkCellRenderer *) o)->height); });
+  gtkqt_prop (klass, g_param_spec_int ("mode", nullptr, nullptr, 0, 2, 0, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->mode = g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, ((GtkCellRenderer *) o)->mode); });
+  gtkqt_prop (klass, g_param_spec_boolean ("is-expander", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->is_expander = g_value_get_boolean (v); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("is-expanded", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->is_expanded = g_value_get_boolean (v); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_string ("cell-background", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) {
+                rd (o)->background = gtkqt_str (g_value_get_string (v));
+                ((GtkCellRenderer *) o)->cell_background_set = g_value_get_string (v) != nullptr;
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("cell-background-gdk", nullptr, nullptr, GDK_TYPE_COLOR, RW),
+              [] (GObject *o, const GValue *v) {
+                rd (o)->background = gdk_color_name ((GdkColor *) g_value_get_boxed (v));
+                ((GtkCellRenderer *) o)->cell_background_set = g_value_get_boxed (v) != nullptr;
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("cell-background-rgba", nullptr, nullptr, GDK_TYPE_RGBA, RW),
+              [] (GObject *o, const GValue *v) {
+                rd (o)->background = color_name ((GdkRGBA *) g_value_get_boxed (v));
+                ((GtkCellRenderer *) o)->cell_background_set = g_value_get_boxed (v) != nullptr;
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("cell-background-set", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { ((GtkCellRenderer *) o)->cell_background_set = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, ((GtkCellRenderer *) o)->cell_background_set); });
+  gtkqt_prop (klass, g_param_spec_boolean ("editing", nullptr, nullptr, FALSE, G_PARAM_READABLE),
+              nullptr, [] (GObject *o, GValue *v) { g_value_set_boolean (v, ((GtkCellRenderer *) o)->editing); });
+  g_signal_new ("editing-canceled", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST,
+                G_STRUCT_OFFSET (GtkCellRendererClass, editing_canceled), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("editing-started", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST,
+                G_STRUCT_OFFSET (GtkCellRendererClass, editing_started), nullptr, nullptr, nullptr, G_TYPE_NONE, 2,
+                G_TYPE_OBJECT, G_TYPE_STRING);
+}
+
+/* ---------- the stock renderers ---------- */
+static void stock_class_init (GtkCellRendererClass *klass)
+{
+  /* GTK 2 programs chain up with a GdkDrawable */
+  klass->render = (decltype (klass->render)) (gpointer) (gtkqt_api <= 2 ? (gpointer) builtin_render2 : (gpointer) builtin_render);
+  klass->get_size = builtin_get_size;
+  klass->get_preferred_width = builtin_pref_width;
+}
+
+static void text_class_init (GtkCellRendererClass *klass)
+{
+  stock_class_init (klass);
   RSTR ("text", text);
   RSTR ("markup", markup);
-  RSTR ("foreground", foreground);
-  RSTR ("background", background);
-  RSTR ("cell-background", background);
-  RSTR ("icon-name", icon_name);
-  RSTR ("stock-id", icon_name);
+  RSTR ("font", font);
+  RBOOL ("editable", editable);
+  g_signal_new ("edited", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
+  gtkqt_prop (klass, g_param_spec_string ("foreground", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->foreground = gtkqt_str (g_value_get_string (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_string ("background", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) {
+                rd (o)->background = gtkqt_str (g_value_get_string (v));
+                ((GtkCellRenderer *) o)->cell_background_set = g_value_get_string (v) != nullptr;
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("foreground-rgba", nullptr, nullptr, GDK_TYPE_RGBA, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->foreground = color_name ((GdkRGBA *) g_value_get_boxed (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("background-rgba", nullptr, nullptr, GDK_TYPE_RGBA, RW),
+              [] (GObject *o, const GValue *v) {
+                rd (o)->background = color_name ((GdkRGBA *) g_value_get_boxed (v));
+                ((GtkCellRenderer *) o)->cell_background_set = g_value_get_boxed (v) != nullptr;
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("foreground-gdk", nullptr, nullptr, GDK_TYPE_COLOR, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->foreground = gdk_color_name ((GdkColor *) g_value_get_boxed (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("background-gdk", nullptr, nullptr, GDK_TYPE_COLOR, RW),
+              [] (GObject *o, const GValue *v) {
+                rd (o)->background = gdk_color_name ((GdkColor *) g_value_get_boxed (v));
+                ((GtkCellRenderer *) o)->cell_background_set = g_value_get_boxed (v) != nullptr;
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("font-desc", nullptr, nullptr, PANGO_TYPE_FONT_DESCRIPTION, RW),
+              [] (GObject *o, const GValue *v) {
+                auto *fd = (PangoFontDescription *) g_value_get_boxed (v);
+                gchar *str = fd ? pango_font_description_to_string (fd) : nullptr;
+                rd (o)->font = gtkqt_str (str);
+                g_free (str);
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_string ("family", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) { if (g_value_get_string (v)) rd (o)->font = gtkqt_str (g_value_get_string (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_double ("scale", nullptr, nullptr, 0, G_MAXDOUBLE, 1, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->scale = g_value_get_double (v); },
+              [] (GObject *o, GValue *v) { g_value_set_double (v, rd (o)->scale); });
+  gtkqt_prop (klass, g_param_spec_double ("size-points", nullptr, nullptr, 0, G_MAXDOUBLE, 0, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->size_points = g_value_get_double (v); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_int ("size", nullptr, nullptr, 0, G_MAXINT, 0, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->size_points = g_value_get_int (v) / (double) PANGO_SCALE; }, nullptr);
+  gtkqt_prop (klass, g_param_spec_int ("weight", nullptr, nullptr, 0, 1000, 400, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->weight = g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, rd (o)->weight); });
+  gtkqt_prop (klass, g_param_spec_enum ("ellipsize", nullptr, nullptr, PANGO_TYPE_ELLIPSIZE_MODE, PANGO_ELLIPSIZE_NONE, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->ellipsize = g_value_get_enum (v); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, rd (o)->ellipsize); });
+  /* accepted; Qt's item painting decides */
+  gtkqt_prop (klass, g_param_spec_enum ("alignment", nullptr, nullptr, PANGO_TYPE_ALIGNMENT, PANGO_ALIGN_LEFT, RW),
+              [] (GObject *, const GValue *) {}, nullptr);
+  for (const char *name : { "wrap-width", "width-chars", "max-width-chars", "rise", "stretch", "style", "variant" })
+    gtkqt_prop (klass, g_param_spec_int (name, nullptr, nullptr, -G_MAXINT, G_MAXINT, 0, RW), [] (GObject *, const GValue *) {}, nullptr);
+  for (const char *name : { "foreground-set", "background-set", "weight-set", "ellipsize-set", "strikethrough", "underline-set",
+                            "style-set", "family-set", "size-set", "scale-set", "single-paragraph-mode", "editable-set" })
+    RIGNORE_BOOL (name);
+}
+
+static void toggle_class_init (GtkCellRendererClass *klass)
+{
+  stock_class_init (klass);
   RBOOL ("active", active);
   RBOOL ("activatable", activatable);
-  RBOOL ("visible", visible);
-  RBOOL ("editable", editable);
   RBOOL ("radio", radio);
-  RBOOL ("sensitive", sensitive);
-  gtkqt_prop (klass, g_param_spec_int ("weight", nullptr, nullptr, 0, 1000, 400, RW),
-              [] (GObject *o, const GValue *v) { rd (o)->weight = g_value_get_int (v); }, nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("value", nullptr, nullptr, 0, 100, 0, RW),
-              [] (GObject *o, const GValue *v) { rd (o)->value = g_value_get_int (v); }, nullptr);
-  gtkqt_prop (klass, g_param_spec_float ("xalign", nullptr, nullptr, 0, 1, 0, RW),
-              [] (GObject *o, const GValue *v) { rd (o)->xalign = g_value_get_float (v); }, nullptr);
+  RBOOL ("inconsistent", inconsistent);
+  gtkqt_prop (klass, g_param_spec_int ("indicator-size", nullptr, nullptr, 0, G_MAXINT, 16, RW), [] (GObject *, const GValue *) {}, nullptr);
+  g_signal_new ("toggled", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_STRING);
+}
+
+static void pixbuf_class_init (GtkCellRendererClass *klass)
+{
+  stock_class_init (klass);
+  RSTR ("icon-name", icon_name);
+  RSTR ("stock-id", icon_name);
   gtkqt_prop (klass, g_param_spec_object ("pixbuf", nullptr, nullptr, GDK_TYPE_PIXBUF, RW),
               [] (GObject *o, const GValue *v) {
                 RendererData *d = rd (o);
                 if (d->pixbuf) g_object_unref (d->pixbuf);
                 d->pixbuf = (GdkPixbuf *) g_value_dup_object (v);
-              }, nullptr);
-  gtkqt_prop (klass, g_param_spec_boxed ("foreground-rgba", nullptr, nullptr, GDK_TYPE_RGBA, RW),
+              },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, rd (o)->pixbuf); });
+  gtkqt_prop (klass, g_param_spec_uint ("stock-size", nullptr, nullptr, 0, G_MAXUINT, 1, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->stock_size = g_value_get_uint (v); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_object ("gicon", nullptr, nullptr, G_TYPE_ICON, RW),
               [] (GObject *o, const GValue *v) {
-                auto *c = (GdkRGBA *) g_value_get_boxed (v);
-                rd (o)->foreground = c ? QColor::fromRgbF (c->red, c->green, c->blue, c->alpha).name (QColor::HexArgb) : QString ();
+                auto *icon = (GIcon *) g_value_get_object (v);
+                const gchar *const *names = icon && G_IS_THEMED_ICON (icon) ? g_themed_icon_get_names (G_THEMED_ICON (icon)) : nullptr;
+                rd (o)->icon_name = names && names[0] ? gtkqt_str (names[0]) : QString ();
               }, nullptr);
-  /* GTK 2 colours (GdkColor) */
-  gtkqt_prop (klass, g_param_spec_boxed ("foreground-gdk", nullptr, nullptr, GDK_TYPE_COLOR, RW),
-              [] (GObject *o, const GValue *v) {
-                auto *c = (GdkColor *) g_value_get_boxed (v);
-                rd (o)->foreground = c ? QColor (c->red >> 8, c->green >> 8, c->blue >> 8).name () : QString ();
-              }, nullptr);
-  gtkqt_prop (klass, g_param_spec_boxed ("background-gdk", nullptr, nullptr, GDK_TYPE_COLOR, RW),
-              [] (GObject *o, const GValue *v) {
-                auto *c = (GdkColor *) g_value_get_boxed (v);
-                rd (o)->background = c ? QColor (c->red >> 8, c->green >> 8, c->blue >> 8).name () : QString ();
-              }, nullptr);
-  gtkqt_prop (klass, g_param_spec_boxed ("cell-background-gdk", nullptr, nullptr, GDK_TYPE_COLOR, RW),
-              [] (GObject *o, const GValue *v) {
-                auto *c = (GdkColor *) g_value_get_boxed (v);
-                rd (o)->background = c ? QColor (c->red >> 8, c->green >> 8, c->blue >> 8).name () : QString ();
-              }, nullptr);
-  /* accepted; the view's rows have Qt's padding and eliding */
-  for (const char *name : { "xpad", "ypad", "width", "height", "ellipsize", "wrap-width", "size", "mode" })
-    gtkqt_prop (klass, g_param_spec_int (name, nullptr, nullptr, -1, G_MAXINT, 0, RW), [] (GObject *, const GValue *) {}, nullptr);
-  gtkqt_prop (klass, g_param_spec_float ("yalign", nullptr, nullptr, 0, 1, 0.5, RW), [] (GObject *, const GValue *) {}, nullptr);
-  for (const char *name : { "foreground-set", "background-set", "cell-background-set", "weight-set", "ellipsize-set",
-                            "is-expander", "is-expanded", "strikethrough", "underline-set", "style-set" })
-    gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, FALSE, RW), [] (GObject *, const GValue *) {}, nullptr);
-  g_signal_new ("edited", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_STRING, G_TYPE_STRING);
-  g_signal_new ("toggled", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_STRING);
+  for (const char *name : { "follow-state", "pixbuf-expander-open-set" }) RIGNORE_BOOL (name);
 }
 
-static GType renderer_subtype (const char *name)
+static void progress_class_init (GtkCellRendererClass *klass)
 {
-  return g_type_register_static_simple (GTK_TYPE_CELL_RENDERER, g_intern_static_string (name), sizeof (GtkCellRendererClass),
-                                        nullptr, sizeof (GtkCellRenderer), nullptr, (GTypeFlags) 0);
+  stock_class_init (klass);
+  gtkqt_prop (klass, g_param_spec_int ("value", nullptr, nullptr, 0, 100, 0, RW),
+              [] (GObject *o, const GValue *v) { rd (o)->value = g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, rd (o)->value); });
+  gtkqt_prop (klass, g_param_spec_string ("text", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) {
+                rd (o)->text = gtkqt_str (g_value_get_string (v));
+                rd (o)->text_null = g_value_get_string (v) == nullptr;
+              },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, rd (o)->text_null ? nullptr : rd (o)->text.toUtf8 ().constData ()); });
+  gtkqt_prop (klass, g_param_spec_int ("pulse", nullptr, nullptr, -1, G_MAXINT, -1, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_float ("text-xalign", nullptr, nullptr, 0, 1, 0.5, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_float ("text-yalign", nullptr, nullptr, 0, 1, 0.5, RW), [] (GObject *, const GValue *) {}, nullptr);
+  RIGNORE_BOOL ("inverted");
 }
 
-static GtkCellRenderer *renderer_new (GType t, RendererKind kind)
+static void combo_class_init (GtkCellRendererClass *klass)
 {
-  auto *c = (GtkCellRenderer *) g_object_new (t, nullptr);
-  rd (c)->kind = kind;
-  if (kind == R_PROGRESS) rd (c)->xalign = 0.5f;
-  return c;
+  gtkqt_prop (klass, g_param_spec_object ("model", nullptr, nullptr, GTK_TYPE_TREE_MODEL, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_int ("text-column", nullptr, nullptr, -1, G_MAXINT, -1, RW), [] (GObject *, const GValue *) {}, nullptr);
+  RIGNORE_BOOL ("has-entry");
+}
+static void spin_class_init (GtkCellRendererClass *klass)
+{
+  gtkqt_prop (klass, g_param_spec_object ("adjustment", nullptr, nullptr, GTK_TYPE_ADJUSTMENT, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_double ("climb-rate", nullptr, nullptr, 0, G_MAXDOUBLE, 0, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_uint ("digits", nullptr, nullptr, 0, 20, 0, RW), [] (GObject *, const GValue *) {}, nullptr);
+}
+
+static void text_init (GtkCellRenderer *c) { rd (c)->kind = R_TEXT; c->xalign = 0; c->xpad = c->ypad = 2; }
+static void toggle_init (GtkCellRenderer *c) { rd (c)->kind = R_TOGGLE; c->xpad = c->ypad = 2; c->mode = GTK_CELL_RENDERER_MODE_ACTIVATABLE; }
+static void pixbuf_init (GtkCellRenderer *c) { rd (c)->kind = R_PIXBUF; }
+static void progress_init (GtkCellRenderer *c) { rd (c)->kind = R_PROGRESS; c->xpad = c->ypad = 2; }
+static void spin_init (GtkCellRenderer *c) { rd (c)->kind = R_SPIN; }
+static void combo_init (GtkCellRenderer *c) { rd (c)->kind = R_COMBO; }
+
+static GType stock_type (GType parent, const char *name, void (*ci) (GtkCellRendererClass *), void (*ii) (GtkCellRenderer *))
+{
+  return g_type_register_static_simple (parent, g_intern_static_string (name), sizeof (GtkCellRendererClass),
+                                        (GClassInitFunc) ci, sizeof (GtkCellRenderer), (GInstanceInitFunc) ii, (GTypeFlags) 0);
 }
 
 extern "C" {
-GType gtk_cell_renderer_text_get_type (void) { static GType t = renderer_subtype ("GtkCellRendererText"); return t; }
-GType gtk_cell_renderer_toggle_get_type (void) { static GType t = renderer_subtype ("GtkCellRendererToggle"); return t; }
-GType gtk_cell_renderer_pixbuf_get_type (void) { static GType t = renderer_subtype ("GtkCellRendererPixbuf"); return t; }
-GType gtk_cell_renderer_progress_get_type (void) { static GType t = renderer_subtype ("GtkCellRendererProgress"); return t; }
-GType gtk_cell_renderer_spin_get_type (void) { static GType t = renderer_subtype ("GtkCellRendererSpin"); return t; }
-GType gtk_cell_renderer_combo_get_type (void) { static GType t = renderer_subtype ("GtkCellRendererCombo"); return t; }
-GtkCellRenderer *gtk_cell_renderer_text_new (void) { return renderer_new (gtk_cell_renderer_text_get_type (), R_TEXT); }
-GtkCellRenderer *gtk_cell_renderer_toggle_new (void) { return renderer_new (gtk_cell_renderer_toggle_get_type (), R_TOGGLE); }
-GtkCellRenderer *gtk_cell_renderer_pixbuf_new (void) { return renderer_new (gtk_cell_renderer_pixbuf_get_type (), R_PIXBUF); }
-GtkCellRenderer *gtk_cell_renderer_progress_new (void) { return renderer_new (gtk_cell_renderer_progress_get_type (), R_PROGRESS); }
-GtkCellRenderer *gtk_cell_renderer_spin_new (void) { return renderer_new (gtk_cell_renderer_spin_get_type (), R_SPIN); }
-GtkCellRenderer *gtk_cell_renderer_combo_new (void) { return renderer_new (gtk_cell_renderer_combo_get_type (), R_COMBO); }
+GType gtk_cell_renderer_text_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER, "GtkCellRendererText", text_class_init, text_init); return t; }
+GType gtk_cell_renderer_toggle_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER, "GtkCellRendererToggle", toggle_class_init, toggle_init); return t; }
+GType gtk_cell_renderer_pixbuf_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER, "GtkCellRendererPixbuf", pixbuf_class_init, pixbuf_init); return t; }
+GType gtk_cell_renderer_progress_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER, "GtkCellRendererProgress", progress_class_init, progress_init); return t; }
+GType gtk_cell_renderer_spin_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER_TEXT, "GtkCellRendererSpin", spin_class_init, spin_init); return t; }
+GType gtk_cell_renderer_combo_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER_TEXT, "GtkCellRendererCombo", combo_class_init, combo_init); return t; }
+GtkCellRenderer *gtk_cell_renderer_text_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_TEXT, nullptr); }
+GtkCellRenderer *gtk_cell_renderer_toggle_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_TOGGLE, nullptr); }
+GtkCellRenderer *gtk_cell_renderer_pixbuf_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_PIXBUF, nullptr); }
+GtkCellRenderer *gtk_cell_renderer_progress_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_PROGRESS, nullptr); }
+GtkCellRenderer *gtk_cell_renderer_spin_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_SPIN, nullptr); }
+GtkCellRenderer *gtk_cell_renderer_combo_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_COMBO, nullptr); }
 void gtk_cell_renderer_toggle_set_radio (GtkCellRendererToggle *t, gboolean radio) { rd (t)->radio = radio; }
+gboolean gtk_cell_renderer_toggle_get_radio (GtkCellRendererToggle *t) { return rd (t)->radio; }
 void gtk_cell_renderer_toggle_set_active (GtkCellRendererToggle *t, gboolean setting) { rd (t)->active = setting; }
-void gtk_cell_renderer_set_alignment (GtkCellRenderer *c, gfloat xalign, gfloat) { rd (c)->xalign = xalign; }
-void gtk_cell_renderer_set_padding (GtkCellRenderer *, gint, gint) {}
-void gtk_cell_renderer_set_visible (GtkCellRenderer *c, gboolean visible) { rd (c)->visible = visible; }
+gboolean gtk_cell_renderer_toggle_get_active (GtkCellRendererToggle *t) { return rd (t)->active; }
+void gtk_cell_renderer_toggle_set_activatable (GtkCellRendererToggle *t, gboolean setting) { rd (t)->activatable = setting; }
+gboolean gtk_cell_renderer_toggle_get_activatable (GtkCellRendererToggle *t) { return rd (t)->activatable; }
+void gtk_cell_renderer_text_set_fixed_height_from_font (GtkCellRendererText *c, gint rows)
+{
+  if (rows < 0) { c->height = -1; return; }
+  QFontMetrics fm (cell_font (c, nullptr));
+  c->height = fm.lineSpacing () * qMax (1, rows) + 2 * c->ypad;
+}
+
+void gtk_cell_renderer_set_alignment (GtkCellRenderer *c, gfloat xalign, gfloat yalign) { c->xalign = xalign; c->yalign = yalign; }
+void gtk_cell_renderer_get_alignment (GtkCellRenderer *c, gfloat *xalign, gfloat *yalign) { if (xalign) *xalign = c->xalign; if (yalign) *yalign = c->yalign; }
+void gtk_cell_renderer_set_padding (GtkCellRenderer *c, gint xpad, gint ypad) { c->xpad = xpad; c->ypad = ypad; }
+void gtk_cell_renderer_get_padding (GtkCellRenderer *c, gint *xpad, gint *ypad) { if (xpad) *xpad = c->xpad; if (ypad) *ypad = c->ypad; }
+void gtk_cell_renderer_set_visible (GtkCellRenderer *c, gboolean visible) { c->visible = visible; }
+gboolean gtk_cell_renderer_get_visible (GtkCellRenderer *c) { return c->visible; }
+void gtk_cell_renderer_set_sensitive (GtkCellRenderer *c, gboolean sensitive) { c->sensitive = sensitive; }
+gboolean gtk_cell_renderer_get_sensitive (GtkCellRenderer *c) { return c->sensitive; }
+void gtk_cell_renderer_set_fixed_size (GtkCellRenderer *c, gint width, gint height) { c->width = width; c->height = height; }
+void gtk_cell_renderer_get_fixed_size (GtkCellRenderer *c, gint *width, gint *height) { if (width) *width = c->width; if (height) *height = c->height; }
+gboolean gtk_cell_renderer_is_activatable (GtkCellRenderer *c) { return c->visible && c->mode == GTK_CELL_RENDERER_MODE_ACTIVATABLE; }
+
+GtkSizeRequestMode gtk_cell_renderer_get_request_mode (GtkCellRenderer *c)
+{
+  GtkCellRendererClass *k = GTK_CELL_RENDERER_GET_CLASS (c);
+  return k->get_request_mode ? k->get_request_mode (c) : GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH;
+}
+void gtk_cell_renderer_get_preferred_width (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
+{
+  gint a = 0, b = 0;
+  GTK_CELL_RENDERER_GET_CLASS (c)->get_preferred_width (c, w, &a, &b);
+  if (min) *min = a;
+  if (nat) *nat = qMax (a, b);
+}
+void gtk_cell_renderer_get_preferred_height (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
+{
+  gint a = 0, b = 0;
+  GTK_CELL_RENDERER_GET_CLASS (c)->get_preferred_height (c, w, &a, &b);
+  if (min) *min = a;
+  if (nat) *nat = qMax (a, b);
+}
+void gtk_cell_renderer_get_preferred_height_for_width (GtkCellRenderer *c, GtkWidget *w, gint width, gint *min, gint *nat)
+{
+  gint a = 0, b = 0;
+  GTK_CELL_RENDERER_GET_CLASS (c)->get_preferred_height_for_width (c, w, width, &a, &b);
+  if (min) *min = a;
+  if (nat) *nat = qMax (a, b);
+}
+void gtk_cell_renderer_get_preferred_width_for_height (GtkCellRenderer *c, GtkWidget *w, gint height, gint *min, gint *nat)
+{
+  gint a = 0, b = 0;
+  GTK_CELL_RENDERER_GET_CLASS (c)->get_preferred_width_for_height (c, w, height, &a, &b);
+  if (min) *min = a;
+  if (nat) *nat = qMax (a, b);
+}
+void gtk_cell_renderer_get_preferred_size (GtkCellRenderer *c, GtkWidget *w, GtkRequisition *min, GtkRequisition *nat)
+{
+  gint minw, natw, minh, nath;
+  gtk_cell_renderer_get_preferred_width (c, w, &minw, &natw);
+  gtk_cell_renderer_get_preferred_height_for_width (c, w, natw, &minh, &nath);
+  if (min) { min->width = minw; min->height = minh; }
+  if (nat) { nat->width = natw; nat->height = nath; }
+}
+
+void gtk_cell_renderer_get_size (GtkCellRenderer *c, GtkWidget *w, const GdkRectangle *area, gint *x_off, gint *y_off, gint *width,
+                                 gint *height)
+{
+  GtkCellRendererClass *k = GTK_CELL_RENDERER_GET_CLASS (c);
+  if (k->get_size) { k->get_size (c, w, area, x_off, y_off, width, height); return; }
+  GtkRequisition nat;
+  gtk_cell_renderer_get_preferred_size (c, w, nullptr, &nat);
+  if (width) *width = nat.width;
+  if (height) *height = nat.height;
+  if (x_off) *x_off = area ? qMax (0, qRound (c->xalign * (area->width - nat.width))) : 0;
+  if (y_off) *y_off = area ? qMax (0, qRound (c->yalign * (area->height - nat.height))) : 0;
+}
+
+void gtk_cell_renderer_get_aligned_area (GtkCellRenderer *c, GtkWidget *w, GtkCellRendererState flags, const GdkRectangle *area,
+                                         GdkRectangle *aligned)
+{
+  GtkCellRendererClass *k = GTK_CELL_RENDERER_GET_CLASS (c);
+  if (k->get_aligned_area) { k->get_aligned_area (c, w, flags, area, aligned); return; }
+  gint x = 0, y = 0, wd = 0, h = 0;
+  gtk_cell_renderer_get_size (c, w, area, &x, &y, &wd, &h);
+  aligned->x = area->x + x;
+  aligned->y = area->y + y;
+  aligned->width = qMin (wd, area->width - x);
+  aligned->height = qMin (h, area->height - y);
+}
+
+void gtk_cell_renderer_render (GtkCellRenderer *c, cairo_t *cr, GtkWidget *w, const GdkRectangle *bg, const GdkRectangle *area,
+                               GtkCellRendererState flags)
+{
+  if (c->cell_background_set && !rd (c)->background.isEmpty () && bg) {
+    QColor col (rd (c)->background);
+    cairo_save (cr);
+    cairo_set_source_rgba (cr, col.redF (), col.greenF (), col.blueF (), col.alphaF ());
+    cairo_rectangle (cr, bg->x, bg->y, bg->width, bg->height);
+    cairo_fill (cr);
+    cairo_restore (cr);
+  }
+  call_render (c, cr, w, bg, area, flags);
+}
+
+void gtkqt_cell_renderer_render2 (GtkCellRenderer *c, GdkDrawable *window, GtkWidget *w, GdkRectangle *bg, GdkRectangle *area,
+                                  GdkRectangle *expose, GtkCellRendererState flags)
+{
+  GtkCellRendererClass *k = GTK_CELL_RENDERER_GET_CLASS (c);
+  if (!k->render || builtin_renders (c)) {
+    cairo_t *cr = gdk_cairo_create (window);
+    gtk_cell_renderer_render (c, cr, w, bg, area, flags);
+    cairo_destroy (cr);
+    return;
+  }
+  ((Render2Func) (gpointer) k->render) (c, window, w, bg, area, expose, flags);
+}
+
+gboolean gtk_cell_renderer_activate (GtkCellRenderer *c, GdkEvent *event, GtkWidget *w, const gchar *path, const GdkRectangle *bg,
+                                     const GdkRectangle *area, GtkCellRendererState flags)
+{
+  GtkCellRendererClass *k = GTK_CELL_RENDERER_GET_CLASS (c);
+  if (rd (c)->kind == R_TOGGLE && rd (c)->activatable) { g_signal_emit_by_name (c, "toggled", path); return TRUE; }
+  return k->activate && c->mode == GTK_CELL_RENDERER_MODE_ACTIVATABLE ? k->activate (c, event, w, path, bg, area, flags) : FALSE;
+}
+
+void gtk_cell_renderer_stop_editing (GtkCellRenderer *c, gboolean canceled)
+{
+  if (!c->editing) return;
+  c->editing = FALSE;
+  if (canceled) g_signal_emit_by_name (c, "editing-canceled");
+}
+
+GtkStateFlags gtk_cell_renderer_get_state (GtkCellRenderer *c, GtkWidget *w, GtkCellRendererState cell_state)
+{
+  guint f = 0;
+  if (!c->sensitive || (w && !gtk_widget_is_sensitive (w)) || (cell_state & GTK_CELL_RENDERER_INSENSITIVE)) f |= GTK_STATE_FLAG_INSENSITIVE;
+  if (cell_state & GTK_CELL_RENDERER_SELECTED) f |= GTK_STATE_FLAG_SELECTED;
+  if (cell_state & GTK_CELL_RENDERER_PRELIT) f |= GTK_STATE_FLAG_PRELIGHT;
+  if (cell_state & GTK_CELL_RENDERER_FOCUSED) f |= GTK_STATE_FLAG_FOCUSED;
+  return (GtkStateFlags) f;
+}
 }
 
 /* A column's list of cells with their attribute mappings (also used by combo boxes). */
 struct Cell {
   GtkCellRenderer *renderer;
+  bool expand = true;
   QList<QPair<QByteArray, int>> attrs;
   GtkTreeCellDataFunc func = nullptr;
   gpointer func_data = nullptr;
@@ -401,6 +852,31 @@ static void gtk_tree_view_column_class_init (GtkTreeViewColumnClass *klass)
               [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_expand ((GtkTreeViewColumn *) o, g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("resizable", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_resizable ((GtkTreeViewColumn *) o, g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_enum ("sizing", nullptr, nullptr, gtk_tree_view_column_sizing_get_type (), GTK_TREE_VIEW_COLUMN_GROW_ONLY, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_sizing ((GtkTreeViewColumn *) o, (GtkTreeViewColumnSizing) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, ((GtkTreeViewColumn *) o)->column_type); });
+  gtkqt_prop (klass, g_param_spec_int ("fixed-width", nullptr, nullptr, -1, G_MAXINT, -1, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_fixed_width ((GtkTreeViewColumn *) o, g_value_get_int (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, ((GtkTreeViewColumn *) o)->fixed_width); });
+  gtkqt_prop (klass, g_param_spec_int ("min-width", nullptr, nullptr, -1, G_MAXINT, -1, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_min_width ((GtkTreeViewColumn *) o, g_value_get_int (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_int ("max-width", nullptr, nullptr, -1, G_MAXINT, -1, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_max_width ((GtkTreeViewColumn *) o, g_value_get_int (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("visible", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_visible ((GtkTreeViewColumn *) o, g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, ((GtkTreeViewColumn *) o)->visible); });
+  gtkqt_prop (klass, g_param_spec_boolean ("clickable", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_clickable ((GtkTreeViewColumn *) o, g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("reorderable", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_reorderable ((GtkTreeViewColumn *) o, g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("sort-indicator", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_sort_indicator ((GtkTreeViewColumn *) o, g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_float ("alignment", nullptr, nullptr, 0, 1, 0, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_alignment ((GtkTreeViewColumn *) o, g_value_get_float (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_int ("spacing", nullptr, nullptr, 0, G_MAXINT, 0, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_spacing ((GtkTreeViewColumn *) o, g_value_get_int (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_object ("widget", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_widget ((GtkTreeViewColumn *) o, (GtkWidget *) g_value_get_object (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("sort-column-id", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_tree_view_column_set_sort_column_id ((GtkTreeViewColumn *) o, g_value_get_int (v)); }, nullptr);
 }
@@ -408,74 +884,271 @@ static void gtk_tree_view_column_class_init (GtkTreeViewColumnClass *klass)
 /* ======================================================================
  * The Qt adapter
  * ====================================================================== */
+/* The view's own tree of the model's rows, kept in step by the model's
+ * signals, as GtkTreeView keeps one: Qt's indexes point at its nodes, and
+ * the model is asked for the values of a node through its path (or the
+ * iter it gave, when its iters persist). */
+struct MNode {
+  MNode *parent = nullptr;
+  QList<MNode *> children;
+  int row = 0;
+  GtkTreeIter iter {};
+  bool has_iter = false;
+  ~MNode () { qDeleteAll (children); }
+};
+
 class GtkQtItemModel : public QAbstractItemModel {
 public:
   GtkTreeModel *model;
+  MNode root;
+  bool persist = false;
+  gulong handlers[5] = {};
   std::function<QList<GObject *> ()> columns;   /* GtkTreeViewColumn* list, or a single pseudo column */
   std::function<QList<Cell> *(GObject *)> cells_of;
+  std::function<bool (GtkTreeIter *)> is_separator;   /* row separator function */
 
-  GtkQtItemModel (GtkTreeModel *m) : model (m) { store (m)->adapters << this; }
-  ~GtkQtItemModel () override { if (model) store (model)->adapters.removeAll (this); }
-
-  Row *row (const QModelIndex &i) const { return i.isValid () ? static_cast<Row *> (i.internalPointer ()) : &store (model)->root; }
-  QModelIndex index_of (Row *r, int col = 0) const
+  bool separator_row (const QModelIndex &i) const
   {
-    if (!r || r == &store (model)->root) return QModelIndex ();
-    return createIndex (r->index (), col, r);
+    GtkTreeIter it;
+    return is_separator && iter_of (node (i), &it) && is_separator (&it);
   }
+
+  GtkQtItemModel (GtkTreeModel *m) : model ((GtkTreeModel *) g_object_ref (m))
+  {
+    persist = gtk_tree_model_get_flags (m) & GTK_TREE_MODEL_ITERS_PERSIST;
+    handlers[0] = g_signal_connect (m, "row-inserted", G_CALLBACK (on_inserted), this);
+    handlers[1] = g_signal_connect (m, "row-deleted", G_CALLBACK (on_deleted), this);
+    handlers[2] = g_signal_connect (m, "row-changed", G_CALLBACK (on_changed), this);
+    handlers[3] = g_signal_connect (m, "row-has-child-toggled", G_CALLBACK (on_child_toggled), this);
+    handlers[4] = g_signal_connect (m, "rows-reordered", G_CALLBACK (on_reordered), this);
+    build (&root, nullptr);
+  }
+  ~GtkQtItemModel () override { release (); }
+  void release ()
+  {
+    if (!model) return;
+    for (gulong h : handlers) if (h) g_signal_handler_disconnect (model, h);
+    g_object_unref (model);
+    model = nullptr;
+  }
+
+  /* ---------- the mirror tree ---------- */
+  void build (MNode *n, GtkTreeIter *parent)
+  {
+    GtkTreeIter it;
+    if (!gtk_tree_model_iter_children (model, &it, parent)) return;
+    do {
+      auto *c = new MNode;
+      c->parent = n;
+      c->row = n->children.size ();
+      if (persist) { c->iter = it; c->has_iter = true; }
+      n->children << c;
+      if (gtk_tree_model_iter_has_child (model, &it)) { GtkTreeIter ci = it; build (c, &ci); }
+    } while (gtk_tree_model_iter_next (model, &it));
+  }
+  static void renumber (MNode *parent, int from = 0)
+  {
+    for (int i = from; i < parent->children.size (); i++) parent->children[i]->row = i;
+  }
+  GtkTreePath *path_of (MNode *n) const
+  {
+    GtkTreePath *p = gtk_tree_path_new ();
+    for (MNode *x = n; x && x->parent; x = x->parent) gtk_tree_path_prepend_index (p, x->row);
+    return p;
+  }
+  MNode *node_at (GtkTreePath *p) const
+  {
+    if (!p) return nullptr;
+    int depth = gtk_tree_path_get_depth (p);
+    gint *idx = gtk_tree_path_get_indices (p);
+    const MNode *n = &root;
+    for (int k = 0; k < depth; k++) {
+      if (idx[k] < 0 || idx[k] >= n->children.size ()) return nullptr;
+      n = n->children[idx[k]];
+    }
+    return n == &root ? nullptr : const_cast<MNode *> (n);
+  }
+  /* the node of a model iter */
+  MNode *node_of_iter (GtkTreeIter *it) const
+  {
+    if (!model || !it) return nullptr;
+    GtkTreePath *p = gtk_tree_model_get_path (model, it);
+    MNode *n = node_at (p);
+    gtk_tree_path_free (p);
+    return n;
+  }
+  bool iter_of (MNode *n, GtkTreeIter *it) const
+  {
+    if (!model || !n || n == &root) return false;
+    if (n->has_iter) { *it = n->iter; return true; }
+    GtkTreePath *p = path_of (n);
+    bool ok = gtk_tree_model_get_iter (model, it, p);
+    gtk_tree_path_free (p);
+    return ok;
+  }
+  MNode *node (const QModelIndex &i) const { return i.isValid () ? static_cast<MNode *> (i.internalPointer ()) : const_cast<MNode *> (&root); }
+  QModelIndex index_of (MNode *n, int col = 0) const
+  {
+    if (!n || n == &root) return QModelIndex ();
+    return createIndex (n->row, col, n);
+  }
+
+  /* ---------- the model's signals ---------- */
+  static MNode *parent_node (GtkQtItemModel *a, GtkTreePath *path)
+  {
+    if (gtk_tree_path_get_depth (path) <= 1) return &a->root;
+    GtkTreePath *pp = gtk_tree_path_copy (path);
+    gtk_tree_path_up (pp);
+    MNode *n = a->node_at (pp);
+    gtk_tree_path_free (pp);
+    return n;
+  }
+  static void on_inserted (GtkTreeModel *m, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
+  {
+    auto *a = static_cast<GtkQtItemModel *> (data);
+    MNode *parent = parent_node (a, path);
+    if (!parent) return;
+    GtkTreeIter pit;
+    bool has_parent = parent != &a->root && a->iter_of (parent, &pit);
+    /* the parent's rows were read already (it was built after the insert) */
+    if (parent->children.size () >= gtk_tree_model_iter_n_children (m, has_parent ? &pit : nullptr)) return;
+    int pos = gtk_tree_path_get_indices (path)[gtk_tree_path_get_depth (path) - 1];
+    if (pos < 0 || pos > parent->children.size ()) return;
+    a->beginInsertRows (a->index_of (parent), pos, pos);
+    auto *n = new MNode;
+    n->parent = parent;
+    if (a->persist) { n->iter = *iter; n->has_iter = true; }
+    parent->children.insert (pos, n);
+    renumber (parent, pos);
+    if (gtk_tree_model_iter_has_child (m, iter)) { GtkTreeIter c = *iter; a->build (n, &c); }
+    a->endInsertRows ();
+  }
+  static void on_deleted (GtkTreeModel *, GtkTreePath *path, gpointer data)
+  {
+    auto *a = static_cast<GtkQtItemModel *> (data);
+    MNode *n = a->node_at (path);
+    if (!n) return;
+    MNode *parent = n->parent;
+    int pos = n->row;
+    a->beginRemoveRows (a->index_of (parent), pos, pos);
+    parent->children.removeAt (pos);
+    delete n;
+    renumber (parent, pos);
+    a->endRemoveRows ();
+  }
+  static void on_changed (GtkTreeModel *, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
+  {
+    auto *a = static_cast<GtkQtItemModel *> (data);
+    MNode *n = a->node_at (path);
+    if (!n) return;
+    if (a->persist) { n->iter = *iter; n->has_iter = true; }
+    Q_EMIT a->dataChanged (a->index_of (n, 0), a->index_of (n, a->columnCount (QModelIndex ()) - 1));
+  }
+  static void on_child_toggled (GtkTreeModel *m, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
+  {
+    auto *a = static_cast<GtkQtItemModel *> (data);
+    MNode *n = a->node_at (path);
+    if (!n) return;
+    bool has = gtk_tree_model_iter_has_child (m, iter);
+    if (has && n->children.isEmpty ()) {
+      int count = gtk_tree_model_iter_n_children (m, iter);
+      if (count <= 0) return;
+      a->beginInsertRows (a->index_of (n), 0, count - 1);
+      GtkTreeIter c = *iter;
+      a->build (n, &c);
+      a->endInsertRows ();
+    } else if (!has && !n->children.isEmpty ()) {
+      a->beginRemoveRows (a->index_of (n), 0, n->children.size () - 1);
+      qDeleteAll (n->children);
+      n->children.clear ();
+      a->endRemoveRows ();
+    }
+  }
+  static void on_reordered (GtkTreeModel *, GtkTreePath *path, GtkTreeIter *, gint *order, gpointer data)
+  {
+    auto *a = static_cast<GtkQtItemModel *> (data);
+    MNode *n = gtk_tree_path_get_depth (path) == 0 ? &a->root : a->node_at (path);
+    if (!n || !order) return;
+    QList<MNode *> old = n->children, now;
+    for (int i = 0; i < old.size (); i++) {
+      if (order[i] < 0 || order[i] >= old.size ()) return;
+      now << old[order[i]];
+    }
+    QList<QPersistentModelIndex> parents;
+    if (n != &a->root) parents << QPersistentModelIndex (a->index_of (n));
+    Q_EMIT a->layoutAboutToBeChanged (parents, QAbstractItemModel::VerticalSortHint);
+    n->children = now;
+    renumber (n);
+    for (const QModelIndex &pi : a->persistentIndexList ()) {
+      auto *x = static_cast<MNode *> (pi.internalPointer ());
+      if (x && x->parent == n) a->changePersistentIndex (pi, a->createIndex (x->row, pi.column (), x));
+    }
+    Q_EMIT a->layoutChanged (parents, QAbstractItemModel::VerticalSortHint);
+  }
+
   QModelIndex index (int r, int c, const QModelIndex &parent) const override
   {
-    Row *p = row (parent);
+    MNode *p = node (parent);
     if (r < 0 || r >= p->children.size () || c < 0 || c >= columnCount (parent)) return QModelIndex ();
     return createIndex (r, c, p->children[r]);
   }
   QModelIndex parent (const QModelIndex &i) const override
   {
     if (!i.isValid ()) return QModelIndex ();
-    Row *r = row (i);
-    return index_of (r->parent);
+    return index_of (node (i)->parent);
   }
   int rowCount (const QModelIndex &parent) const override
   {
-    if (parent.column () > 0) return 0;
-    return row (parent)->children.size ();
+    if (parent.column () > 0 || !model) return 0;
+    return node (parent)->children.size ();
   }
   int columnCount (const QModelIndex &) const override { return qMax (1, (int) columns ().size ()); }
 
   /* GTK cell rendering protocol: attributes -> renderer properties -> data func */
-  void prepare (GObject *column, Cell &c, Row *r) const
+  void prepare (GObject *column, Cell &c, GtkTreeIter *it) const
   {
-    GtkTreeIter it;
-    set_iter (model, &it, r);
     for (auto &a : c.attrs) {
-      if (a.second < 0 || a.second >= (int) r->values.size ()) continue;
       GParamSpec *ps = g_object_class_find_property (G_OBJECT_GET_CLASS (c.renderer), a.first.constData ());
-      if (!ps) continue;
+      if (!ps || a.second < 0) continue;
+      GValue mv = G_VALUE_INIT;
+      gtk_tree_model_get_value (model, it, a.second, &mv);
+      if (!G_IS_VALUE (&mv)) continue;
       GValue v = G_VALUE_INIT;
       g_value_init (&v, ps->value_type);
-      if (g_value_type_transformable (G_VALUE_TYPE (&r->values[a.second]), ps->value_type)) {
-        g_value_transform (&r->values[a.second], &v);
+      if (g_value_type_transformable (G_VALUE_TYPE (&mv), ps->value_type)) {
+        g_value_transform (&mv, &v);
         g_object_set_property (G_OBJECT (c.renderer), a.first.constData (), &v);
       }
       g_value_unset (&v);
+      g_value_unset (&mv);
     }
-    if (c.func) c.func ((GtkTreeViewColumn *) column, c.renderer, model, &it, c.func_data);
+    if (c.func) c.func ((GtkTreeViewColumn *) column, c.renderer, model, it, c.func_data);
+  }
+  /* the cells of column col prepared for row i */
+  QList<Cell> *prepared (const QModelIndex &i, GObject **column = nullptr) const
+  {
+    QList<GObject *> cols = columns ();
+    if (!model || i.column () >= cols.size ()) return nullptr;
+    QList<Cell> *cells = cells_of (cols[i.column ()]);
+    GtkTreeIter it;
+    if (!cells || !iter_of (node (i), &it)) return nullptr;
+    for (Cell &c : *cells) prepare (cols[i.column ()], c, &it);
+    if (column) *column = cols[i.column ()];
+    return cells;
   }
 
   QVariant data (const QModelIndex &i, int role) const override
   {
     if (!i.isValid ()) return QVariant ();
-    QList<GObject *> cols = columns ();
-    if (i.column () >= cols.size ()) return QVariant ();
-    QList<Cell> *cells = cells_of (cols[i.column ()]);
+    if (is_separator && (role == Qt::AccessibleDescriptionRole || role == Qt::DisplayRole) && separator_row (i))
+      return role == Qt::AccessibleDescriptionRole ? QVariant (QStringLiteral ("separator")) : QVariant ();
+    QList<Cell> *cells = prepared (i);
     if (!cells) return QVariant ();
-    Row *r = row (i);
     QVariant out;
     QStringList texts;
     for (Cell &c : *cells) {
-      prepare (cols[i.column ()], c, r);
       RendererData *d = rd (c.renderer);
-      if (!d->visible) continue;
+      if (!c.renderer->visible) continue;
       switch (d->kind) {
       case R_TOGGLE:
         if (role == Qt::CheckStateRole) out = d->active ? Qt::Checked : Qt::Unchecked;
@@ -488,7 +1161,7 @@ public:
         break;
       case R_PROGRESS:
         if (role == Qt::UserRole + 1) out = d->value;
-        if (role == Qt::DisplayRole) texts << (d->text.isEmpty () ? QStringLiteral ("%1 %").arg (d->value) : d->text);
+        if (role == Qt::DisplayRole) texts << (d->text_null ? QStringLiteral ("%1 %").arg (d->value) : d->text);
         break;
       default:
         if (role == Qt::DisplayRole || role == Qt::EditRole) {
@@ -498,9 +1171,11 @@ public:
           texts << t;
         }
         if (role == Qt::ForegroundRole && !d->foreground.isEmpty ()) out = QBrush (QColor (d->foreground));
-        if (role == Qt::BackgroundRole && !d->background.isEmpty ()) out = QBrush (QColor (d->background));
-        if (role == Qt::FontRole && (d->weight >= 600 || d->markup.contains ("<b>"))) { QFont f; f.setBold (true); out = f; }
-        if (role == Qt::TextAlignmentRole) out = int ((d->xalign > 0.75 ? Qt::AlignRight : d->xalign > 0.25 ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter);
+        if (role == Qt::BackgroundRole && c.renderer->cell_background_set && !d->background.isEmpty ()) out = QBrush (QColor (d->background));
+        if (role == Qt::FontRole && (d->weight != 400 || d->scale != 1.0 || !d->font.isEmpty () || d->size_points > 0))
+          out = cell_font (c.renderer, nullptr);
+        else if (role == Qt::FontRole && d->markup.contains ("<b>")) { QFont f; f.setBold (true); out = f; }
+        if (role == Qt::TextAlignmentRole && !out.isValid ()) out = int ((c.renderer->xalign > 0.75 ? Qt::AlignRight : c.renderer->xalign > 0.25 ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter);
         break;
       }
     }
@@ -511,12 +1186,10 @@ public:
   Qt::ItemFlags flags (const QModelIndex &i) const override
   {
     if (!i.isValid ()) return Qt::NoItemFlags;
+    if (separator_row (i)) return Qt::NoItemFlags;
     Qt::ItemFlags f = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
-    QList<GObject *> cols = columns ();
-    if (i.column () < cols.size ())
-      if (QList<Cell> *cells = cells_of (cols[i.column ()]))
+    if (QList<Cell> *cells = prepared (i))
         for (Cell &c : *cells) {
-          prepare (cols[i.column ()], c, row (i));
           if (rd (c.renderer)->kind == R_TOGGLE && rd (c.renderer)->activatable) f |= Qt::ItemIsUserCheckable;
           if (rd (c.renderer)->kind == R_TEXT && rd (c.renderer)->editable) f |= Qt::ItemIsEditable;
         }
@@ -531,7 +1204,7 @@ public:
     if (!i.isValid () || i.column () >= cols.size ()) return false;
     QList<Cell> *cells = cells_of (cols[i.column ()]);
     if (!cells) return false;
-    GtkTreePath *p = row_path (row (i));
+    GtkTreePath *p = path_of (node (i));
     gchar *ps = gtk_tree_path_to_string (p);
     gtk_tree_path_free (p);
     GtkQtEmitGuard guard;
@@ -572,440 +1245,16 @@ public:
     }
   }
 
-  /* change notifications coming from the store */
-  void before_insert (Row *parent, int pos) { beginInsertRows (index_of (parent), pos, pos); }
-  void after_insert () { endInsertRows (); }
-  void before_remove (Row *r) { beginRemoveRows (index_of (r->parent), r->index (), r->index ()); }
-  void after_remove () { endRemoveRows (); }
-  void changed (Row *r) { Q_EMIT dataChanged (index_of (r, 0), index_of (r, columnCount (QModelIndex ()) - 1)); }
-  void relayout_begin () { Q_EMIT layoutAboutToBeChanged (); }
-  void relayout_end ()
-  {
-    for (const QModelIndex &old : persistentIndexList ()) {
-      Row *r = static_cast<Row *> (old.internalPointer ());
-      changePersistentIndex (old, createIndex (r->index (), old.column (), r));
-    }
-    Q_EMIT layoutChanged ();
-  }
   void reset () { beginResetModel (); endResetModel (); }
-  void detach () { beginResetModel (); model = nullptr; endResetModel (); }
-};
-
-/* ---------- store operations ---------- */
-static void emit_row_signal (GtkTreeModel *m, const char *sig, Row *r)
-{
-  GtkTreePath *p = row_path (r);
-  GtkTreeIter it;
-  set_iter (m, &it, r);
-  GtkQtEmitGuard guard;
-  if (!strcmp (sig, "row-deleted")) g_signal_emit_by_name (m, sig, p);
-  else g_signal_emit_by_name (m, sig, p, &it);
-  gtk_tree_path_free (p);
-}
-
-static int compare_rows (GtkTreeModel *m, Row *a, Row *b)
-{
-  StoreData *d = store (m);
-  int col = d->sort_column;
-  if (d->sort_funcs.contains (col)) {
-    GtkTreeIter ia, ib;
-    set_iter (m, &ia, a);
-    set_iter (m, &ib, b);
-    return d->sort_funcs[col].func (m, &ia, &ib, d->sort_funcs[col].data);
-  }
-  if (col < 0 || col >= d->types.size ()) return 0;
-  const GValue *va = &a->values[col], *vb = &b->values[col];
-  switch (G_TYPE_FUNDAMENTAL (d->types[col])) {
-  case G_TYPE_STRING: return g_utf8_collate (g_value_get_string (va) ? g_value_get_string (va) : "", g_value_get_string (vb) ? g_value_get_string (vb) : "");
-  case G_TYPE_INT: return (g_value_get_int (va) > g_value_get_int (vb)) - (g_value_get_int (va) < g_value_get_int (vb));
-  case G_TYPE_UINT: return (g_value_get_uint (va) > g_value_get_uint (vb)) - (g_value_get_uint (va) < g_value_get_uint (vb));
-  case G_TYPE_INT64: return (g_value_get_int64 (va) > g_value_get_int64 (vb)) - (g_value_get_int64 (va) < g_value_get_int64 (vb));
-  case G_TYPE_LONG: return (g_value_get_long (va) > g_value_get_long (vb)) - (g_value_get_long (va) < g_value_get_long (vb));
-  case G_TYPE_DOUBLE: return (g_value_get_double (va) > g_value_get_double (vb)) - (g_value_get_double (va) < g_value_get_double (vb));
-  case G_TYPE_FLOAT: return (g_value_get_float (va) > g_value_get_float (vb)) - (g_value_get_float (va) < g_value_get_float (vb));
-  case G_TYPE_BOOLEAN: return g_value_get_boolean (va) - g_value_get_boolean (vb);
-  default: return 0;
-  }
-}
-
-static void sort_children (GtkTreeModel *m, Row *parent)
-{
-  StoreData *d = store (m);
-  std::stable_sort (parent->children.begin (), parent->children.end (), [m, d] (Row *a, Row *b) {
-    int c = compare_rows (m, a, b);
-    return d->sort_order == GTK_SORT_ASCENDING ? c < 0 : c > 0;
-  });
-  for (Row *c : parent->children) if (!c->children.isEmpty ()) sort_children (m, c);
-}
-
-static void resort (GtkTreeModel *m)
-{
-  StoreData *d = store (m);
-  if (d->sort_column == GTK_TREE_SORTABLE_UNSORTED_SORT_COLUMN_ID) return;
-  for (auto &a : d->adapters) if (a) a->relayout_begin ();
-  sort_children (m, &d->root);
-  for (auto &a : d->adapters) if (a) a->relayout_end ();
-}
-
-static Row *store_insert (GtkTreeModel *m, Row *parent, int pos, GtkTreeIter *iter)
-{
-  StoreData *d = store (m);
-  if (!parent) parent = &d->root;
-  if (pos < 0 || pos > parent->children.size ()) pos = parent->children.size ();
-  Row *r = new_row (d);
-  r->parent = parent;
-  for (auto &a : d->adapters) if (a) a->before_insert (parent, pos);
-  parent->children.insert (pos, r);
-  for (auto &a : d->adapters) if (a) a->after_insert ();
-  set_iter (m, iter, r);
-  emit_row_signal (m, "row-inserted", r);
-  return r;
-}
-
-static void store_set_value (GtkTreeModel *m, Row *r, int col, const GValue *v)
-{
-  StoreData *d = store (m);
-  if (!r || col < 0 || col >= d->types.size ()) return;
-  if (G_VALUE_TYPE (v) == d->types[col]) g_value_copy (v, &r->values[col]);
-  else if (!g_value_transform (v, &r->values[col])) g_warning ("gtk-made-qt: cannot store %s in column %d", G_VALUE_TYPE_NAME (v), col);
-}
-
-static void store_set_valist (GtkTreeModel *m, GtkTreeIter *iter, va_list ap)
-{
-  StoreData *d = store (m);
-  Row *r = iter_row (m, iter);
-  if (!r) return;
-  for (int col = va_arg (ap, gint); col != -1; col = va_arg (ap, gint)) {
-    if (col < 0 || col >= d->types.size ()) { g_warning ("gtk-made-qt: invalid column %d", col); return; }
-    GValue v = G_VALUE_INIT;
-    gchar *err = nullptr;
-    G_VALUE_COLLECT_INIT (&v, d->types[col], ap, 0, &err);
-    if (err) { g_warning ("%s", err); g_free (err); return; }
-    g_value_copy (&v, &r->values[col]);
-    g_value_unset (&v);
-  }
-  for (auto &a : d->adapters) if (a) a->changed (r);
-  emit_row_signal (m, "row-changed", r);
-  if (d->sort_column >= 0) resort (m);
-}
-
-static gboolean store_remove (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  StoreData *d = store (m);
-  Row *r = iter_row (m, iter);
-  if (!r) return FALSE;
-  Row *parent = r->parent;
-  int pos = r->index ();
-  GtkTreePath *p = row_path (r);
-  for (GtkTreeRowReference *ref : d->refs)
-    for (Row *x = ref->row; x; x = x->parent)
-      if (x == r) { ref->row = nullptr; break; }
-  for (auto &a : d->adapters) if (a) a->before_remove (r);
-  parent->children.removeAt (pos);
-  delete r;
-  for (auto &a : d->adapters) if (a) a->after_remove ();
+  void detach ()
   {
-    GtkQtEmitGuard guard;
-    g_signal_emit_by_name (m, "row-deleted", p);
+    beginResetModel ();
+    release ();
+    qDeleteAll (root.children);
+    root.children.clear ();
+    endResetModel ();
   }
-  gtk_tree_path_free (p);
-  if (pos < parent->children.size ()) { set_iter (m, iter, parent->children[pos]); return TRUE; }
-  set_iter (m, iter, nullptr);
-  return FALSE;
-}
-
-static void store_clear (GtkTreeModel *m)
-{
-  StoreData *d = store (m);
-  while (!d->root.children.isEmpty ()) {
-    GtkTreeIter it;
-    set_iter (m, &it, d->root.children.last ());
-    store_remove (m, &it);
-  }
-}
-
-static void store_init_types (GtkTreeModel *m, gint n, GType *types)
-{
-  StoreData *d = store (m);
-  d->types.clear ();
-  for (int i = 0; i < n; i++) d->types << types[i];
-}
-
-extern "C" {
-
-GtkListStore *gtk_list_store_newv (gint n_columns, GType *types)
-{
-  auto *s = (GtkListStore *) g_object_new (GTK_TYPE_LIST_STORE, nullptr);
-  store_init_types (GTK_TREE_MODEL (s), n_columns, types);
-  return s;
-}
-
-GtkListStore *gtk_list_store_new (gint n_columns, ...)
-{
-  QVector<GType> t;
-  va_list ap;
-  va_start (ap, n_columns);
-  for (int i = 0; i < n_columns; i++) t << va_arg (ap, GType);
-  va_end (ap);
-  return gtk_list_store_newv (n_columns, t.data ());
-}
-
-void gtk_list_store_set_valist (GtkListStore *s, GtkTreeIter *iter, va_list ap) { store_set_valist (GTK_TREE_MODEL (s), iter, ap); }
-
-void gtk_list_store_set (GtkListStore *s, GtkTreeIter *iter, ...)
-{
-  va_list ap;
-  va_start (ap, iter);
-  store_set_valist (GTK_TREE_MODEL (s), iter, ap);
-  va_end (ap);
-}
-
-void gtk_list_store_set_value (GtkListStore *s, GtkTreeIter *iter, gint column, GValue *value)
-{
-  Row *r = iter_row (GTK_TREE_MODEL (s), iter);
-  store_set_value (GTK_TREE_MODEL (s), r, column, value);
-  if (r) { for (auto &a : store (s)->adapters) if (a) a->changed (r); emit_row_signal (GTK_TREE_MODEL (s), "row-changed", r); }
-}
-
-gboolean gtk_list_store_remove (GtkListStore *s, GtkTreeIter *iter) { return store_remove (GTK_TREE_MODEL (s), iter); }
-void gtk_list_store_insert (GtkListStore *s, GtkTreeIter *iter, gint position) { store_insert (GTK_TREE_MODEL (s), nullptr, position, iter); }
-
-void gtk_list_store_insert_with_values (GtkListStore *s, GtkTreeIter *iter, gint position, ...)
-{
-  GtkTreeIter local;
-  if (!iter) iter = &local;
-  store_insert (GTK_TREE_MODEL (s), nullptr, position, iter);
-  va_list ap;
-  va_start (ap, position);
-  store_set_valist (GTK_TREE_MODEL (s), iter, ap);
-  va_end (ap);
-}
-
-void gtk_list_store_prepend (GtkListStore *s, GtkTreeIter *iter) { store_insert (GTK_TREE_MODEL (s), nullptr, 0, iter); }
-void gtk_list_store_append (GtkListStore *s, GtkTreeIter *iter) { store_insert (GTK_TREE_MODEL (s), nullptr, -1, iter); }
-void gtk_list_store_clear (GtkListStore *s) { store_clear (GTK_TREE_MODEL (s)); }
-gboolean gtk_list_store_iter_is_valid (GtkListStore *s, GtkTreeIter *iter) { return iter_row (GTK_TREE_MODEL (s), iter) != nullptr; }
-
-void gtk_list_store_swap (GtkListStore *s, GtkTreeIter *a, GtkTreeIter *b)
-{
-  Row *ra = iter_row (GTK_TREE_MODEL (s), a), *rb = iter_row (GTK_TREE_MODEL (s), b);
-  if (!ra || !rb) return;
-  StoreData *d = store (s);
-  for (auto &ad : d->adapters) if (ad) ad->relayout_begin ();
-  d->root.children.swapItemsAt (ra->index (), rb->index ());
-  for (auto &ad : d->adapters) if (ad) ad->relayout_end ();
-}
-
-GtkTreeStore *gtk_tree_store_newv (gint n_columns, GType *types)
-{
-  auto *s = (GtkTreeStore *) g_object_new (GTK_TYPE_TREE_STORE, nullptr);
-  store_init_types (GTK_TREE_MODEL (s), n_columns, types);
-  return s;
-}
-
-GtkTreeStore *gtk_tree_store_new (gint n_columns, ...)
-{
-  QVector<GType> t;
-  va_list ap;
-  va_start (ap, n_columns);
-  for (int i = 0; i < n_columns; i++) t << va_arg (ap, GType);
-  va_end (ap);
-  return gtk_tree_store_newv (n_columns, t.data ());
-}
-
-void gtk_tree_store_set_valist (GtkTreeStore *s, GtkTreeIter *iter, va_list ap) { store_set_valist (GTK_TREE_MODEL (s), iter, ap); }
-
-void gtk_tree_store_set (GtkTreeStore *s, GtkTreeIter *iter, ...)
-{
-  va_list ap;
-  va_start (ap, iter);
-  store_set_valist (GTK_TREE_MODEL (s), iter, ap);
-  va_end (ap);
-}
-
-void gtk_tree_store_set_value (GtkTreeStore *s, GtkTreeIter *iter, gint column, GValue *value)
-{
-  gtk_list_store_set_value ((GtkListStore *) s, iter, column, value);
-}
-
-gboolean gtk_tree_store_remove (GtkTreeStore *s, GtkTreeIter *iter) { return store_remove (GTK_TREE_MODEL (s), iter); }
-
-void gtk_tree_store_insert (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *parent, gint position)
-{
-  store_insert (GTK_TREE_MODEL (s), parent ? iter_row (GTK_TREE_MODEL (s), parent) : nullptr, position, iter);
-}
-
-void gtk_tree_store_prepend (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *parent) { gtk_tree_store_insert (s, iter, parent, 0); }
-void gtk_tree_store_append (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *parent) { gtk_tree_store_insert (s, iter, parent, -1); }
-void gtk_tree_store_clear (GtkTreeStore *s) { store_clear (GTK_TREE_MODEL (s)); }
-
-/* ---------- GtkTreeModel ---------- */
-GtkTreeModelFlags gtk_tree_model_get_flags (GtkTreeModel *m)
-{
-  return store (m)->is_list ? (GtkTreeModelFlags) (GTK_TREE_MODEL_ITERS_PERSIST | GTK_TREE_MODEL_LIST_ONLY) : GTK_TREE_MODEL_ITERS_PERSIST;
-}
-gint gtk_tree_model_get_n_columns (GtkTreeModel *m) { return store (m)->types.size (); }
-GType gtk_tree_model_get_column_type (GtkTreeModel *m, gint index_) { return store (m)->types.value (index_, G_TYPE_INVALID); }
-
-gboolean gtk_tree_model_get_iter (GtkTreeModel *m, GtkTreeIter *iter, GtkTreePath *path)
-{
-  Row *r = path ? path_row (store (m), path) : nullptr;
-  set_iter (m, iter, r);
-  return r != nullptr;
-}
-
-gboolean gtk_tree_model_get_iter_from_string (GtkTreeModel *m, GtkTreeIter *iter, const gchar *path_string)
-{
-  GtkTreePath *p = gtk_tree_path_new_from_string (path_string);
-  gboolean ok = gtk_tree_model_get_iter (m, iter, p);
-  gtk_tree_path_free (p);
-  return ok;
-}
-
-gboolean gtk_tree_model_get_iter_first (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  StoreData *d = store (m);
-  set_iter (m, iter, d->root.children.isEmpty () ? nullptr : d->root.children.first ());
-  return !d->root.children.isEmpty ();
-}
-
-GtkTreePath *gtk_tree_model_get_path (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  Row *r = iter_row (m, iter);
-  return r ? row_path (r) : nullptr;
-}
-
-gchar *gtk_tree_model_get_string_from_iter (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  GtkTreePath *p = gtk_tree_model_get_path (m, iter);
-  gchar *s = p ? gtk_tree_path_to_string (p) : nullptr;
-  gtk_tree_path_free (p);
-  return s;
-}
-
-void gtk_tree_model_get_value (GtkTreeModel *m, GtkTreeIter *iter, gint column, GValue *value)
-{
-  StoreData *d = store (m);
-  Row *r = iter_row (m, iter);
-  g_value_init (value, d->types.value (column, G_TYPE_INT));
-  if (r && column >= 0 && column < (int) r->values.size ()) g_value_copy (&r->values[column], value);
-}
-
-void gtk_tree_model_get_valist (GtkTreeModel *m, GtkTreeIter *iter, va_list ap)
-{
-  Row *r = iter_row (m, iter);
-  for (int col = va_arg (ap, gint); col != -1; col = va_arg (ap, gint)) {
-    if (!r || col < 0 || col >= (int) r->values.size ()) { g_warning ("gtk_tree_model_get: invalid column or iter"); return; }
-    gchar *err = nullptr;
-    G_VALUE_LCOPY (&r->values[col], ap, 0, &err);
-    if (err) { g_warning ("%s", err); g_free (err); return; }
-  }
-}
-
-void gtk_tree_model_get (GtkTreeModel *m, GtkTreeIter *iter, ...)
-{
-  va_list ap;
-  va_start (ap, iter);
-  gtk_tree_model_get_valist (m, iter, ap);
-  va_end (ap);
-}
-
-gboolean gtk_tree_model_iter_next (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  Row *r = iter_row (m, iter);
-  if (!r) return FALSE;
-  int i = r->index () + 1;
-  Row *n = i < r->parent->children.size () ? r->parent->children[i] : nullptr;
-  set_iter (m, iter, n);
-  return n != nullptr;
-}
-
-gboolean gtk_tree_model_iter_previous (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  Row *r = iter_row (m, iter);
-  if (!r) return FALSE;
-  int i = r->index () - 1;
-  Row *n = i >= 0 ? r->parent->children[i] : nullptr;
-  set_iter (m, iter, n);
-  return n != nullptr;
-}
-
-gboolean gtk_tree_model_iter_children (GtkTreeModel *m, GtkTreeIter *iter, GtkTreeIter *parent)
-{
-  Row *p = parent ? iter_row (m, parent) : &store (m)->root;
-  Row *c = p && !p->children.isEmpty () ? p->children.first () : nullptr;
-  set_iter (m, iter, c);
-  return c != nullptr;
-}
-
-gboolean gtk_tree_model_iter_has_child (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  Row *r = iter_row (m, iter);
-  return r && !r->children.isEmpty ();
-}
-
-gint gtk_tree_model_iter_n_children (GtkTreeModel *m, GtkTreeIter *iter)
-{
-  Row *r = iter ? iter_row (m, iter) : &store (m)->root;
-  return r ? r->children.size () : 0;
-}
-
-gboolean gtk_tree_model_iter_nth_child (GtkTreeModel *m, GtkTreeIter *iter, GtkTreeIter *parent, gint n)
-{
-  Row *p = parent ? iter_row (m, parent) : &store (m)->root;
-  Row *c = p && n >= 0 && n < p->children.size () ? p->children[n] : nullptr;
-  set_iter (m, iter, c);
-  return c != nullptr;
-}
-
-gboolean gtk_tree_model_iter_parent (GtkTreeModel *m, GtkTreeIter *iter, GtkTreeIter *child)
-{
-  Row *r = iter_row (m, child);
-  Row *p = r && r->parent != &store (m)->root ? r->parent : nullptr;
-  set_iter (m, iter, p);
-  return p != nullptr;
-}
-
-static gboolean foreach_rec (GtkTreeModel *m, Row *r, GtkTreeModelForeachFunc func, gpointer data)
-{
-  for (Row *c : QList<Row *> (r->children)) {
-    GtkTreeIter it;
-    set_iter (m, &it, c);
-    GtkTreePath *p = row_path (c);
-    gboolean stop = func (m, p, &it, data);
-    gtk_tree_path_free (p);
-    if (stop || foreach_rec (m, c, func, data)) return TRUE;
-  }
-  return FALSE;
-}
-
-void gtk_tree_model_foreach (GtkTreeModel *m, GtkTreeModelForeachFunc func, gpointer data) { foreach_rec (m, &store (m)->root, func, data); }
-
-void gtk_tree_sortable_set_sort_column_id (GtkTreeSortable *sortable, gint sort_column_id, GtkSortType order)
-{
-  StoreData *d = store (sortable);
-  d->sort_column = sort_column_id;
-  d->sort_order = order;
-  resort ((GtkTreeModel *) sortable);
-  g_signal_emit_by_name (sortable, "sort-column-changed");
-}
-
-gboolean gtk_tree_sortable_get_sort_column_id (GtkTreeSortable *sortable, gint *sort_column_id, GtkSortType *order)
-{
-  StoreData *d = store (sortable);
-  if (sort_column_id) *sort_column_id = d->sort_column;
-  if (order) *order = d->sort_order;
-  return d->sort_column >= 0;
-}
-
-void gtk_tree_sortable_set_sort_func (GtkTreeSortable *sortable, gint id, GtkTreeIterCompareFunc func, gpointer data, GDestroyNotify destroy)
-{
-  StoreData *d = store (sortable);
-  if (d->sort_funcs.contains (id) && d->sort_funcs[id].destroy) d->sort_funcs[id].destroy (d->sort_funcs[id].data);
-  d->sort_funcs[id] = { func, data, destroy };
-}
-
-} /* extern "C" */
+};
 
 /* ======================================================================
  * Column API
@@ -1021,10 +1270,13 @@ static void cells_add_attributes (QList<Cell> &cells, GtkCellRenderer *cell, va_
   }
 }
 
-static void cells_pack (QList<Cell> &cells, GtkCellRenderer *cell)
+static void cells_pack (QList<Cell> &cells, GtkCellRenderer *cell, bool expand = true)
 {
   g_object_ref_sink (cell);
-  cells << Cell { cell, {} };
+  Cell c;
+  c.renderer = cell;
+  c.expand = expand;
+  cells << c;
 }
 
 extern "C" {
@@ -1043,8 +1295,8 @@ GtkTreeViewColumn *gtk_tree_view_column_new_with_attributes (const gchar *title,
   return c;
 }
 
-void gtk_tree_view_column_pack_start (GtkTreeViewColumn *c, GtkCellRenderer *cell, gboolean) { cells_pack (cd (c)->cells, cell); column_changed (c); }
-void gtk_tree_view_column_pack_end (GtkTreeViewColumn *c, GtkCellRenderer *cell, gboolean) { cells_pack (cd (c)->cells, cell); column_changed (c); }
+void gtk_tree_view_column_pack_start (GtkTreeViewColumn *c, GtkCellRenderer *cell, gboolean expand) { cells_pack (cd (c)->cells, cell, expand); column_changed (c); }
+void gtk_tree_view_column_pack_end (GtkTreeViewColumn *c, GtkCellRenderer *cell, gboolean expand) { cells_pack (cd (c)->cells, cell, expand); column_changed (c); }
 
 void gtk_tree_view_column_add_attribute (GtkTreeViewColumn *c, GtkCellRenderer *cell, const gchar *attribute, gint column)
 {
@@ -1159,10 +1411,26 @@ struct ViewData {
   gpointer column_drop_data = nullptr;
   GDestroyNotify column_drop_destroy = nullptr;
   GtkTreeViewColumn *expander_column = nullptr;
+  /* type-ahead search */
+  bool enable_search = true;
+  int search_column = -1;
+  bool search_column_set = false;
+  GtkTreeViewSearchEqualFunc search_func = nullptr;
+  gpointer search_data = nullptr;
+  GDestroyNotify search_destroy = nullptr;
+  QString search_text;
+  QElapsedTimer search_timer;
+  int tooltip_column = -1;
+  gulong tooltip_handler = 0;
+  GtkTreeViewRowSeparatorFunc separator = nullptr;
+  gpointer separator_data = nullptr;
+  GDestroyNotify separator_destroy = nullptr;
   ~ViewData ()
   {
     if (drag_dest) gtk_tree_path_free (drag_dest);
     if (column_drop_destroy) column_drop_destroy (column_drop_data);
+    if (search_destroy) search_destroy (search_data);
+    if (separator_destroy) separator_destroy (separator_data);
   }
 };
 static ViewData *vd (GtkWidget *w) { return static_cast<ViewData *> (g_object_get_data (G_OBJECT (w), "gtkqt-view")); }
@@ -1173,8 +1441,120 @@ public:
   using QStyledItemDelegate::QStyledItemDelegate;
   void paint (QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
   {
-    paint_cell (p, opt, i);
+    if (i.data (Qt::AccessibleDescriptionRole).toString () == QLatin1String ("separator")) {
+      p->save ();
+      p->setPen (opt.palette.color (QPalette::Mid));
+      int y = opt.rect.center ().y ();
+      p->drawLine (opt.rect.left (), y, opt.rect.right (), y);
+      p->restore ();
+      return;
+    }
+    if (!paint_by_renderers (p, opt, i)) paint_cell (p, opt, i);
     paint_marks (p, opt, i);
+  }
+
+  /* a column with a renderer the program wrote: its cells render
+   * themselves on cairo, laid out side by side as GtkTreeViewColumn does */
+  static GtkWidget *view_widget (const QStyleOptionViewItem &opt)
+  {
+    return opt.widget ? (GtkWidget *) opt.widget->property ("_gtkqt_widget").value<void *> () : nullptr;
+  }
+  static QList<Cell> *custom_cells (const QModelIndex &i)
+  {
+    auto *a = dynamic_cast<const GtkQtItemModel *> (i.model ());
+    QList<Cell> *cells = a ? a->prepared (i) : nullptr;
+    if (!cells) return nullptr;
+    for (const Cell &c : *cells) if (renders_itself (c.renderer)) return cells;
+    return nullptr;
+  }
+  static QVector<QRect> layout_cells (QList<Cell> *cells, GtkWidget *w, const QRect &r)
+  {
+    QVector<QRect> out (cells->size ());
+    QVector<int> nat (cells->size ());
+    int total = 0, expanders = 0;
+    for (int k = 0; k < cells->size (); k++) {
+      const Cell &c = (*cells)[k];
+      if (!c.renderer->visible) continue;
+      gint mn = 0, nt = 0;
+      gtk_cell_renderer_get_preferred_width (c.renderer, w, &mn, &nt);
+      nat[k] = nt;
+      total += nt;
+      if (c.expand) expanders++;
+    }
+    int extra = qMax (0, r.width () - total), x = r.x ();
+    for (int k = 0; k < cells->size (); k++) {
+      const Cell &c = (*cells)[k];
+      if (!c.renderer->visible) continue;
+      int wd = nat[k];
+      if (expanders ? c.expand : k == cells->size () - 1) {
+        int share = expanders ? extra / expanders : extra;
+        wd += share;
+        extra -= share;
+        if (expanders) expanders--;
+      }
+      out[k] = QRect (x, r.y (), qMin (wd, r.right () + 1 - x), r.height ());
+      x += wd;
+    }
+    return out;
+  }
+  bool paint_by_renderers (QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &i) const
+  {
+    QList<Cell> *cells = custom_cells (i);
+    if (!cells) return false;
+    QStyleOptionViewItem opt = option;
+    initStyleOption (&opt, i);
+    opt.text.clear ();
+    opt.icon = QIcon ();
+    opt.features &= ~QStyleOptionViewItem::HasCheckIndicator;
+    QStyle *st = opt.widget ? opt.widget->style () : QApplication::style ();
+    st->drawPrimitive (QStyle::PE_PanelItemViewItem, &opt, p, opt.widget);
+    GtkWidget *w = view_widget (opt);
+    guint flags = 0;
+    if (opt.state & QStyle::State_Selected) flags |= GTK_CELL_RENDERER_SELECTED;
+    if (opt.state & QStyle::State_MouseOver) flags |= GTK_CELL_RENDERER_PRELIT;
+    if (!(opt.state & QStyle::State_Enabled)) flags |= GTK_CELL_RENDERER_INSENSITIVE;
+    if (opt.state & QStyle::State_HasFocus) flags |= GTK_CELL_RENDERER_FOCUSED;
+    QRect r = opt.rect;
+    QVector<QRect> areas = layout_cells (cells, w, QRect (0, 0, r.width (), r.height ()));
+    qreal dpr = opt.widget ? opt.widget->devicePixelRatioF () : 1.0;
+    QImage img (QSize (qCeil (r.width () * dpr), qCeil (r.height () * dpr)), QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio (dpr);
+    img.fill (Qt::transparent);
+    cairo_surface_t *surf = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
+                                                                 img.bytesPerLine ());
+    cairo_surface_set_device_scale (surf, dpr, dpr);
+    cairo_t *cr = cairo_create (surf);
+    for (int k = 0; k < cells->size (); k++) {
+      GtkCellRenderer *c = (*cells)[k].renderer;
+      if (!c->visible || areas[k].isEmpty ()) continue;
+      GdkRectangle bg = { areas[k].x (), areas[k].y (), areas[k].width (), areas[k].height () };
+      GdkRectangle area = bg;
+      cairo_save (cr);
+      cairo_rectangle (cr, bg.x, bg.y, bg.width, bg.height);
+      cairo_clip (cr);
+      gtk_cell_renderer_render (c, cr, w, &bg, &area, (GtkCellRendererState) flags);
+      cairo_restore (cr);
+    }
+    cairo_destroy (cr);
+    cairo_surface_flush (surf);
+    cairo_surface_destroy (surf);
+    p->drawImage (r.topLeft (), img);
+    return true;
+  }
+  QSize sizeHint (const QStyleOptionViewItem &opt, const QModelIndex &i) const override
+  {
+    QList<Cell> *cells = custom_cells (i);
+    if (!cells) return QStyledItemDelegate::sizeHint (opt, i);
+    GtkWidget *w = view_widget (opt);
+    int wd = 0, h = 0;
+    for (const Cell &c : *cells) {
+      if (!c.renderer->visible) continue;
+      GtkRequisition nat;
+      gtk_cell_renderer_get_preferred_size (c.renderer, w, nullptr, &nat);
+      wd += nat.width;
+      h = qMax (h, nat.height);
+    }
+    return QSize (wd, h);
   }
   /* GTK draws grid lines and the drop position of a drag over the rows */
   void paint_marks (QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &i) const
@@ -1191,7 +1571,7 @@ public:
       p->setPen (opt.palette.color (QPalette::Midlight));
       p->drawLine (opt.rect.topRight (), opt.rect.bottomRight ());
     }
-    if (d->drag_dest && d->model && path_row (store (d->model), d->drag_dest) == static_cast<Row *> (i.internalPointer ())) {
+    if (d->drag_dest && d->adapter && d->adapter->node_at (d->drag_dest) == static_cast<MNode *> (i.internalPointer ())) {
       p->setPen (QPen (opt.palette.color (QPalette::Text), 2));
       QRect r = opt.rect.adjusted (0, 1, 0, -1);
       switch (d->drag_pos) {
@@ -1310,9 +1690,56 @@ static void column_allocate (GtkWidget *vw, int section)
   g_signal_emit_by_name (c->button, "size-allocate", &a);
 }
 
+/* typing finds a row as GTK's search does: the search column's text (or
+ * the program's equal function) from the cursor row on */
+class GtkQtTreeView : public QTreeView {
+public:
+  GtkWidget *gw;
+  explicit GtkQtTreeView (GtkWidget *w) : gw (w) {}
+  void keyboardSearch (const QString &search) override
+  {
+    ViewData *d = vd (gw);
+    if (!d || !d->enable_search || !d->adapter || !d->model) return;
+    if (d->search_column < 0 && !d->search_func) { QTreeView::keyboardSearch (search); return; }
+    if (!d->search_timer.isValid () || d->search_timer.elapsed () > QApplication::keyboardInputInterval ()) d->search_text.clear ();
+    d->search_timer.restart ();
+    d->search_text += search;
+    QByteArray key = d->search_text.toUtf8 ();
+    QModelIndex start = currentIndex ().isValid () ? currentIndex ().siblingAtColumn (0) : model ()->index (0, 0);
+    if (!start.isValid ()) return;
+    QModelIndex i = start;
+    do {
+      GtkTreeIter it;
+      if (d->adapter->iter_of (d->adapter->node (i), &it) && row_matches (d, key, &it)) {
+        setCurrentIndex (i);
+        scrollTo (i);
+        return;
+      }
+      QModelIndex next = indexBelow (i);
+      i = next.isValid () ? next : model ()->index (0, 0);
+    } while (i != start);
+  }
+  static bool row_matches (ViewData *d, const QByteArray &key, GtkTreeIter *it)
+  {
+    if (d->search_func) return !d->search_func (d->model, d->search_column, key.constData (), it, d->search_data);
+    GValue v = G_VALUE_INIT;
+    gtk_tree_model_get_value (d->model, it, d->search_column, &v);
+    bool ok = false;
+    if (G_IS_VALUE (&v)) {
+      GValue str = G_VALUE_INIT;
+      g_value_init (&str, G_TYPE_STRING);
+      if (g_value_transform (&v, &str) && g_value_get_string (&str))
+        ok = QString::fromUtf8 (g_value_get_string (&str)).startsWith (QString::fromUtf8 (key), Qt::CaseInsensitive);
+      g_value_unset (&str);
+      g_value_unset (&v);
+    }
+    return ok;
+  }
+};
+
 static QObject *tree_view_create (GtkWidget *w)
 {
-  auto *tv = new QTreeView;
+  auto *tv = new GtkQtTreeView (w);
   tv->setItemDelegate (new GtkQtCellDelegate (tv));
   tv->setUniformRowHeights (true);
   tv->setAllColumnsShowFocus (true);
@@ -1333,17 +1760,18 @@ static QObject *tree_view_create (GtkWidget *w)
   for (bool expanded : { true, false })
     gtkqt_connect (w, tv, expanded ? &QTreeView::expanded : &QTreeView::collapsed, [expanded] (GtkWidget *vw, const QModelIndex &i) {
       ViewData *vdd = vd (vw);
-      if (!vdd->model) return;
-      Row *r = static_cast<Row *> (i.internalPointer ());
+      if (!vdd->model || !vdd->adapter) return;
+      MNode *r = vdd->adapter->node (i);
       GtkTreeIter it;
-      set_iter (vdd->model, &it, r);
-      GtkTreePath *p = row_path (r);
+      if (!vdd->adapter->iter_of (r, &it)) return;
+      GtkTreePath *p = vdd->adapter->path_of (r);
       g_signal_emit_by_name (vw, expanded ? "row-expanded" : "row-collapsed", &it, p);
       gtk_tree_path_free (p);
     });
   gtkqt_connect (w, tv, &QTreeView::activated, [] (GtkWidget *vw, const QModelIndex &i) {
-    GtkTreePath *p = row_path (static_cast<Row *> (i.internalPointer ()));
     ViewData *d = vd (vw);
+    if (!d->adapter) return;
+    GtkTreePath *p = d->adapter->path_of (d->adapter->node (i));
     g_signal_emit_by_name (vw, "row-activated", p, i.column () < d->columns.size () ? d->columns[i.column ()] : nullptr);
     gtk_tree_path_free (p);
   });
@@ -1464,30 +1892,30 @@ public:
     ViewData *d = vd (view);
     GtkTreeSelection *s = d ? d->selection : nullptr;
     if (!s || !s->func || !d->adapter || !d->model || f == QItemSelectionModel::NoUpdate) { QItemSelectionModel::select (sel, f); return; }
-    QList<Row *> cur;
-    for (const QModelIndex &i : selectedRows ()) cur << d->adapter->row (i);
-    QList<Row *> want = (f & QItemSelectionModel::Clear) ? QList<Row *> () : cur;
+    QList<MNode *> cur;
+    for (const QModelIndex &i : selectedRows ()) cur << d->adapter->node (i);
+    QList<MNode *> want = (f & QItemSelectionModel::Clear) ? QList<MNode *> () : cur;
     for (const QModelIndex &i : sel.indexes ()) {
       if (i.column () != 0 && sel.contains (i.siblingAtColumn (0))) continue;
-      Row *r = d->adapter->row (i);
+      MNode *r = d->adapter->node (i);
       bool in = want.contains (r);
       if ((f & QItemSelectionModel::Select) && !in) want << r;
       else if ((f & QItemSelectionModel::Deselect) && in) want.removeAll (r);
       else if (f & QItemSelectionModel::Toggle) { if (in) want.removeAll (r); else want << r; }
     }
     /* ask about each row whose state would change */
-    auto ask = [&] (Row *r, bool selected) {
-      GtkTreePath *p = row_path (r);
+    auto ask = [&] (MNode *r, bool selected) {
+      GtkTreePath *p = d->adapter->path_of (r);
       gboolean ok = s->func (s, d->model, p, selected, s->func_data);
       gtk_tree_path_free (p);
       return ok;
     };
-    for (Row *r : QList<Row *> (want)) if (!cur.contains (r) && !ask (r, false)) want.removeAll (r);
-    for (Row *r : cur) if (!want.contains (r) && !ask (r, true)) want << r;
+    for (MNode *r : QList<MNode *> (want)) if (!cur.contains (r) && !ask (r, false)) want.removeAll (r);
+    for (MNode *r : cur) if (!want.contains (r) && !ask (r, true)) want << r;
     if (!d->adapter) return;
     QItemSelection out;
     int last = d->adapter->columnCount (QModelIndex ()) - 1;
-    for (Row *r : want) out.select (d->adapter->index_of (r, 0), d->adapter->index_of (r, last));
+    for (MNode *r : want) out.select (d->adapter->index_of (r, 0), d->adapter->index_of (r, last));
     QItemSelectionModel::select (out, QItemSelectionModel::ClearAndSelect | (f & QItemSelectionModel::Current));
   }
 };
@@ -1530,12 +1958,22 @@ void gtk_tree_view_set_model (GtkTreeView *view, GtkTreeModel *model)
   a->setParent (tv);
   a->columns = [w] { QList<GObject *> l; if (ViewData *vdd = vd (w)) for (auto *c : vdd->columns) l << G_OBJECT (c); return l; };
   a->cells_of = [] (GObject *c) -> QList<Cell> * { return &cd (c)->cells; };
+  a->is_separator = [w] (GtkTreeIter *it) {
+    ViewData *vdd = vd (w);
+    return vdd && vdd->separator && vdd->separator (vdd->model, it, vdd->separator_data);
+  };
   d->adapter = a;
   tv->setModel (a);
   QItemSelectionModel *old = tv->selectionModel ();
   tv->setSelectionModel (new GtkQtSelectionModel (a, w, a));
   delete old;
-  tv->setRootIsDecorated (!store (model)->is_list);
+  tv->setRootIsDecorated (!(gtk_tree_model_get_flags (model) & GTK_TREE_MODEL_LIST_ONLY));
+  /* GTK searches the first text column unless told otherwise */
+  if (!d->search_column_set) {
+    d->search_column = -1;
+    for (int c = 0; c < gtk_tree_model_get_n_columns (model); c++)
+      if (gtk_tree_model_get_column_type (model, c) == G_TYPE_STRING) { d->search_column = c; break; }
+  }
   gtk_tree_view_get_selection (view);
   connect_selection (w);
   view_apply_columns (w);
@@ -1604,8 +2042,108 @@ void gtk_tree_view_set_headers_visible (GtkTreeView *view, gboolean v) { if (aut
 void gtk_tree_view_set_headers_clickable (GtkTreeView *view, gboolean v) { if (ViewData *d = vd (GTK_WIDGET (view))) { d->headers_clickable = v; view_apply_columns (GTK_WIDGET (view)); } }
 void gtk_tree_view_set_rules_hint (GtkTreeView *view, gboolean v) { if (auto *tv = gtkqt_q<QTreeView> (GTK_WIDGET (view))) tv->setAlternatingRowColors (v); }
 void gtk_tree_view_set_reorderable (GtkTreeView *, gboolean) {}
-void gtk_tree_view_set_enable_search (GtkTreeView *, gboolean) {}
-void gtk_tree_view_set_search_column (GtkTreeView *, gint) {}
+void gtk_tree_view_set_enable_search (GtkTreeView *view, gboolean v) { if (ViewData *d = vd (GTK_WIDGET (view))) d->enable_search = v; }
+gboolean gtk_tree_view_get_enable_search (GtkTreeView *view) { ViewData *d = vd (GTK_WIDGET (view)); return d && d->enable_search; }
+void gtk_tree_view_set_search_column (GtkTreeView *view, gint column)
+{
+  if (ViewData *d = vd (GTK_WIDGET (view))) { d->search_column = column; d->search_column_set = true; }
+}
+gint gtk_tree_view_get_search_column (GtkTreeView *view) { ViewData *d = vd (GTK_WIDGET (view)); return d ? d->search_column : -1; }
+void gtk_tree_view_set_search_equal_func (GtkTreeView *view, GtkTreeViewSearchEqualFunc func, gpointer data, GDestroyNotify destroy)
+{
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (!d) return;
+  if (d->search_destroy) d->search_destroy (d->search_data);
+  d->search_func = func;
+  d->search_data = data;
+  d->search_destroy = destroy;
+}
+
+/* separator rows: a line, not selectable */
+void gtk_tree_view_set_row_separator_func (GtkTreeView *view, GtkTreeViewRowSeparatorFunc func, gpointer data, GDestroyNotify destroy)
+{
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (!d) return;
+  if (d->separator_destroy) d->separator_destroy (d->separator_data);
+  d->separator = func;
+  d->separator_data = data;
+  d->separator_destroy = destroy;
+  if (d->adapter) d->adapter->reset ();
+}
+
+/* ---------- tooltips of rows ---------- */
+gboolean gtk_tree_view_get_tooltip_context (GtkTreeView *view, gint *x, gint *y, gboolean keyboard_tip, GtkTreeModel **model,
+                                            GtkTreePath **path, GtkTreeIter *iter)
+{
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (!d || !d->model) return FALSE;
+  GtkTreePath *p = nullptr;
+  if (keyboard_tip) {
+    gtk_tree_view_get_cursor (view, &p, nullptr);
+  } else {
+    gint bx, by;
+    gtk_tree_view_convert_widget_to_bin_window_coords (view, *x, *y, &bx, &by);
+    *x = bx;
+    *y = by;
+    if (!gtk_tree_view_get_path_at_pos (view, bx, by, &p, nullptr, nullptr, nullptr)) return FALSE;
+  }
+  if (!p) return FALSE;
+  if (model) *model = d->model;
+  if (iter) gtk_tree_model_get_iter (d->model, iter, p);
+  if (path) *path = p; else gtk_tree_path_free (p);
+  return TRUE;
+}
+
+/* the tip stays while the pointer is over the row (in widget coordinates) */
+void gtk_tree_view_set_tooltip_cell (GtkTreeView *view, GtkTooltip *tooltip, GtkTreePath *path, GtkTreeViewColumn *column,
+                                     GtkCellRenderer *)
+{
+  GdkRectangle r;
+  gtk_tree_view_get_background_area (view, path, column, &r);
+  QTreeView *tv = gtkqt_q<QTreeView> (GTK_WIDGET (view));
+  if (!tv) return;
+  if (!column) { r.x = 0; r.width = tv->viewport ()->width (); }
+  if (!path) { r.y = 0; r.height = tv->viewport ()->height (); }
+  gint wx, wy;
+  gtk_tree_view_convert_bin_window_to_widget_coords (view, r.x, r.y, &wx, &wy);
+  r.x = wx;
+  r.y = wy;
+  gtk_tooltip_set_tip_area (tooltip, &r);
+}
+void gtk_tree_view_set_tooltip_row (GtkTreeView *view, GtkTooltip *tooltip, GtkTreePath *path)
+{
+  gtk_tree_view_set_tooltip_cell (view, tooltip, path, nullptr, nullptr);
+}
+
+static gboolean tooltip_column_query (GtkWidget *w, gint x, gint y, gboolean keyboard, GtkTooltip *tooltip, gpointer)
+{
+  ViewData *d = vd (w);
+  GtkTreeModel *m;
+  GtkTreePath *p;
+  GtkTreeIter it;
+  if (!d || d->tooltip_column < 0 || !gtk_tree_view_get_tooltip_context (GTK_TREE_VIEW (w), &x, &y, keyboard, &m, &p, &it)) return FALSE;
+  gchar *markup = nullptr;
+  gtk_tree_model_get (m, &it, d->tooltip_column, &markup, -1);
+  bool shown = markup && *markup;
+  if (shown) {
+    gtk_tooltip_set_markup (tooltip, markup);
+    gtk_tree_view_set_tooltip_row (GTK_TREE_VIEW (w), tooltip, p);
+  }
+  g_free (markup);
+  gtk_tree_path_free (p);
+  return shown;
+}
+
+void gtk_tree_view_set_tooltip_column (GtkTreeView *view, gint column)
+{
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (!d) return;
+  d->tooltip_column = column;
+  if (column >= 0 && !d->tooltip_handler)
+    d->tooltip_handler = g_signal_connect (view, "query-tooltip", G_CALLBACK (tooltip_column_query), nullptr);
+  if (column >= 0) gtk_widget_set_has_tooltip (GTK_WIDGET (view), TRUE);
+}
+gint gtk_tree_view_get_tooltip_column (GtkTreeView *view) { ViewData *d = vd (GTK_WIDGET (view)); return d ? d->tooltip_column : -1; }
 void gtk_tree_view_expand_all (GtkTreeView *view) { if (auto *tv = gtkqt_q<QTreeView> (GTK_WIDGET (view))) tv->expandAll (); }
 void gtk_tree_view_collapse_all (GtkTreeView *view) { if (auto *tv = gtkqt_q<QTreeView> (GTK_WIDGET (view))) tv->collapseAll (); }
 
@@ -1613,7 +2151,7 @@ static QModelIndex view_index (GtkTreeView *view, GtkTreePath *path, int col = 0
 {
   ViewData *d = vd (GTK_WIDGET (view));
   if (!d || !d->adapter || !path) return QModelIndex ();
-  return d->adapter->index_of (path_row (store (d->model), path), col);
+  return d->adapter->index_of (d->adapter->node_at (path), col);
 }
 
 gboolean gtk_tree_view_expand_row (GtkTreeView *view, GtkTreePath *path, gboolean open_all)
@@ -1640,7 +2178,8 @@ void gtk_tree_view_get_cursor (GtkTreeView *view, GtkTreePath **path, GtkTreeVie
 {
   auto *tv = gtkqt_q<QTreeView> (GTK_WIDGET (view));
   QModelIndex i = tv ? tv->currentIndex () : QModelIndex ();
-  if (path) *path = i.isValid () ? row_path (static_cast<Row *> (i.internalPointer ())) : nullptr;
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (path) *path = i.isValid () && d && d->adapter ? d->adapter->path_of (d->adapter->node (i)) : nullptr;
   if (focus_column) *focus_column = i.isValid () ? gtk_tree_view_get_column (view, i.column ()) : nullptr;
 }
 
@@ -1681,29 +2220,38 @@ GtkSelectionMode gtk_tree_selection_get_mode (GtkTreeSelection *s)
   return p ? (GtkSelectionMode) GPOINTER_TO_INT (p) : GTK_SELECTION_SINGLE;
 }
 
-static QList<Row *> selected_rows (GtkTreeSelection *s)
+static GtkQtItemModel *sel_adapter (GtkTreeSelection *s)
 {
-  QList<Row *> rows;
+  ViewData *d = s->view ? vd (GTK_WIDGET (s->view)) : nullptr;
+  return d ? d->adapter.data () : nullptr;
+}
+
+static QList<MNode *> selected_rows (GtkTreeSelection *s)
+{
+  QList<MNode *> rows;
   if (QItemSelectionModel *sm = sel_model (s))
-    for (const QModelIndex &i : sm->selectedRows ()) rows << static_cast<Row *> (i.internalPointer ());
+    for (const QModelIndex &i : sm->selectedRows ()) rows << static_cast<MNode *> (i.internalPointer ());
   return rows;
 }
 
 gboolean gtk_tree_selection_get_selected (GtkTreeSelection *s, GtkTreeModel **model, GtkTreeIter *iter)
 {
   GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr;
+  GtkQtItemModel *a = sel_adapter (s);
   if (model) *model = m;
-  QList<Row *> rows = selected_rows (s);
-  if (!m || rows.isEmpty ()) { if (iter) memset (iter, 0, sizeof (*iter)); return FALSE; }
-  set_iter (m, iter, rows.first ());
+  QList<MNode *> rows = selected_rows (s);
+  GtkTreeIter it;
+  if (!m || !a || rows.isEmpty () || !a->iter_of (rows.first (), &it)) { if (iter) memset (iter, 0, sizeof (*iter)); return FALSE; }
+  if (iter) *iter = it;
   return TRUE;
 }
 
 GList *gtk_tree_selection_get_selected_rows (GtkTreeSelection *s, GtkTreeModel **model)
 {
   if (model) *model = s->view ? gtk_tree_view_get_model (s->view) : nullptr;
+  GtkQtItemModel *a = sel_adapter (s);
   GList *l = nullptr;
-  for (Row *r : selected_rows (s)) l = g_list_append (l, row_path (r));
+  if (a) for (MNode *r : selected_rows (s)) l = g_list_append (l, a->path_of (r));
   return l;
 }
 
@@ -1712,39 +2260,41 @@ gint gtk_tree_selection_count_selected_rows (GtkTreeSelection *s) { return selec
 void gtk_tree_selection_selected_foreach (GtkTreeSelection *s, GtkTreeSelectionForeachFunc func, gpointer data)
 {
   GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr;
-  if (!m) return;
-  for (Row *r : selected_rows (s)) {
+  GtkQtItemModel *a = sel_adapter (s);
+  if (!m || !a) return;
+  /* paths first: the function may change the model */
+  QList<GtkTreePath *> paths;
+  for (MNode *r : selected_rows (s)) paths << a->path_of (r);
+  for (GtkTreePath *p : paths) {
     GtkTreeIter it;
-    set_iter (m, &it, r);
-    GtkTreePath *p = row_path (r);
-    func (m, p, &it, data);
+    if (gtk_tree_model_get_iter (m, &it, p)) func (m, p, &it, data);
     gtk_tree_path_free (p);
   }
 }
 
-static void select_row (GtkTreeSelection *s, Row *r, QItemSelectionModel::SelectionFlags f)
+static void select_row (GtkTreeSelection *s, MNode *r, QItemSelectionModel::SelectionFlags f)
 {
-  ViewData *d = s->view ? vd (GTK_WIDGET (s->view)) : nullptr;
+  GtkQtItemModel *a = sel_adapter (s);
   QItemSelectionModel *sm = sel_model (s);
-  if (!d || !d->adapter || !sm || !r) return;
+  if (!a || !sm || !r) return;
   if (gtk_tree_selection_get_mode (s) != GTK_SELECTION_MULTIPLE && (f & QItemSelectionModel::Select)) f |= QItemSelectionModel::Clear;
-  sm->select (d->adapter->index_of (r), f | QItemSelectionModel::Rows);
-  if (f & QItemSelectionModel::Select) sm->setCurrentIndex (d->adapter->index_of (r), QItemSelectionModel::NoUpdate);
+  sm->select (a->index_of (r), f | QItemSelectionModel::Rows);
+  if (f & QItemSelectionModel::Select) sm->setCurrentIndex (a->index_of (r), QItemSelectionModel::NoUpdate);
 }
 
 void gtk_tree_selection_select_iter (GtkTreeSelection *s, GtkTreeIter *iter)
 {
-  if (GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr) select_row (s, iter_row (m, iter), QItemSelectionModel::Select);
+  if (GtkQtItemModel *a = sel_adapter (s)) select_row (s, a->node_of_iter (iter), QItemSelectionModel::Select);
 }
 
 void gtk_tree_selection_unselect_iter (GtkTreeSelection *s, GtkTreeIter *iter)
 {
-  if (GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr) select_row (s, iter_row (m, iter), QItemSelectionModel::Deselect);
+  if (GtkQtItemModel *a = sel_adapter (s)) select_row (s, a->node_of_iter (iter), QItemSelectionModel::Deselect);
 }
 
 void gtk_tree_selection_select_path (GtkTreeSelection *s, GtkTreePath *path)
 {
-  if (GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr) select_row (s, path_row (store (m), path), QItemSelectionModel::Select);
+  if (GtkQtItemModel *a = sel_adapter (s)) select_row (s, a->node_at (path), QItemSelectionModel::Select);
 }
 
 void gtk_tree_selection_select_all (GtkTreeSelection *s)
@@ -1756,8 +2306,8 @@ void gtk_tree_selection_unselect_all (GtkTreeSelection *s) { if (QItemSelectionM
 
 gboolean gtk_tree_selection_iter_is_selected (GtkTreeSelection *s, GtkTreeIter *iter)
 {
-  GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr;
-  return m && selected_rows (s).contains (iter_row (m, iter));
+  GtkQtItemModel *a = sel_adapter (s);
+  return a && selected_rows (s).contains (a->node_of_iter (iter));
 }
 
 GtkTreeView *gtk_tree_selection_get_tree_view (GtkTreeSelection *s) { return s->view; }
@@ -1781,6 +2331,13 @@ static QList<Cell> *layout_cells (GtkCellLayout *l)
   }
   return cells;
 }
+
+struct SeparatorFunc {
+  GtkTreeViewRowSeparatorFunc func;
+  gpointer data;
+  GDestroyNotify destroy;
+  ~SeparatorFunc () { if (destroy) destroy (data); }
+};
 
 static void combo_refresh (GtkComboBox *combo)
 {
@@ -1816,6 +2373,50 @@ void gtk_cell_layout_set_attributes (GtkCellLayout *l, GtkCellRenderer *cell, ..
 
 void gtk_cell_layout_clear (GtkCellLayout *l) { cells_clear (*layout_cells (l)); }
 
+void gtk_cell_layout_clear_attributes (GtkCellLayout *l, GtkCellRenderer *cell)
+{
+  for (Cell &c : *layout_cells (l)) if (c.renderer == cell) c.attrs.clear ();
+  if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
+  else if (GTK_IS_TREE_VIEW_COLUMN (l)) column_changed ((GtkTreeViewColumn *) l);
+}
+
+GList *gtk_cell_layout_get_cells (GtkCellLayout *l)
+{
+  GList *out = nullptr;
+  for (Cell &c : *layout_cells (l)) out = g_list_append (out, c.renderer);
+  return out;
+}
+
+/* the layout's data function: like a column's (the layout comes first) */
+void gtk_cell_layout_set_cell_data_func (GtkCellLayout *l, GtkCellRenderer *cell, GtkCellLayoutDataFunc func, gpointer data,
+                                         GDestroyNotify destroy)
+{
+  for (Cell &c : *layout_cells (l))
+    if (c.renderer == cell) {
+      if (c.func_destroy) c.func_destroy (c.func_data);
+      c.func = (GtkTreeCellDataFunc) (gpointer) func;
+      c.func_data = data;
+      c.func_destroy = destroy;
+    }
+  if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
+  else if (GTK_IS_TREE_VIEW_COLUMN (l)) column_changed ((GtkTreeViewColumn *) l);
+}
+
+void gtk_combo_box_set_row_separator_func (GtkComboBox *combo, GtkTreeViewRowSeparatorFunc func, gpointer data, GDestroyNotify destroy)
+{
+  g_object_set_data_full (G_OBJECT (combo), "gtkqt-row-separator", new SeparatorFunc { func, data, destroy },
+                          [] (gpointer p) { delete static_cast<SeparatorFunc *> (p); });
+  combo_refresh (combo);
+}
+
+/* GTK lays a wrapped popup out as a grid; Qt's combo popup is a list */
+void gtk_combo_box_set_wrap_width (GtkComboBox *combo, gint width)
+{
+  g_object_set_data (G_OBJECT (combo), "gtkqt-wrap-width", GINT_TO_POINTER (width));
+  if (auto *c = gtkqt_q<QComboBox> (GTK_WIDGET (combo))) c->setMaxVisibleItems (width > 1 ? qMax (10, width * 5) : 10);
+}
+gint gtk_combo_box_get_wrap_width (GtkComboBox *combo) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (combo), "gtkqt-wrap-width")); }
+
 GtkWidget *gtk_combo_box_new_with_model (GtkTreeModel *model)
 {
   GtkWidget *w = gtk_combo_box_new ();
@@ -1834,6 +2435,10 @@ void gtk_combo_box_set_model (GtkComboBox *combo, GtkTreeModel *model)
   GObject *self = G_OBJECT (combo);
   a->columns = [self] { return QList<GObject *> { self }; };
   a->cells_of = [] (GObject *o) -> QList<Cell> * { return layout_cells ((GtkCellLayout *) o); };
+  a->is_separator = [self, model] (GtkTreeIter *it) {
+    auto *sep = static_cast<SeparatorFunc *> (g_object_get_data (self, "gtkqt-row-separator"));
+    return sep && sep->func && sep->func (model, it, sep->data);
+  };
   QSignalBlocker block (c);
   c->setModel (a);
   c->setCurrentIndex (-1);
@@ -1880,8 +2485,9 @@ gboolean gtk_combo_box_get_active_iter (GtkComboBox *combo, GtkTreeIter *iter)
 void gtk_combo_box_set_active_iter (GtkComboBox *combo, GtkTreeIter *iter)
 {
   GtkTreeModel *m = gtk_combo_box_get_model (combo);
-  Row *r = m ? iter_row (m, iter) : nullptr;
-  gtk_combo_box_set_active (combo, r ? r->index () : -1);
+  GtkTreePath *p = m && iter ? gtk_tree_model_get_path (m, iter) : nullptr;
+  gtk_combo_box_set_active (combo, p ? gtk_tree_path_get_indices (p)[0] : -1);
+  gtk_tree_path_free (p);
 }
 
 void gtk_combo_box_set_entry_text_column (GtkComboBox *combo, gint text_column)
@@ -2211,153 +2817,10 @@ GtkEntryCompletion *gtk_entry_get_completion (GtkEntry *entry)
 } /* extern "C" */
 
 /* ======================================================================
- * More of the GTK 2 tree API: paths, row references, store moves,
- * selection ranges and select functions, the view's coordinates, rows'
- * drop positions
+ * More of the GTK 2 tree API: selection ranges and select functions, the
+ * view's coordinates, rows' drop positions
  * ====================================================================== */
-static void store_move (GtkTreeModel *m, Row *r, int pos)
-{
-  StoreData *d = store (m);
-  Row *parent = r->parent;
-  for (auto &a : d->adapters) if (a) a->relayout_begin ();
-  parent->children.removeOne (r);
-  if (pos < 0 || pos > parent->children.size ()) pos = parent->children.size ();
-  parent->children.insert (pos, r);
-  for (auto &a : d->adapters) if (a) a->relayout_end ();
-}
-
-static void store_reorder (GtkTreeModel *m, Row *parent, gint *new_order)
-{
-  StoreData *d = store (m);
-  if (!parent) parent = &d->root;
-  QList<Row *> old = parent->children, now;
-  for (int i = 0; i < old.size (); i++) {
-    int o = new_order[i];
-    if (o < 0 || o >= old.size ()) return;
-    now << old[o];
-  }
-  for (auto &a : d->adapters) if (a) a->relayout_begin ();
-  parent->children = now;
-  for (auto &a : d->adapters) if (a) a->relayout_end ();
-}
-
-/* insert next to a sibling (before: at its place, or last without one;
- * after: behind it, or first without one) */
-static void store_insert_by (GtkTreeModel *m, GtkTreeIter *iter, GtkTreeIter *parent, GtkTreeIter *sibling, bool after)
-{
-  Row *sib = sibling ? iter_row (m, sibling) : nullptr;
-  Row *par = sib ? sib->parent : parent ? iter_row (m, parent) : nullptr;
-  int pos = sib ? sib->index () + (after ? 1 : 0) : after ? 0 : -1;
-  store_insert (m, par == &store (m)->root ? nullptr : par, pos, iter);
-}
-
-static void store_move_by (GtkTreeModel *m, GtkTreeIter *iter, GtkTreeIter *position, bool after)
-{
-  Row *r = iter_row (m, iter), *at = position ? iter_row (m, position) : nullptr;
-  if (!r || (at && at->parent != r->parent) || at == r) return;
-  int from = r->index ();
-  int pos = at ? at->index () + (after ? 1 : 0) : after ? 0 : r->parent->children.size ();
-  if (from < pos) pos--;
-  store_move (m, r, pos);
-}
-
 extern "C" {
-
-gboolean gtk_tree_path_is_ancestor (GtkTreePath *path, GtkTreePath *descendant)
-{
-  return path->idx.size () < descendant->idx.size () && std::equal (path->idx.begin (), path->idx.end (), descendant->idx.begin ());
-}
-gboolean gtk_tree_path_is_descendant (GtkTreePath *path, GtkTreePath *ancestor) { return gtk_tree_path_is_ancestor (ancestor, path); }
-
-/* ---------- GtkTreeRowReference ---------- */
-GtkTreeRowReference *gtk_tree_row_reference_new (GtkTreeModel *model, GtkTreePath *path)
-{
-  Row *r = model && path ? path_row (store (model), path) : nullptr;
-  if (!r) return nullptr;
-  auto *ref = new GtkTreeRowReference { (GtkTreeModel *) g_object_ref (model), r };
-  store (model)->refs << ref;
-  return ref;
-}
-GtkTreeRowReference *gtk_tree_row_reference_copy (GtkTreeRowReference *ref)
-{
-  if (!ref) return nullptr;
-  auto *c = new GtkTreeRowReference { (GtkTreeModel *) g_object_ref (ref->model), ref->row };
-  store (ref->model)->refs << c;
-  return c;
-}
-void gtk_tree_row_reference_free (GtkTreeRowReference *ref)
-{
-  if (!ref) return;
-  store (ref->model)->refs.removeOne (ref);
-  g_object_unref (ref->model);
-  delete ref;
-}
-GtkTreePath *gtk_tree_row_reference_get_path (GtkTreeRowReference *ref) { return ref && ref->row ? row_path (ref->row) : nullptr; }
-GtkTreeModel *gtk_tree_row_reference_get_model (GtkTreeRowReference *ref) { return ref ? ref->model : nullptr; }
-gboolean gtk_tree_row_reference_valid (GtkTreeRowReference *ref) { return ref && ref->row; }
-GType gtk_tree_row_reference_get_type (void)
-{
-  static GType t = g_boxed_type_register_static ("GtkTreeRowReference", (GBoxedCopyFunc) gtk_tree_row_reference_copy,
-                                                 (GBoxedFreeFunc) gtk_tree_row_reference_free);
-  return t;
-}
-
-/* ---------- stores ---------- */
-void gtk_list_store_insert_before (GtkListStore *s, GtkTreeIter *iter, GtkTreeIter *sibling) { store_insert_by (GTK_TREE_MODEL (s), iter, nullptr, sibling, false); }
-void gtk_list_store_insert_after (GtkListStore *s, GtkTreeIter *iter, GtkTreeIter *sibling) { store_insert_by (GTK_TREE_MODEL (s), iter, nullptr, sibling, true); }
-void gtk_list_store_reorder (GtkListStore *s, gint *new_order) { store_reorder (GTK_TREE_MODEL (s), nullptr, new_order); }
-void gtk_list_store_move_before (GtkListStore *s, GtkTreeIter *iter, GtkTreeIter *position) { store_move_by (GTK_TREE_MODEL (s), iter, position, false); }
-void gtk_list_store_move_after (GtkListStore *s, GtkTreeIter *iter, GtkTreeIter *position) { store_move_by (GTK_TREE_MODEL (s), iter, position, true); }
-
-void gtk_tree_store_insert_before (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *parent, GtkTreeIter *sibling)
-{
-  store_insert_by (GTK_TREE_MODEL (s), iter, parent, sibling, false);
-}
-void gtk_tree_store_insert_after (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *parent, GtkTreeIter *sibling)
-{
-  store_insert_by (GTK_TREE_MODEL (s), iter, parent, sibling, true);
-}
-void gtk_tree_store_insert_with_values (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *parent, gint position, ...)
-{
-  GtkTreeIter local;
-  if (!iter) iter = &local;
-  gtk_tree_store_insert (s, iter, parent, position);
-  va_list ap;
-  va_start (ap, position);
-  store_set_valist (GTK_TREE_MODEL (s), iter, ap);
-  va_end (ap);
-}
-gboolean gtk_tree_store_is_ancestor (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *descendant)
-{
-  Row *a = iter_row (GTK_TREE_MODEL (s), iter), *r = iter_row (GTK_TREE_MODEL (s), descendant);
-  for (r = r ? r->parent : nullptr; a && r; r = r->parent) if (r == a) return TRUE;
-  return FALSE;
-}
-gint gtk_tree_store_iter_depth (GtkTreeStore *s, GtkTreeIter *iter)
-{
-  int depth = 0;
-  Row *r = iter_row (GTK_TREE_MODEL (s), iter);
-  for (; r && r->parent && r->parent != &store (s)->root; r = r->parent) depth++;
-  return depth;
-}
-gboolean gtk_tree_store_iter_is_valid (GtkTreeStore *s, GtkTreeIter *iter) { return iter_row (GTK_TREE_MODEL (s), iter) != nullptr; }
-void gtk_tree_store_reorder (GtkTreeStore *s, GtkTreeIter *parent, gint *new_order)
-{
-  store_reorder (GTK_TREE_MODEL (s), parent ? iter_row (GTK_TREE_MODEL (s), parent) : nullptr, new_order);
-}
-void gtk_tree_store_swap (GtkTreeStore *s, GtkTreeIter *a, GtkTreeIter *b)
-{
-  Row *ra = iter_row (GTK_TREE_MODEL (s), a), *rb = iter_row (GTK_TREE_MODEL (s), b);
-  if (!ra || !rb || ra->parent != rb->parent) return;
-  StoreData *d = store (s);
-  for (auto &ad : d->adapters) if (ad) ad->relayout_begin ();
-  ra->parent->children.swapItemsAt (ra->index (), rb->index ());
-  for (auto &ad : d->adapters) if (ad) ad->relayout_end ();
-}
-void gtk_tree_store_move_before (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *position) { store_move_by (GTK_TREE_MODEL (s), iter, position, false); }
-void gtk_tree_store_move_after (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *position) { store_move_by (GTK_TREE_MODEL (s), iter, position, true); }
-
-void gtk_tree_sortable_sort_column_changed (GtkTreeSortable *sortable) { g_signal_emit_by_name (sortable, "sort-column-changed"); }
 
 /* ---------- GtkTreeSelection ---------- */
 void gtk_tree_selection_set_select_function (GtkTreeSelection *s, GtkTreeSelectionFunc func, gpointer data, GDestroyNotify destroy)
@@ -2369,12 +2832,12 @@ void gtk_tree_selection_set_select_function (GtkTreeSelection *s, GtkTreeSelecti
 }
 gboolean gtk_tree_selection_path_is_selected (GtkTreeSelection *s, GtkTreePath *path)
 {
-  GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr;
-  return m && path && selected_rows (s).contains (path_row (store (m), path));
+  GtkQtItemModel *a = sel_adapter (s);
+  return a && path && selected_rows (s).contains (a->node_at (path));
 }
 void gtk_tree_selection_unselect_path (GtkTreeSelection *s, GtkTreePath *path)
 {
-  if (GtkTreeModel *m = s->view ? gtk_tree_view_get_model (s->view) : nullptr) select_row (s, path_row (store (m), path), QItemSelectionModel::Deselect);
+  if (GtkQtItemModel *a = sel_adapter (s)) select_row (s, a->node_at (path), QItemSelectionModel::Deselect);
 }
 static void select_range (GtkTreeSelection *s, GtkTreePath *a, GtkTreePath *b, QItemSelectionModel::SelectionFlag f)
 {
@@ -2460,7 +2923,7 @@ gboolean gtk_tree_view_get_path_at_pos (GtkTreeView *view, gint x, gint y, GtkTr
   QModelIndex i = tv && d && d->adapter ? tv->indexAt (QPoint (x, y)) : QModelIndex ();
   if (!i.isValid ()) return FALSE;
   QRect r = tv->visualRect (i);
-  if (path) *path = row_path (static_cast<Row *> (i.internalPointer ()));
+  if (path) *path = d->adapter->path_of (d->adapter->node (i));
   if (column) *column = i.column () < d->columns.size () ? d->columns[i.column ()] : nullptr;
   if (cell_x) *cell_x = x - r.x ();
   if (cell_y) *cell_y = y - r.y ();
@@ -2515,8 +2978,10 @@ gboolean gtk_tree_view_get_visible_range (GtkTreeView *view, GtkTreePath **start
     b = a;
     for (QModelIndex n = tv->indexBelow (b); n.isValid (); n = tv->indexBelow (n)) b = n;
   }
-  if (start) *start = row_path (static_cast<Row *> (a.internalPointer ()));
-  if (end) *end = row_path (static_cast<Row *> (b.internalPointer ()));
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (!d || !d->adapter) return FALSE;
+  if (start) *start = d->adapter->path_of (d->adapter->node (a));
+  if (end) *end = d->adapter->path_of (d->adapter->node (b));
   return TRUE;
 }
 
@@ -2637,10 +3102,10 @@ gboolean gtk_tree_view_get_dest_row_at_pos (GtkTreeView *view, gint x, gint y, G
   QRect r = tv->visualRect (i);
   double f = r.height () > 0 ? double (y - r.y ()) / r.height () : 0;
   GtkTreeViewDropPosition p;
-  if (store (d->model)->is_list) p = f < 0.5 ? GTK_TREE_VIEW_DROP_BEFORE : GTK_TREE_VIEW_DROP_AFTER;
+  if (gtk_tree_model_get_flags (d->model) & GTK_TREE_MODEL_LIST_ONLY) p = f < 0.5 ? GTK_TREE_VIEW_DROP_BEFORE : GTK_TREE_VIEW_DROP_AFTER;
   else p = f < 0.25 ? GTK_TREE_VIEW_DROP_BEFORE : f < 0.5 ? GTK_TREE_VIEW_DROP_INTO_OR_BEFORE
            : f < 0.75 ? GTK_TREE_VIEW_DROP_INTO_OR_AFTER : GTK_TREE_VIEW_DROP_AFTER;
-  if (path) *path = row_path (static_cast<Row *> (i.internalPointer ()));
+  if (path) *path = d->adapter ? d->adapter->path_of (d->adapter->node (i)) : nullptr;
   if (pos) *pos = p;
   return TRUE;
 }

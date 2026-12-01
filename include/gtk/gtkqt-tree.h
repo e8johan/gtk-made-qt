@@ -13,7 +13,7 @@
 
 G_BEGIN_DECLS
 
-typedef struct _GtkTreeModel GtkTreeModel;      /* "interface"; stores are the only models */
+typedef struct _GtkTreeModel GtkTreeModel;      /* an interface: stores, filter and sort models, the program's own */
 typedef struct _GtkTreePath GtkTreePath;
 typedef struct _GtkTreeRowReference GtkTreeRowReference;
 typedef struct _GtkListStore GtkListStore;
@@ -34,10 +34,12 @@ typedef void (*GtkTreeSelectionForeachFunc) (GtkTreeModel *model, GtkTreePath *p
 typedef void (*GtkTreeCellDataFunc) (GtkTreeViewColumn *tree_column, GtkCellRenderer *cell, GtkTreeModel *tree_model,
                                      GtkTreeIter *iter, gpointer data);
 typedef gint (*GtkTreeIterCompareFunc) (GtkTreeModel *model, GtkTreeIter *a, GtkTreeIter *b, gpointer user_data);
+typedef gboolean (*GtkTreeViewRowSeparatorFunc) (GtkTreeModel *model, GtkTreeIter *iter, gpointer data);
 
 #define GTK_TYPE_TREE_MODEL   (gtk_tree_model_get_type ())
-#define GTK_TREE_MODEL(o)     ((GtkTreeModel *) (o))
-#define GTK_IS_TREE_MODEL(o)  (GTK_IS_LIST_STORE (o) || GTK_IS_TREE_STORE (o))
+#define GTK_TREE_MODEL(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_MODEL, GtkTreeModel))
+#define GTK_IS_TREE_MODEL(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_MODEL))
+#define GTK_TREE_MODEL_GET_IFACE(o) (G_TYPE_INSTANCE_GET_INTERFACE ((o), GTK_TYPE_TREE_MODEL, GtkTreeModelIface))
 #define GTK_TYPE_LIST_STORE   (gtk_list_store_get_type ())
 #define GTK_LIST_STORE(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_LIST_STORE, GtkListStore))
 #define GTK_IS_LIST_STORE(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_LIST_STORE))
@@ -46,8 +48,51 @@ typedef gint (*GtkTreeIterCompareFunc) (GtkTreeModel *model, GtkTreeIter *a, Gtk
 #define GTK_IS_TREE_STORE(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_STORE))
 #define GTK_TYPE_TREE_ITER    (gtk_tree_iter_get_type ())
 #define GTK_TYPE_TREE_PATH    (gtk_tree_path_get_type ())
-#define GTK_TREE_SORTABLE(o)  ((GtkTreeSortable *) (o))
 typedef struct _GtkTreeSortable GtkTreeSortable;
+#define GTK_TYPE_TREE_SORTABLE (gtk_tree_sortable_get_type ())
+#define GTK_TREE_SORTABLE(o)  (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_SORTABLE, GtkTreeSortable))
+#define GTK_IS_TREE_SORTABLE(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_SORTABLE))
+#define GTK_TREE_SORTABLE_GET_IFACE(o) (G_TYPE_INSTANCE_GET_INTERFACE ((o), GTK_TYPE_TREE_SORTABLE, GtkTreeSortableIface))
+GType gtk_tree_sortable_get_type (void) G_GNUC_CONST;
+
+/* GtkTreeModel's virtual functions, for models programs write themselves */
+typedef struct _GtkTreeModelIface {
+  GTypeInterface g_iface;
+  /* signals */
+  void (*row_changed) (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter);
+  void (*row_inserted) (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter);
+  void (*row_has_child_toggled) (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter);
+  void (*row_deleted) (GtkTreeModel *tree_model, GtkTreePath *path);
+  void (*rows_reordered) (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter, gint *new_order);
+  /* virtual table */
+  GtkTreeModelFlags (*get_flags) (GtkTreeModel *tree_model);
+  gint (*get_n_columns) (GtkTreeModel *tree_model);
+  GType (*get_column_type) (GtkTreeModel *tree_model, gint index_);
+  gboolean (*get_iter) (GtkTreeModel *tree_model, GtkTreeIter *iter, GtkTreePath *path);
+  GtkTreePath *(*get_path) (GtkTreeModel *tree_model, GtkTreeIter *iter);
+  void (*get_value) (GtkTreeModel *tree_model, GtkTreeIter *iter, gint column, GValue *value);
+  gboolean (*iter_next) (GtkTreeModel *tree_model, GtkTreeIter *iter);
+  gboolean (*iter_previous) (GtkTreeModel *tree_model, GtkTreeIter *iter);
+  gboolean (*iter_children) (GtkTreeModel *tree_model, GtkTreeIter *iter, GtkTreeIter *parent);
+  gboolean (*iter_has_child) (GtkTreeModel *tree_model, GtkTreeIter *iter);
+  gint (*iter_n_children) (GtkTreeModel *tree_model, GtkTreeIter *iter);
+  gboolean (*iter_nth_child) (GtkTreeModel *tree_model, GtkTreeIter *iter, GtkTreeIter *parent, gint n);
+  gboolean (*iter_parent) (GtkTreeModel *tree_model, GtkTreeIter *iter, GtkTreeIter *child);
+  void (*ref_node) (GtkTreeModel *tree_model, GtkTreeIter *iter);
+  void (*unref_node) (GtkTreeModel *tree_model, GtkTreeIter *iter);
+} GtkTreeModelIface;
+
+typedef struct _GtkTreeSortableIface {
+  GTypeInterface g_iface;
+  void (*sort_column_changed) (GtkTreeSortable *sortable);
+  gboolean (*get_sort_column_id) (GtkTreeSortable *sortable, gint *sort_column_id, GtkSortType *order);
+  void (*set_sort_column_id) (GtkTreeSortable *sortable, gint sort_column_id, GtkSortType order);
+  void (*set_sort_func) (GtkTreeSortable *sortable, gint sort_column_id, GtkTreeIterCompareFunc sort_func,
+                         gpointer user_data, GDestroyNotify destroy);
+  void (*set_default_sort_func) (GtkTreeSortable *sortable, GtkTreeIterCompareFunc sort_func, gpointer user_data,
+                                 GDestroyNotify destroy);
+  gboolean (*has_default_sort_func) (GtkTreeSortable *sortable);
+} GtkTreeSortableIface;
 GType gtk_tree_model_get_type (void) G_GNUC_CONST;
 GType gtk_list_store_get_type (void) G_GNUC_CONST;
 GType gtk_tree_store_get_type (void) G_GNUC_CONST;
@@ -98,6 +143,60 @@ gint         gtk_tree_model_iter_n_children (GtkTreeModel *tree_model, GtkTreeIt
 gboolean     gtk_tree_model_iter_nth_child (GtkTreeModel *tree_model, GtkTreeIter *iter, GtkTreeIter *parent, gint n);
 gboolean     gtk_tree_model_iter_parent (GtkTreeModel *tree_model, GtkTreeIter *iter, GtkTreeIter *child);
 void         gtk_tree_model_foreach (GtkTreeModel *model, GtkTreeModelForeachFunc func, gpointer user_data);
+void         gtk_tree_model_ref_node (GtkTreeModel *tree_model, GtkTreeIter *iter);
+void         gtk_tree_model_unref_node (GtkTreeModel *tree_model, GtkTreeIter *iter);
+/* models announce their changes */
+void         gtk_tree_model_row_changed (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter);
+void         gtk_tree_model_row_inserted (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter);
+void         gtk_tree_model_row_has_child_toggled (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter);
+void         gtk_tree_model_row_deleted (GtkTreeModel *tree_model, GtkTreePath *path);
+void         gtk_tree_model_rows_reordered (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter, gint *new_order);
+void         gtk_tree_model_rows_reordered_with_length (GtkTreeModel *tree_model, GtkTreePath *path, GtkTreeIter *iter,
+                                                        gint *new_order, gint length);
+
+/* GtkTreeModelFilter: the rows of a child model the program wants shown */
+typedef struct _GtkTreeModelFilter { GObject parent; gpointer priv; } GtkTreeModelFilter;
+typedef struct _GtkTreeModelFilterClass { GObjectClass parent_class; } GtkTreeModelFilterClass;
+typedef gboolean (*GtkTreeModelFilterVisibleFunc) (GtkTreeModel *model, GtkTreeIter *iter, gpointer data);
+typedef void (*GtkTreeModelFilterModifyFunc) (GtkTreeModel *model, GtkTreeIter *iter, GValue *value, gint column, gpointer data);
+#define GTK_TYPE_TREE_MODEL_FILTER (gtk_tree_model_filter_get_type ())
+#define GTK_TREE_MODEL_FILTER(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_MODEL_FILTER, GtkTreeModelFilter))
+#define GTK_IS_TREE_MODEL_FILTER(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_MODEL_FILTER))
+GType         gtk_tree_model_filter_get_type (void) G_GNUC_CONST;
+GtkTreeModel *gtk_tree_model_filter_new (GtkTreeModel *child_model, GtkTreePath *root);
+void          gtk_tree_model_filter_set_visible_func (GtkTreeModelFilter *filter, GtkTreeModelFilterVisibleFunc func,
+                                                      gpointer data, GDestroyNotify destroy);
+void          gtk_tree_model_filter_set_modify_func (GtkTreeModelFilter *filter, gint n_columns, GType *types,
+                                                     GtkTreeModelFilterModifyFunc func, gpointer data, GDestroyNotify destroy);
+void          gtk_tree_model_filter_set_visible_column (GtkTreeModelFilter *filter, gint column);
+GtkTreeModel *gtk_tree_model_filter_get_model (GtkTreeModelFilter *filter);
+gboolean      gtk_tree_model_filter_convert_child_iter_to_iter (GtkTreeModelFilter *filter, GtkTreeIter *filter_iter,
+                                                                GtkTreeIter *child_iter);
+void          gtk_tree_model_filter_convert_iter_to_child_iter (GtkTreeModelFilter *filter, GtkTreeIter *child_iter,
+                                                                GtkTreeIter *filter_iter);
+GtkTreePath  *gtk_tree_model_filter_convert_child_path_to_path (GtkTreeModelFilter *filter, GtkTreePath *child_path);
+GtkTreePath  *gtk_tree_model_filter_convert_path_to_child_path (GtkTreeModelFilter *filter, GtkTreePath *filter_path);
+void          gtk_tree_model_filter_refilter (GtkTreeModelFilter *filter);
+void          gtk_tree_model_filter_clear_cache (GtkTreeModelFilter *filter);
+
+/* GtkTreeModelSort: a child model's rows in another order */
+typedef struct _GtkTreeModelSort { GObject parent; gpointer priv; } GtkTreeModelSort;
+typedef struct _GtkTreeModelSortClass { GObjectClass parent_class; } GtkTreeModelSortClass;
+#define GTK_TYPE_TREE_MODEL_SORT (gtk_tree_model_sort_get_type ())
+#define GTK_TREE_MODEL_SORT(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_MODEL_SORT, GtkTreeModelSort))
+#define GTK_IS_TREE_MODEL_SORT(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_MODEL_SORT))
+GType         gtk_tree_model_sort_get_type (void) G_GNUC_CONST;
+GtkTreeModel *gtk_tree_model_sort_new_with_model (GtkTreeModel *child_model);
+GtkTreeModel *gtk_tree_model_sort_get_model (GtkTreeModelSort *tree_model);
+gboolean      gtk_tree_model_sort_convert_child_iter_to_iter (GtkTreeModelSort *tree_model_sort, GtkTreeIter *sort_iter,
+                                                              GtkTreeIter *child_iter);
+void          gtk_tree_model_sort_convert_iter_to_child_iter (GtkTreeModelSort *tree_model_sort, GtkTreeIter *child_iter,
+                                                              GtkTreeIter *sorted_iter);
+GtkTreePath  *gtk_tree_model_sort_convert_child_path_to_path (GtkTreeModelSort *tree_model_sort, GtkTreePath *child_path);
+GtkTreePath  *gtk_tree_model_sort_convert_path_to_child_path (GtkTreeModelSort *tree_model_sort, GtkTreePath *sorted_path);
+void          gtk_tree_model_sort_reset_default_sort_func (GtkTreeModelSort *tree_model_sort);
+void          gtk_tree_model_sort_clear_cache (GtkTreeModelSort *tree_model_sort);
+gboolean      gtk_tree_model_sort_iter_is_valid (GtkTreeModelSort *tree_model_sort, GtkTreeIter *iter);
 
 /* GtkListStore / GtkTreeStore */
 GtkListStore *gtk_list_store_new (gint n_columns, ...);
@@ -148,10 +247,75 @@ gboolean gtk_tree_sortable_get_sort_column_id (GtkTreeSortable *sortable, gint *
 void     gtk_tree_sortable_sort_column_changed (GtkTreeSortable *sortable);
 void     gtk_tree_sortable_set_sort_func (GtkTreeSortable *sortable, gint sort_column_id, GtkTreeIterCompareFunc sort_func,
                                           gpointer user_data, GDestroyNotify destroy);
+void     gtk_tree_sortable_set_default_sort_func (GtkTreeSortable *sortable, GtkTreeIterCompareFunc sort_func,
+                                                  gpointer user_data, GDestroyNotify destroy);
+gboolean gtk_tree_sortable_has_default_sort_func (GtkTreeSortable *sortable);
 
-/* GtkCellRenderer */
-struct _GtkCellRenderer { GInitiallyUnowned parent_instance; gpointer priv; };
-typedef struct _GtkCellRendererClass { GInitiallyUnownedClass parent_class; } GtkCellRendererClass;
+/* GtkCellRenderer. The view draws cells of the stock renderers itself; a
+ * renderer the program writes draws with its render function (cairo, or a
+ * GdkDrawable at the GTK 2 level) and sizes with get_size or get_preferred_*. */
+typedef enum {
+  GTK_CELL_RENDERER_SELECTED = 1 << 0, GTK_CELL_RENDERER_PRELIT = 1 << 1, GTK_CELL_RENDERER_INSENSITIVE = 1 << 2,
+  GTK_CELL_RENDERER_SORTED = 1 << 3, GTK_CELL_RENDERER_FOCUSED = 1 << 4, GTK_CELL_RENDERER_EXPANDABLE = 1 << 5,
+  GTK_CELL_RENDERER_EXPANDED = 1 << 6
+} GtkCellRendererState;
+typedef enum { GTK_CELL_RENDERER_MODE_INERT, GTK_CELL_RENDERER_MODE_ACTIVATABLE, GTK_CELL_RENDERER_MODE_EDITABLE } GtkCellRendererMode;
+#ifndef GTKQT_HAVE_SIZE_REQUEST_MODE
+#define GTKQT_HAVE_SIZE_REQUEST_MODE
+typedef enum { GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH, GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT, GTK_SIZE_REQUEST_CONSTANT_SIZE } GtkSizeRequestMode;
+#endif
+typedef struct _GtkCellEditable GtkCellEditable;
+/* GTK 2's public fields, kept current */
+struct _GtkCellRenderer {
+  GInitiallyUnowned parent_instance;
+  gfloat xalign, yalign;
+  gint width, height;
+  guint16 xpad, ypad;
+  guint mode : 2;
+  guint visible : 1;
+  guint is_expander : 1;
+  guint is_expanded : 1;
+  guint cell_background_set : 1;
+  guint sensitive : 1;
+  guint editing : 1;
+  gpointer priv;
+};
+typedef struct _GtkCellRendererClass {
+  GInitiallyUnownedClass parent_class;
+  GtkSizeRequestMode (*get_request_mode) (GtkCellRenderer *cell);
+  void (*get_preferred_width) (GtkCellRenderer *cell, GtkWidget *widget, gint *minimum_size, gint *natural_size);
+  void (*get_preferred_height_for_width) (GtkCellRenderer *cell, GtkWidget *widget, gint width, gint *minimum_height,
+                                          gint *natural_height);
+  void (*get_preferred_height) (GtkCellRenderer *cell, GtkWidget *widget, gint *minimum_size, gint *natural_size);
+  void (*get_preferred_width_for_height) (GtkCellRenderer *cell, GtkWidget *widget, gint height, gint *minimum_width,
+                                          gint *natural_width);
+  void (*get_aligned_area) (GtkCellRenderer *cell, GtkWidget *widget, GtkCellRendererState flags, const GdkRectangle *cell_area,
+                            GdkRectangle *aligned_area);
+  void (*get_size) (GtkCellRenderer *cell, GtkWidget *widget, const GdkRectangle *cell_area, gint *x_offset, gint *y_offset,
+                    gint *width, gint *height);
+#if defined (GTKQT_API_VERSION) && GTKQT_API_VERSION <= 2
+  void (*render) (GtkCellRenderer *cell, GdkDrawable *window, GtkWidget *widget, GdkRectangle *background_area,
+                  GdkRectangle *cell_area, GdkRectangle *expose_area, GtkCellRendererState flags);
+#else
+  void (*render) (GtkCellRenderer *cell, cairo_t *cr, GtkWidget *widget, const GdkRectangle *background_area,
+                  const GdkRectangle *cell_area, GtkCellRendererState flags);
+#endif
+  gboolean (*activate) (GtkCellRenderer *cell, GdkEvent *event, GtkWidget *widget, const gchar *path,
+                        const GdkRectangle *background_area, const GdkRectangle *cell_area, GtkCellRendererState flags);
+  GtkCellEditable *(*start_editing) (GtkCellRenderer *cell, GdkEvent *event, GtkWidget *widget, const gchar *path,
+                                     const GdkRectangle *background_area, const GdkRectangle *cell_area,
+                                     GtkCellRendererState flags);
+  void (*editing_canceled) (GtkCellRenderer *cell);
+  void (*editing_started) (GtkCellRenderer *cell, GtkCellEditable *editable, const gchar *path);
+  gpointer gtkqt_reserved[4];
+} GtkCellRendererClass;
+typedef GtkCellRendererClass GtkCellRendererTextClass;
+typedef GtkCellRendererClass GtkCellRendererToggleClass;
+typedef GtkCellRendererClass GtkCellRendererPixbufClass;
+typedef GtkCellRendererClass GtkCellRendererProgressClass;
+#define GTK_CELL_RENDERER_CLASS(k)      (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_CELL_RENDERER, GtkCellRendererClass))
+#define GTK_IS_CELL_RENDERER_CLASS(k)   (G_TYPE_CHECK_CLASS_TYPE ((k), GTK_TYPE_CELL_RENDERER))
+#define GTK_CELL_RENDERER_GET_CLASS(o)  (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_CELL_RENDERER, GtkCellRendererClass))
 typedef GtkCellRenderer GtkCellRendererText;
 typedef GtkCellRenderer GtkCellRendererToggle;
 typedef GtkCellRenderer GtkCellRendererPixbuf;
@@ -187,6 +351,38 @@ void             gtk_cell_renderer_toggle_set_active (GtkCellRendererToggle *tog
 void             gtk_cell_renderer_set_alignment (GtkCellRenderer *cell, gfloat xalign, gfloat yalign);
 void             gtk_cell_renderer_set_padding (GtkCellRenderer *cell, gint xpad, gint ypad);
 void             gtk_cell_renderer_set_visible (GtkCellRenderer *cell, gboolean visible);
+gboolean         gtk_cell_renderer_get_visible (GtkCellRenderer *cell);
+void             gtk_cell_renderer_set_sensitive (GtkCellRenderer *cell, gboolean sensitive);
+gboolean         gtk_cell_renderer_get_sensitive (GtkCellRenderer *cell);
+void             gtk_cell_renderer_get_alignment (GtkCellRenderer *cell, gfloat *xalign, gfloat *yalign);
+void             gtk_cell_renderer_get_padding (GtkCellRenderer *cell, gint *xpad, gint *ypad);
+void             gtk_cell_renderer_set_fixed_size (GtkCellRenderer *cell, gint width, gint height);
+void             gtk_cell_renderer_get_fixed_size (GtkCellRenderer *cell, gint *width, gint *height);
+gboolean         gtk_cell_renderer_is_activatable (GtkCellRenderer *cell);
+GtkSizeRequestMode gtk_cell_renderer_get_request_mode (GtkCellRenderer *cell);
+void             gtk_cell_renderer_get_preferred_width (GtkCellRenderer *cell, GtkWidget *widget, gint *minimum_size, gint *natural_size);
+void             gtk_cell_renderer_get_preferred_height (GtkCellRenderer *cell, GtkWidget *widget, gint *minimum_size, gint *natural_size);
+void             gtk_cell_renderer_get_preferred_height_for_width (GtkCellRenderer *cell, GtkWidget *widget, gint width,
+                                                                   gint *minimum_height, gint *natural_height);
+void             gtk_cell_renderer_get_preferred_width_for_height (GtkCellRenderer *cell, GtkWidget *widget, gint height,
+                                                                   gint *minimum_width, gint *natural_width);
+void             gtk_cell_renderer_get_preferred_size (GtkCellRenderer *cell, GtkWidget *widget, GtkRequisition *minimum_size,
+                                                       GtkRequisition *natural_size);
+void             gtk_cell_renderer_get_aligned_area (GtkCellRenderer *cell, GtkWidget *widget, GtkCellRendererState flags,
+                                                     const GdkRectangle *cell_area, GdkRectangle *aligned_area);
+void             gtk_cell_renderer_get_size (GtkCellRenderer *cell, GtkWidget *widget, const GdkRectangle *cell_area,
+                                             gint *x_offset, gint *y_offset, gint *width, gint *height);
+void             gtk_cell_renderer_render (GtkCellRenderer *cell, cairo_t *cr, GtkWidget *widget, const GdkRectangle *background_area,
+                                           const GdkRectangle *cell_area, GtkCellRendererState flags);
+void             gtkqt_cell_renderer_render2 (GtkCellRenderer *cell, GdkDrawable *window, GtkWidget *widget,
+                                              GdkRectangle *background_area, GdkRectangle *cell_area, GdkRectangle *expose_area,
+                                              GtkCellRendererState flags);
+gboolean         gtk_cell_renderer_activate (GtkCellRenderer *cell, GdkEvent *event, GtkWidget *widget, const gchar *path,
+                                             const GdkRectangle *background_area, const GdkRectangle *cell_area,
+                                             GtkCellRendererState flags);
+void             gtk_cell_renderer_stop_editing (GtkCellRenderer *cell, gboolean canceled);
+GtkStateFlags    gtk_cell_renderer_get_state (GtkCellRenderer *cell, GtkWidget *widget, GtkCellRendererState cell_state);
+void             gtk_cell_renderer_text_set_fixed_height_from_font (GtkCellRendererText *renderer, gint number_of_rows);
 
 /* GtkCellLayout (combo boxes with a model) */
 typedef struct _GtkCellLayout GtkCellLayout;
@@ -196,6 +392,16 @@ void gtk_cell_layout_pack_end (GtkCellLayout *cell_layout, GtkCellRenderer *cell
 void gtk_cell_layout_add_attribute (GtkCellLayout *cell_layout, GtkCellRenderer *cell, const gchar *attribute, gint column);
 void gtk_cell_layout_set_attributes (GtkCellLayout *cell_layout, GtkCellRenderer *cell, ...) G_GNUC_NULL_TERMINATED;
 void gtk_cell_layout_clear (GtkCellLayout *cell_layout);
+typedef void (*GtkCellLayoutDataFunc) (GtkCellLayout *cell_layout, GtkCellRenderer *cell, GtkTreeModel *tree_model,
+                                       GtkTreeIter *iter, gpointer data);
+void gtk_cell_layout_set_cell_data_func (GtkCellLayout *cell_layout, GtkCellRenderer *cell, GtkCellLayoutDataFunc func,
+                                         gpointer func_data, GDestroyNotify destroy);
+void gtk_cell_layout_clear_attributes (GtkCellLayout *cell_layout, GtkCellRenderer *cell);
+GList *gtk_cell_layout_get_cells (GtkCellLayout *cell_layout);
+void gtk_combo_box_set_row_separator_func (GtkComboBox *combo_box, GtkTreeViewRowSeparatorFunc func, gpointer data,
+                                           GDestroyNotify destroy);
+void gtk_combo_box_set_wrap_width (GtkComboBox *combo_box, gint width);
+gint gtk_combo_box_get_wrap_width (GtkComboBox *combo_box);
 GtkWidget    *gtk_combo_box_new_with_model (GtkTreeModel *model);
 void          gtk_combo_box_set_model (GtkComboBox *combo_box, GtkTreeModel *model);
 GtkTreeModel *gtk_combo_box_get_model (GtkComboBox *combo_box);
@@ -340,7 +546,24 @@ void               gtk_tree_view_set_headers_clickable (GtkTreeView *tree_view, 
 void               gtk_tree_view_set_rules_hint (GtkTreeView *tree_view, gboolean setting);
 void               gtk_tree_view_set_reorderable (GtkTreeView *tree_view, gboolean reorderable);
 void               gtk_tree_view_set_enable_search (GtkTreeView *tree_view, gboolean enable_search);
+gboolean           gtk_tree_view_get_enable_search (GtkTreeView *tree_view);
 void               gtk_tree_view_set_search_column (GtkTreeView *tree_view, gint column);
+gint               gtk_tree_view_get_search_column (GtkTreeView *tree_view);
+/* type-ahead search: FALSE from the function means the row matches */
+typedef gboolean (*GtkTreeViewSearchEqualFunc) (GtkTreeModel *model, gint column, const gchar *key, GtkTreeIter *iter,
+                                                gpointer search_data);
+void               gtk_tree_view_set_search_equal_func (GtkTreeView *tree_view, GtkTreeViewSearchEqualFunc search_equal_func,
+                                                        gpointer search_user_data, GDestroyNotify search_destroy);
+void               gtk_tree_view_set_row_separator_func (GtkTreeView *tree_view, GtkTreeViewRowSeparatorFunc func, gpointer data,
+                                                         GDestroyNotify destroy);
+/* tooltips of rows */
+void               gtk_tree_view_set_tooltip_column (GtkTreeView *tree_view, gint column);
+gint               gtk_tree_view_get_tooltip_column (GtkTreeView *tree_view);
+gboolean           gtk_tree_view_get_tooltip_context (GtkTreeView *tree_view, gint *x, gint *y, gboolean keyboard_tip,
+                                                      GtkTreeModel **model, GtkTreePath **path, GtkTreeIter *iter);
+void               gtk_tree_view_set_tooltip_row (GtkTreeView *tree_view, GtkTooltip *tooltip, GtkTreePath *path);
+void               gtk_tree_view_set_tooltip_cell (GtkTreeView *tree_view, GtkTooltip *tooltip, GtkTreePath *path,
+                                                   GtkTreeViewColumn *column, GtkCellRenderer *cell);
 void               gtk_tree_view_expand_all (GtkTreeView *tree_view);
 void               gtk_tree_view_collapse_all (GtkTreeView *tree_view);
 gboolean           gtk_tree_view_expand_row (GtkTreeView *tree_view, GtkTreePath *path, gboolean open_all);
@@ -429,6 +652,14 @@ GtkTreeRowReference *gtk_tree_row_reference_new (GtkTreeModel *model, GtkTreePat
 GType      gtk_tree_row_reference_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_TREE_ROW_REFERENCE (gtk_tree_row_reference_get_type ())
 GtkTreeRowReference *gtk_tree_row_reference_copy (GtkTreeRowReference *reference);
+GtkTreeRowReference *gtk_tree_row_reference_new_proxy (GObject *proxy, GtkTreeModel *model, GtkTreePath *path);
+void                 gtk_tree_row_reference_inserted (GObject *proxy, GtkTreePath *path);
+void                 gtk_tree_row_reference_deleted (GObject *proxy, GtkTreePath *path);
+void                 gtk_tree_row_reference_reordered (GObject *proxy, GtkTreePath *path, GtkTreeIter *iter, gint *new_order);
+GtkTreePath *gtk_tree_path_new_from_indicesv (gint *indices, gsize length);
+void gtk_list_store_set_column_types (GtkListStore *list_store, gint n_columns, GType *types);
+void gtk_tree_store_set_column_types (GtkTreeStore *tree_store, gint n_columns, GType *types);
+void gtk_list_store_set_valuesv (GtkListStore *list_store, GtkTreeIter *iter, gint *columns, GValue *values, gint n_values);
 void                 gtk_tree_row_reference_free (GtkTreeRowReference *reference);
 GtkTreePath         *gtk_tree_row_reference_get_path (GtkTreeRowReference *reference);
 GtkTreeModel        *gtk_tree_row_reference_get_model (GtkTreeRowReference *reference);
