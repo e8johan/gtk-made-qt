@@ -219,6 +219,17 @@ void         gtk_toolbar_insert (GtkToolbar *toolbar, GtkToolItem *item, gint po
 void         gtk_toolbar_set_style (GtkToolbar *toolbar, GtkToolbarStyle style);
 void         gtk_toolbar_set_icon_size (GtkToolbar *toolbar, GtkIconSize icon_size);
 GtkIconSize  gtk_toolbar_get_icon_size (GtkToolbar *toolbar);
+GtkToolbarStyle gtk_toolbar_get_style (GtkToolbar *toolbar);
+void         gtk_toolbar_set_show_arrow (GtkToolbar *toolbar, gboolean show_arrow);
+gboolean     gtk_toolbar_get_show_arrow (GtkToolbar *toolbar);
+/* GtkToolShell: implemented by GtkToolbar */
+typedef struct _GtkToolShell GtkToolShell;
+#define GTK_TOOL_SHELL(o) ((GtkToolShell *) (o))
+#define GTK_IS_TOOL_SHELL(o) GTK_IS_TOOLBAR (o)
+GtkIconSize  gtk_tool_shell_get_icon_size (GtkToolShell *shell);
+GtkOrientation gtk_tool_shell_get_orientation (GtkToolShell *shell);
+GtkToolbarStyle gtk_tool_shell_get_style (GtkToolShell *shell);
+void         gtk_tool_shell_rebuild_menu (GtkToolShell *shell);
 gint         gtk_toolbar_get_n_items (GtkToolbar *toolbar);
 GtkToolItem *gtk_tool_item_new (void);
 GtkToolItem *gtk_tool_button_new (GtkWidget *icon_widget, const gchar *label);

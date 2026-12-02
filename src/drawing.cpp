@@ -888,10 +888,184 @@ extern "C" {
 GdkDisplay *gdk_display_get_default (void) { gtkqt_ensure_app (); return (GdkDisplay *) qApp; }
 GdkScreen *gdk_screen_get_default (void) { gtkqt_ensure_app (); return (GdkScreen *) QGuiApplication::primaryScreen (); }
 
-gint gdk_screen_get_width (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->geometry ().width () : 0; }
-gint gdk_screen_get_height (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->geometry ().height () : 0; }
+gint gdk_screen_get_width (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->virtualGeometry ().width () : 0; }
+gint gdk_screen_get_height (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->virtualGeometry ().height () : 0; }
 gint gdk_screen_width (void) { gtkqt_ensure_app (); return gdk_screen_get_width (nullptr); }
 gint gdk_screen_height (void) { gtkqt_ensure_app (); return gdk_screen_get_height (nullptr); }
+/* GdkScreen and GdkDisplay stand for the application; GdkMonitor is a
+ * GObject per QScreen, kept while the screen exists */
+struct _GdkMonitor { GObject parent_instance; QPointer<QScreen> screen; gchar *manufacturer, *model, *connector; };
+typedef struct { GObjectClass parent_class; } GdkMonitorClass;
+G_DEFINE_TYPE (GdkMonitor, gdk_monitor, G_TYPE_OBJECT)
+static void gdk_monitor_init (GdkMonitor *m) { new (&m->screen) QPointer<QScreen> (); }
+static void gdk_monitor_finalize (GObject *o)
+{
+  GdkMonitor *m = (GdkMonitor *) o;
+  g_free (m->manufacturer); g_free (m->model); g_free (m->connector);
+  m->screen.~QPointer<QScreen> ();
+  G_OBJECT_CLASS (gdk_monitor_parent_class)->finalize (o);
+}
+static void gdk_monitor_class_init (GdkMonitorClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = gdk_monitor_finalize;
+  g_signal_new ("invalidate", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+}
+
+static GdkMonitor *monitor_for (QScreen *s)
+{
+  if (!s) return nullptr;
+  GdkMonitor *m = (GdkMonitor *) s->property ("gtkqt-monitor").value<void *> ();
+  if (m) return m;
+  m = (GdkMonitor *) g_object_new (gdk_monitor_get_type (), nullptr);
+  m->screen = s;
+  m->manufacturer = g_strdup (s->manufacturer ().toUtf8 ().constData ());
+  m->model = g_strdup (s->model ().toUtf8 ().constData ());
+  m->connector = g_strdup (s->name ().toUtf8 ().constData ());
+  s->setProperty ("gtkqt-monitor", QVariant::fromValue ((void *) m));
+  QObject::connect (s, &QObject::destroyed, [m] () {
+    g_signal_emit_by_name (m, "invalidate");
+    g_object_unref (m);
+  });
+  return m;
+}
+static QList<QScreen *> screens_list () { gtkqt_ensure_app (); return QGuiApplication::screens (); }
+static QScreen *screen_at (int n) { QList<QScreen *> l = screens_list (); return n >= 0 && n < l.size () ? l[n] : QGuiApplication::primaryScreen (); }
+static void rect_of (const QRect &r, GdkRectangle *g) { if (g) { g->x = r.x (); g->y = r.y (); g->width = r.width (); g->height = r.height (); } }
+static QScreen *screen_of_window (GdkWindow *w)
+{
+  QWidget *qw = nullptr;
+  if (w && w->kind != GTKQT_DRAWABLE_ROOT && w->kind != GTKQT_DRAWABLE_PIXMAP)
+    qw = w->qw ? w->qw : (w->widget ? gtkqt_qw (w->widget) : nullptr);
+  QScreen *s = qw ? qw->screen () : nullptr;
+  return s ? s : QGuiApplication::primaryScreen ();
+}
+static QScreen *screen_at_point (int x, int y)
+{
+  QScreen *s = QGuiApplication::screenAt (QPoint (x, y));
+  if (s) return s;
+  /* GDK: the nearest one */
+  QScreen *best = QGuiApplication::primaryScreen ();
+  qint64 bd = -1;
+  for (QScreen *c : screens_list ()) {
+    QRect g = c->geometry ();
+    qint64 dx = x < g.left () ? g.left () - x : x > g.right () ? x - g.right () : 0;
+    qint64 dy = y < g.top () ? g.top () - y : y > g.bottom () ? y - g.bottom () : 0;
+    if (bd < 0 || dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = c; }
+  }
+  return best;
+}
+
+GdkDisplay *gdk_monitor_get_display (GdkMonitor *) { return gdk_display_get_default (); }
+void gdk_monitor_get_geometry (GdkMonitor *m, GdkRectangle *g) { rect_of (m && m->screen ? m->screen->geometry () : QRect (), g); }
+void gdk_monitor_get_workarea (GdkMonitor *m, GdkRectangle *g) { rect_of (m && m->screen ? m->screen->availableGeometry () : QRect (), g); }
+int gdk_monitor_get_width_mm (GdkMonitor *m) { return m && m->screen ? qRound (m->screen->physicalSize ().width ()) : 0; }
+int gdk_monitor_get_height_mm (GdkMonitor *m) { return m && m->screen ? qRound (m->screen->physicalSize ().height ()) : 0; }
+const char *gdk_monitor_get_manufacturer (GdkMonitor *m) { return m && m->manufacturer && *m->manufacturer ? m->manufacturer : nullptr; }
+const char *gdk_monitor_get_model (GdkMonitor *m) { return m && m->model && *m->model ? m->model : nullptr; }
+const char *gdk_monitor_get_connector (GdkMonitor *m) { return m && m->connector && *m->connector ? m->connector : nullptr; }
+int gdk_monitor_get_scale_factor (GdkMonitor *m) { return m && m->screen ? qMax (1, qCeil (m->screen->devicePixelRatio ())) : 1; }
+double gdk_monitor_get_scale (GdkMonitor *m) { return m && m->screen ? m->screen->devicePixelRatio () : 1.0; }
+/* millihertz, as GDK reports it */
+int gdk_monitor_get_refresh_rate (GdkMonitor *m) { return m && m->screen ? qRound (m->screen->refreshRate () * 1000) : 0; }
+GdkSubpixelLayout gdk_monitor_get_subpixel_layout (GdkMonitor *) { return GDK_SUBPIXEL_LAYOUT_UNKNOWN; }
+gboolean gdk_monitor_is_primary (GdkMonitor *m) { return m && m->screen && m->screen == QGuiApplication::primaryScreen (); }
+gboolean gdk_monitor_is_valid (GdkMonitor *m) { return m && m->screen; }
+
+int gdk_display_get_n_monitors (GdkDisplay *) { return screens_list ().size (); }
+GdkMonitor *gdk_display_get_monitor (GdkDisplay *, int n)
+{
+  QList<QScreen *> l = screens_list ();
+  return n >= 0 && n < l.size () ? monitor_for (l[n]) : nullptr;
+}
+GdkMonitor *gdk_display_get_primary_monitor (GdkDisplay *) { gtkqt_ensure_app (); return monitor_for (QGuiApplication::primaryScreen ()); }
+GdkMonitor *gdk_display_get_monitor_at_point (GdkDisplay *, int x, int y) { gtkqt_ensure_app (); return monitor_for (screen_at_point (x, y)); }
+GdkMonitor *gdk_display_get_monitor_at_window (GdkDisplay *, GdkWindow *w) { gtkqt_ensure_app (); return monitor_for (screen_of_window (w)); }
+GdkMonitor *gdk_surface_get_monitor (GdkWindow *w) { gtkqt_ensure_app (); return monitor_for (screen_of_window (w)); }
+GListModel *gdk_display_get_monitors (GdkDisplay *)
+{
+  static GListStore *store;
+  if (!store) store = g_list_store_new (gdk_monitor_get_type ());
+  /* brought up to date on each call */
+  QList<QScreen *> l = screens_list ();
+  guint n = g_list_model_get_n_items (G_LIST_MODEL (store));
+  bool same = n == (guint) l.size ();
+  for (guint i = 0; same && i < n; i++) {
+    GdkMonitor *m = (GdkMonitor *) g_list_model_get_item (G_LIST_MODEL (store), i);
+    same = m->screen == l[i];
+    g_object_unref (m);
+  }
+  if (!same) {
+    QVector<gpointer> items;
+    for (QScreen *s : l) items.append (monitor_for (s));
+    g_list_store_splice (store, 0, n, items.data (), items.size ());
+  }
+  return G_LIST_MODEL (store);
+}
+
+gint gdk_screen_get_n_monitors (GdkScreen *) { return screens_list ().size (); }
+gint gdk_screen_get_primary_monitor (GdkScreen *) { return qMax (0, (int) screens_list ().indexOf (QGuiApplication::primaryScreen ())); }
+void gdk_screen_get_monitor_geometry (GdkScreen *, gint n, GdkRectangle *g) { QScreen *s = screen_at (n); rect_of (s ? s->geometry () : QRect (), g); }
+void gdk_screen_get_monitor_workarea (GdkScreen *, gint n, GdkRectangle *g) { QScreen *s = screen_at (n); rect_of (s ? s->availableGeometry () : QRect (), g); }
+gint gdk_screen_get_monitor_at_point (GdkScreen *, gint x, gint y) { return qMax (0, (int) screens_list ().indexOf (screen_at_point (x, y))); }
+gint gdk_screen_get_monitor_at_window (GdkScreen *, GdkWindow *w) { return qMax (0, (int) screens_list ().indexOf (screen_of_window (w))); }
+gint gdk_screen_get_monitor_width_mm (GdkScreen *, gint n) { QScreen *s = screen_at (n); return s ? qRound (s->physicalSize ().width ()) : 0; }
+gint gdk_screen_get_monitor_height_mm (GdkScreen *, gint n) { QScreen *s = screen_at (n); return s ? qRound (s->physicalSize ().height ()) : 0; }
+gchar *gdk_screen_get_monitor_plug_name (GdkScreen *, gint n) { QScreen *s = screen_at (n); return s && !s->name ().isEmpty () ? g_strdup (s->name ().toUtf8 ().constData ()) : nullptr; }
+gint gdk_screen_get_monitor_scale_factor (GdkScreen *, gint n) { QScreen *s = screen_at (n); return s ? qMax (1, qCeil (s->devicePixelRatio ())) : 1; }
+
+GdkDisplay *gdk_screen_get_display (GdkScreen *) { return gdk_display_get_default (); }
+GdkWindow *gdk_screen_get_root_window (GdkScreen *) { return gdk_get_default_root_window (); }
+/* kept for gdk_window_remove_filter; no native events reach them */
+struct NativeFilter { GdkWindow *window; GdkFilterFunc func; gpointer data; };
+static QList<NativeFilter> native_filters;
+void gdk_window_add_filter (GdkWindow *window, GdkFilterFunc function, gpointer data) { native_filters.append ({ window, function, data }); }
+void gdk_window_remove_filter (GdkWindow *window, GdkFilterFunc function, gpointer data)
+{
+  for (int i = 0; i < native_filters.size (); i++)
+    if (native_filters[i].window == window && native_filters[i].func == function && native_filters[i].data == data) { native_filters.removeAt (i); return; }
+}
+GdkScreen *gdk_display_get_default_screen (GdkDisplay *) { return gdk_screen_get_default (); }
+GdkScreen *gdk_display_get_screen (GdkDisplay *, gint) { return gdk_screen_get_default (); }
+gint gdk_display_get_n_screens (GdkDisplay *) { return 1; }
+gint gdk_screen_get_number (GdkScreen *) { return 0; }
+GdkDisplay *gdk_window_get_display (GdkWindow *) { return gdk_display_get_default (); }
+GdkScreen *gdk_window_get_screen (GdkWindow *) { return gdk_screen_get_default (); }
+const gchar *gdk_display_get_name (GdkDisplay *)
+{
+  static QByteArray name;
+  gtkqt_ensure_app ();
+  if (name.isEmpty ()) {
+    name = QGuiApplication::platformName ().toUtf8 ();
+    if (name == "xcb" && qgetenv ("DISPLAY").size ()) name = qgetenv ("DISPLAY");
+    else if (name.startsWith ("wayland") && qgetenv ("WAYLAND_DISPLAY").size ()) name = qgetenv ("WAYLAND_DISPLAY");
+  }
+  return name.constData ();
+}
+const gchar *gdk_display_get_display_name (GdkDisplay *d) { return gdk_display_get_name (d); }
+gchar *gdk_screen_make_display_name (GdkScreen *) { return g_strdup (gdk_display_get_name (nullptr)); }
+/* fonts are scaled by Qt's logical dpi; a program's own setting wins */
+static double screen_dpi = -1;
+gdouble gdk_screen_get_resolution (GdkScreen *)
+{
+  if (screen_dpi > 0) return screen_dpi;
+  gtkqt_ensure_app ();
+  QScreen *s = QGuiApplication::primaryScreen ();
+  return s ? s->logicalDotsPerInchY () : 96.0;
+}
+void gdk_screen_set_resolution (GdkScreen *, gdouble dpi) { screen_dpi = dpi; }
+gboolean gdk_screen_is_composited (GdkScreen *) { return TRUE; }
+gboolean gdk_display_is_composited (GdkDisplay *) { return TRUE; }
+gboolean gdk_display_is_rgba (GdkDisplay *) { return TRUE; }
+gboolean gdk_display_supports_composite (GdkDisplay *) { return FALSE; }
+gboolean gdk_display_supports_cursor_alpha (GdkDisplay *) { return TRUE; }
+gboolean gdk_display_supports_cursor_color (GdkDisplay *) { return TRUE; }
+guint gdk_display_get_default_cursor_size (GdkDisplay *) { return 24; }
+gboolean gdk_display_supports_shapes (GdkDisplay *) { return TRUE; }
+gboolean gdk_display_supports_input_shapes (GdkDisplay *) { return TRUE; }
+/* one display: the application's */
+GdkDisplay *gdk_display_open (const gchar *) { return gdk_display_get_default (); }
+void gdk_display_close (GdkDisplay *) {}
+
 void gdk_beep (void) { QApplication::beep (); }
 void gdk_display_beep (GdkDisplay *) { QApplication::beep (); }
 void gdk_flush (void) {}

@@ -379,6 +379,80 @@ void        gdk_flush (void);
 void        gdk_display_sync (GdkDisplay *display);
 void        gdk_display_flush (GdkDisplay *display);
 void        gdk_display_beep (GdkDisplay *display);
+GdkDisplay *gdk_screen_get_display (GdkScreen *screen);
+GdkScreen  *gdk_display_get_default_screen (GdkDisplay *display);
+GdkScreen  *gdk_display_get_screen (GdkDisplay *display, gint screen_num);
+gint        gdk_display_get_n_screens (GdkDisplay *display);
+const gchar *gdk_display_get_name (GdkDisplay *display);
+const gchar *gdk_display_get_display_name (GdkDisplay *display);
+gchar      *gdk_screen_make_display_name (GdkScreen *screen);
+gint        gdk_screen_get_number (GdkScreen *screen);
+gdouble     gdk_screen_get_resolution (GdkScreen *screen);
+void        gdk_screen_set_resolution (GdkScreen *screen, gdouble dpi);
+gboolean    gdk_screen_is_composited (GdkScreen *screen);
+gboolean    gdk_display_is_composited (GdkDisplay *display);
+gboolean    gdk_display_is_rgba (GdkDisplay *display);
+gboolean    gdk_display_supports_cursor_alpha (GdkDisplay *display);
+gboolean    gdk_display_supports_cursor_color (GdkDisplay *display);
+guint       gdk_display_get_default_cursor_size (GdkDisplay *display);
+gboolean    gdk_display_supports_shapes (GdkDisplay *display);
+gboolean    gdk_display_supports_input_shapes (GdkDisplay *display);
+gboolean    gdk_display_supports_composite (GdkDisplay *display);
+GdkDisplay *gdk_display_open (const gchar *display_name);
+void        gdk_display_close (GdkDisplay *display);
+
+/* Monitors: one per QScreen; GdkScreen / GdkDisplay stand for the application */
+typedef struct _GdkMonitor GdkMonitor;
+typedef enum {
+  GDK_SUBPIXEL_LAYOUT_UNKNOWN, GDK_SUBPIXEL_LAYOUT_NONE, GDK_SUBPIXEL_LAYOUT_HORIZONTAL_RGB,
+  GDK_SUBPIXEL_LAYOUT_HORIZONTAL_BGR, GDK_SUBPIXEL_LAYOUT_VERTICAL_RGB, GDK_SUBPIXEL_LAYOUT_VERTICAL_BGR
+} GdkSubpixelLayout;
+GType       gdk_monitor_get_type (void);
+#define GDK_TYPE_MONITOR (gdk_monitor_get_type ())
+#define GDK_MONITOR(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_MONITOR, GdkMonitor))
+#define GDK_IS_MONITOR(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_MONITOR))
+GdkDisplay *gdk_monitor_get_display (GdkMonitor *monitor);
+void        gdk_monitor_get_geometry (GdkMonitor *monitor, GdkRectangle *geometry);
+void        gdk_monitor_get_workarea (GdkMonitor *monitor, GdkRectangle *workarea);
+int         gdk_monitor_get_width_mm (GdkMonitor *monitor);
+int         gdk_monitor_get_height_mm (GdkMonitor *monitor);
+const char *gdk_monitor_get_manufacturer (GdkMonitor *monitor);
+const char *gdk_monitor_get_model (GdkMonitor *monitor);
+const char *gdk_monitor_get_connector (GdkMonitor *monitor);
+int         gdk_monitor_get_scale_factor (GdkMonitor *monitor);
+double      gdk_monitor_get_scale (GdkMonitor *monitor);
+int         gdk_monitor_get_refresh_rate (GdkMonitor *monitor);
+GdkSubpixelLayout gdk_monitor_get_subpixel_layout (GdkMonitor *monitor);
+gboolean    gdk_monitor_is_primary (GdkMonitor *monitor);
+gboolean    gdk_monitor_is_valid (GdkMonitor *monitor);
+int         gdk_display_get_n_monitors (GdkDisplay *display);
+GdkMonitor *gdk_display_get_monitor (GdkDisplay *display, int monitor_num);
+GdkMonitor *gdk_display_get_primary_monitor (GdkDisplay *display);
+GdkMonitor *gdk_display_get_monitor_at_point (GdkDisplay *display, int x, int y);
+GdkMonitor *gdk_display_get_monitor_at_window (GdkDisplay *display, GdkWindow *window);
+GListModel *gdk_display_get_monitors (GdkDisplay *display);
+gint        gdk_screen_get_n_monitors (GdkScreen *screen);
+gint        gdk_screen_get_primary_monitor (GdkScreen *screen);
+void        gdk_screen_get_monitor_geometry (GdkScreen *screen, gint monitor_num, GdkRectangle *dest);
+void        gdk_screen_get_monitor_workarea (GdkScreen *screen, gint monitor_num, GdkRectangle *dest);
+gint        gdk_screen_get_monitor_at_point (GdkScreen *screen, gint x, gint y);
+gint        gdk_screen_get_monitor_at_window (GdkScreen *screen, GdkWindow *window);
+gint        gdk_screen_get_monitor_width_mm (GdkScreen *screen, gint monitor_num);
+gint        gdk_screen_get_monitor_height_mm (GdkScreen *screen, gint monitor_num);
+gchar      *gdk_screen_get_monitor_plug_name (GdkScreen *screen, gint monitor_num);
+gint        gdk_screen_get_monitor_scale_factor (GdkScreen *screen, gint monitor_num);
+GdkDisplay *gdk_window_get_display (GdkWindow *window);
+GdkScreen  *gdk_window_get_screen (GdkWindow *window);
+GdkMonitor *gdk_surface_get_monitor (GdkWindow *surface);
+GdkWindow  *gdk_screen_get_root_window (GdkScreen *screen);
+
+/* Native event filters (GTK 2/3). There are no native (X) events here:
+ * filters are kept but never called. */
+typedef void GdkXEvent;
+typedef enum { GDK_FILTER_CONTINUE, GDK_FILTER_TRANSLATE, GDK_FILTER_REMOVE } GdkFilterReturn;
+typedef GdkFilterReturn (*GdkFilterFunc) (GdkXEvent *xevent, GdkEvent *event, gpointer data);
+void        gdk_window_add_filter (GdkWindow *window, GdkFilterFunc function, gpointer data);
+void        gdk_window_remove_filter (GdkWindow *window, GdkFilterFunc function, gpointer data);
 void        gdk_threads_init (void);
 void        gdk_threads_enter (void);
 void        gdk_threads_leave (void);
@@ -706,6 +780,9 @@ GList *gdk_drag_context_list_targets (GdkDragContext *context);
 GdkDragAction gdk_drag_context_get_actions (GdkDragContext *context);
 GdkDragAction gdk_drag_context_get_suggested_action (GdkDragContext *context);
 GdkDragAction gdk_drag_context_get_selected_action (GdkDragContext *context);
+GdkWindow *gdk_drag_context_get_source_window (GdkDragContext *context);
+GdkWindow *gdk_drag_context_get_dest_window (GdkDragContext *context);
+GdkDragProtocol gdk_drag_context_get_protocol (GdkDragContext *context);
 
 G_END_DECLS
 #ifdef GTKQT_VISIBILITY_PUSHED_GDK

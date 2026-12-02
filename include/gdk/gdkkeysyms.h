@@ -2109,8 +2109,12 @@
 #define GDK_KEY_Sinh_luu2 0x1000df3
 #define GDK_KEY_Sinh_kunddaliya 0x1000df4
 
-/* GTK 1/2 spelling (GDK_Return etc.) */
-#if !defined(GTKQT_API_VERSION) || GTKQT_API_VERSION <= 2 || defined(GDK_KEYSYMS_COMPAT)
+#endif
+
+/* GTK 1/2 spelling (GDK_Return etc.); gdkkeysyms-compat.h asks for it
+ * in GTK 3 programs, perhaps after this header was first included */
+#if (!defined(GTKQT_API_VERSION) || GTKQT_API_VERSION <= 2 || defined(GDK_KEYSYMS_COMPAT)) && !defined(GTKQT_GDK_KEYSYMS_COMPAT)
+#define GTKQT_GDK_KEYSYMS_COMPAT
 #define GDK_VoidSymbol GDK_KEY_VoidSymbol
 #define GDK_BackSpace GDK_KEY_BackSpace
 #define GDK_Tab GDK_KEY_Tab
@@ -4216,6 +4220,4 @@
 #define GDK_Sinh_ruu2 GDK_KEY_Sinh_ruu2
 #define GDK_Sinh_luu2 GDK_KEY_Sinh_luu2
 #define GDK_Sinh_kunddaliya GDK_KEY_Sinh_kunddaliya
-#endif
-
 #endif

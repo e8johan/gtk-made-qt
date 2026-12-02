@@ -125,6 +125,27 @@ tooltip column.
 
 ![Transmission: adding a torrent](docs/screenshots/transmission-open-qt.png)
 
+[Audacious 4.6](https://audacious-media-player.org/) has both a GTK 3 and
+a native Qt interface in the same source, which makes it a direct
+comparison: its unmodified GTK interface (libaudgui and the gtkui, skins
+and status icon plugins, built with `gtk-made-qt-env --shared` since the
+interface is a plugin) on GTK made Qt, next to the same release built
+against real GTK 3 and with its own Qt interface. The playlist is
+Audacious's own GtkTreeModel with rows dragged into a new order (drag
+source, drag-motion/drag-drop/gtk_drag_finish), the equalizer labels are
+turned 90° (gtk_label_set_angle), Song Info uses Pango attribute lists, the
+file opener embeds a GtkFileChooserWidget. With a three-entry playlist
+under Xvfb the process uses about 62 MB on GTK made Qt, 96 MB on real
+GTK 3 and 52 MB with the native Qt interface. Not built: the on-screen
+display and global hotkey plugins, which talk to the X server directly.
+
+| Audacious GTK interface, real GTK 3 | the same on GTK made Qt | Audacious's own Qt interface |
+| --- | --- | --- |
+| ![Audacious on GTK 3](docs/screenshots/audacious-gtk3.png) | ![Audacious GTK interface on Qt](docs/screenshots/audacious-gtkui-qt.png) | ![Audacious Qt interface](docs/screenshots/audacious-qtui.png) |
+
+![Audacious on GTK made Qt: settings](docs/screenshots/audacious-prefs-qt.png)
+![Audacious on GTK made Qt: equalizer](docs/screenshots/audacious-equalizer-qt.png)
+
 ## Quick start
 
 ```bash

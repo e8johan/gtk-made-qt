@@ -41,6 +41,7 @@ GdkPixbuf *gdk_pixbuf_new_from_file_at_scale (const char *filename, int width, i
 GdkPixbuf *gdk_pixbuf_new_from_xpm_data (const char **data);
 GdkPixbuf *gdk_pixbuf_new_from_inline (gint data_length, const guint8 *data, gboolean copy_pixels, GError **error);
 GdkPixbuf *gdk_pixbuf_new_from_resource (const char *resource_path, GError **error);
+GdkPixbuf *gdk_pixbuf_new_from_resource_at_scale (const char *resource_path, int width, int height, gboolean preserve_aspect_ratio, GError **error);
 GdkPixbuf *gdk_pixbuf_new_subpixbuf (GdkPixbuf *src_pixbuf, int src_x, int src_y, int width, int height);
 GdkPixbuf *gdk_pixbuf_copy (const GdkPixbuf *pixbuf);
 

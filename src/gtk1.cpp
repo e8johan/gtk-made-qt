@@ -790,7 +790,6 @@ GdkWindow *gdk_window_get_toplevel (GdkWindow *window)
 }
 gboolean gdk_window_is_visible (GdkWindow *window) { QWidget *qw = win_qwidget (window); return qw && qw->isVisible (); }
 gboolean gdk_window_is_viewable (GdkWindow *window) { return gdk_window_is_visible (window); }
-void gdk_window_add_filter (GdkWindow *, gpointer, gpointer) {}
 
 static void set_state (GdkWindow *window, Qt::WindowState st, bool on)
 {
@@ -820,8 +819,52 @@ GdkWindowState gdk_window_get_state (GdkWindow *window)
   if (qw->isActiveWindow ()) st |= GDK_WINDOW_STATE_FOCUSED;
   return (GdkWindowState) st;
 }
-void gdk_window_stick (GdkWindow *) {}
-void gdk_window_unstick (GdkWindow *) {}
+/* on every desktop: Qt has no call for it; remembered for the program */
+void gdk_window_stick (GdkWindow *window) { if (window) g_object_set_data (G_OBJECT (window), "gtkqt-sticky", GINT_TO_POINTER (1)); }
+void gdk_window_unstick (GdkWindow *window) { if (window) g_object_set_data (G_OBJECT (window), "gtkqt-sticky", nullptr); }
+void gtk_window_stick (GtkWindow *window) { gdk_window_stick (gtk_widget_get_window (GTK_WIDGET (window))); }
+void gtk_window_unstick (GtkWindow *window) { gdk_window_unstick (gtk_widget_get_window (GTK_WIDGET (window))); }
+
+/* the window's shape from a cairo region (GTK 3); NULL takes it away */
+static QRegion qregion_of (const cairo_region_t *region, int ox, int oy)
+{
+  QRegion r;
+  for (int i = 0, n = cairo_region_num_rectangles (region); i < n; i++) {
+    cairo_rectangle_int_t c;
+    cairo_region_get_rectangle (region, i, &c);
+    r += QRect (c.x + ox, c.y + oy, c.width, c.height);
+  }
+  return r;
+}
+void gdk_window_shape_combine_region (GdkWindow *window, const cairo_region_t *region, gint ox, gint oy)
+{
+  QWidget *qw = win_qwidget (window);
+  if (!qw) return;
+  if (!region) qw->clearMask ();
+  else qw->setMask (qregion_of (region, ox, oy));
+}
+/* where the window takes input: Qt has it for whole windows only */
+void gdk_window_input_shape_combine_region (GdkWindow *window, const cairo_region_t *region, gint, gint)
+{
+  QWidget *qw = win_toplevel (window);
+  if (!qw) return;
+  bool none = region && cairo_region_is_empty (region);
+  qw->setAttribute (Qt::WA_TransparentForMouseEvents, none);
+  if (qw->windowHandle ()) qw->windowHandle ()->setFlag (Qt::WindowTransparentForInput, none);
+}
+void gtk_widget_shape_combine_region (GtkWidget *widget, cairo_region_t *region)
+{
+  if (QWidget *qw = gtkqt_qw (widget)) { if (region) qw->setMask (qregion_of (region, 0, 0)); else qw->clearMask (); }
+}
+void gtk_widget_input_shape_combine_region (GtkWidget *widget, cairo_region_t *region)
+{
+  gdk_window_input_shape_combine_region (gtk_widget_get_window (widget), region, 0, 0);
+}
+
+/* Qt sends the startup notification when the first window shows */
+void gdk_notify_startup_complete (void) {}
+void gdk_notify_startup_complete_with_id (const gchar *) {}
+void gdk_set_startup_id (const gchar *) {}
 void gdk_window_set_keep_above (GdkWindow *window, gboolean on)
 {
   if (QWidget *qw = win_qwidget (window)) set_window_flags (qw->window (), Qt::WindowStaysOnTopHint, on);
@@ -850,7 +893,6 @@ void gdk_window_begin_resize_drag (GdkWindow *window, GdkWindowEdge edge, gint, 
                                      Qt::RightEdge, Qt::BottomEdge | Qt::LeftEdge, Qt::BottomEdge, Qt::BottomEdge | Qt::RightEdge };
   qw->window ()->windowHandle ()->startSystemResize (edges[qBound (0, (int) edge, 7)]);
 }
-void gdk_window_remove_filter (GdkWindow *, gpointer, gpointer) {}
 void gdk_add_client_message_filter (GdkAtom, gpointer, gpointer) {}
 void gdk_property_change (GdkWindow *, GdkAtom, GdkAtom, gint, GdkPropMode, const guchar *, gint) {}
 void gdk_set_sm_client_id (const gchar *) {}

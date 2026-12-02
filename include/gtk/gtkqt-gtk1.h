@@ -322,7 +322,6 @@ GdkWindow *gdk_window_get_parent (GdkWindow *window);
 GdkWindow *gdk_window_get_toplevel (GdkWindow *window);
 gboolean   gdk_window_is_visible (GdkWindow *window);
 gboolean   gdk_window_is_viewable (GdkWindow *window);
-void       gdk_window_add_filter (GdkWindow *window, gpointer function, gpointer data);
 /* window-manager requests (GDK 2) */
 typedef enum { GDK_WINDOW_EDGE_NORTH_WEST, GDK_WINDOW_EDGE_NORTH, GDK_WINDOW_EDGE_NORTH_EAST, GDK_WINDOW_EDGE_WEST,
                GDK_WINDOW_EDGE_EAST, GDK_WINDOW_EDGE_SOUTH_WEST, GDK_WINDOW_EDGE_SOUTH, GDK_WINDOW_EDGE_SOUTH_EAST } GdkWindowEdge;
@@ -334,6 +333,15 @@ void       gdk_window_unmaximize (GdkWindow *window);
 void       gdk_window_fullscreen (GdkWindow *window);
 void       gdk_window_unfullscreen (GdkWindow *window);
 void       gdk_window_stick (GdkWindow *window);
+void       gtk_window_stick (GtkWindow *window);
+void       gtk_window_unstick (GtkWindow *window);
+void       gdk_window_shape_combine_region (GdkWindow *window, const cairo_region_t *shape_region, gint offset_x, gint offset_y);
+void       gdk_window_input_shape_combine_region (GdkWindow *window, const cairo_region_t *shape_region, gint offset_x, gint offset_y);
+void       gtk_widget_shape_combine_region (GtkWidget *widget, cairo_region_t *region);
+void       gtk_widget_input_shape_combine_region (GtkWidget *widget, cairo_region_t *region);
+void       gdk_notify_startup_complete (void);
+void       gdk_notify_startup_complete_with_id (const gchar *startup_id);
+void       gdk_set_startup_id (const gchar *startup_id);
 void       gdk_window_unstick (GdkWindow *window);
 void       gdk_window_set_keep_above (GdkWindow *window, gboolean setting);
 void       gdk_window_set_keep_below (GdkWindow *window, gboolean setting);
@@ -342,7 +350,6 @@ void       gdk_window_set_skip_pager_hint (GdkWindow *window, gboolean skips);
 void       gdk_window_focus (GdkWindow *window, guint32 timestamp);
 void       gdk_window_begin_move_drag (GdkWindow *window, gint button, gint root_x, gint root_y, guint32 timestamp);
 void       gdk_window_begin_resize_drag (GdkWindow *window, GdkWindowEdge edge, gint button, gint root_x, gint root_y, guint32 timestamp);
-void       gdk_window_remove_filter (GdkWindow *window, gpointer function, gpointer data);
 void       gdk_add_client_message_filter (GdkAtom message_type, gpointer func, gpointer data);
 typedef enum { GDK_PROP_MODE_REPLACE, GDK_PROP_MODE_PREPEND, GDK_PROP_MODE_APPEND } GdkPropMode;
 void       gdk_property_change (GdkWindow *window, GdkAtom property, GdkAtom type, gint format, GdkPropMode mode,

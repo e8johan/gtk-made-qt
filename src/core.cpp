@@ -11,6 +11,7 @@
  * loop, properties, string/icon helpers.
  */
 #include "gtkqt-private.h"
+#include <gobject/gvaluecollector.h>
 
 #include <QtWidgets>
 #include <QEventLoop>
@@ -294,9 +295,27 @@ gboolean gtkqt_init_check (int *argc, char ***argv, int api_version)
   }
   if (!QCoreApplication::instance ()) {
     avoid_real_gtk_theme ();
-    if (argc && argv && *argv)
-      new QApplication (*argc, *argv);
-    else
+    if (argc && argv && *argv && *argc > 0) {
+      /* QApplication keeps argc and argv for its lifetime, while GTK
+       * programs may pass their own locals (Audacious does): Qt gets a
+       * copy, and the program its arguments without the ones Qt took */
+      static int qt_argc;
+      static char **qt_argv;
+      int n = *argc;
+      qt_argc = n;
+      qt_argv = g_new0 (char *, n + 1);
+      QVector<char *> before (n);
+      for (int i = 0; i < n; i++) before[i] = qt_argv[i] = g_strdup ((*argv)[i] ? (*argv)[i] : "");
+      new QApplication (qt_argc, qt_argv);
+      if (qt_argc != n) {
+        int k = 0;
+        for (int j = 0; j < qt_argc; j++)
+          for (int i = 0; i < n; i++)
+            if (before[i] == qt_argv[j]) { (*argv)[k++] = (*argv)[i]; break; }
+        (*argv)[k] = nullptr;
+        *argc = k;
+      }
+    } else
       gtkqt_ensure_app ();
   }
   gtkqt_ensure_app ();
@@ -364,6 +383,78 @@ QString gtkqt_mnemonic (const gchar *s)
     else out += c;
   }
   return out;
+}
+
+/* text with Pango attributes -> Qt rich text: each run of constant
+ * attributes becomes a styled span */
+QString gtkqt_attrs_to_html (const gchar *text, PangoAttrList *attrs)
+{
+  QByteArray t (text ? text : "");
+  QString out;
+  if (!attrs) return QStringLiteral ("<qt>") + QString::fromUtf8 (t).toHtmlEscaped ().replace ('\n', QStringLiteral ("<br>")) + QStringLiteral ("</qt>");
+  PangoAttrIterator *it = pango_attr_list_get_iterator (attrs);
+  int done = 0;
+  do {
+    gint start, end;
+    pango_attr_iterator_range (it, &start, &end);
+    start = qBound (0, start, (int) t.size ());
+    end = qBound (start, end == G_MAXINT ? (int) t.size () : end, (int) t.size ());
+    if (start > done) out += QString::fromUtf8 (t.mid (done, start - done)).toHtmlEscaped ();
+    if (end <= start) { if (start >= t.size ()) break; continue; }
+    QStringList css;
+    QStringList deco;
+    GSList *list = pango_attr_iterator_get_attrs (it);
+    for (GSList *l = list; l; l = l->next) {
+      PangoAttribute *a = (PangoAttribute *) l->data;
+      auto color = [] (const PangoColor &c) { return QColor (c.red >> 8, c.green >> 8, c.blue >> 8).name (); };
+      switch (a->klass->type) {
+      case PANGO_ATTR_FOREGROUND: css << "color:" + color (((PangoAttrColor *) a)->color); break;
+      case PANGO_ATTR_BACKGROUND: css << "background-color:" + color (((PangoAttrColor *) a)->color); break;
+      case PANGO_ATTR_WEIGHT: css << QStringLiteral ("font-weight:%1").arg (qBound (100, ((PangoAttrInt *) a)->value, 900)); break;
+      case PANGO_ATTR_STYLE:
+        css << (((PangoAttrInt *) a)->value == PANGO_STYLE_ITALIC ? "font-style:italic"
+                : ((PangoAttrInt *) a)->value == PANGO_STYLE_OBLIQUE ? "font-style:oblique" : "font-style:normal");
+        break;
+      case PANGO_ATTR_FAMILY: css << QStringLiteral ("font-family:'%1'").arg (QString::fromUtf8 (((PangoAttrString *) a)->value)); break;
+      case PANGO_ATTR_SIZE: css << QStringLiteral ("font-size:%1pt").arg (((PangoAttrSize *) a)->size / (double) PANGO_SCALE); break;
+      case PANGO_ATTR_ABSOLUTE_SIZE: css << QStringLiteral ("font-size:%1px").arg (((PangoAttrSize *) a)->size / PANGO_SCALE); break;
+      /* Qt's rich text has no relative sizes: from the default font */
+      case PANGO_ATTR_SCALE: {
+        QFont f = QApplication::font ();
+        double pt = f.pointSizeF () > 0 ? f.pointSizeF () : f.pixelSize () * 0.75;
+        css << QStringLiteral ("font-size:%1pt").arg (pt * ((PangoAttrFloat *) a)->value, 0, 'f', 1);
+        break;
+      }
+      case PANGO_ATTR_UNDERLINE: if (((PangoAttrInt *) a)->value != PANGO_UNDERLINE_NONE) deco << "underline"; break;
+      case PANGO_ATTR_STRIKETHROUGH: if (((PangoAttrInt *) a)->value) deco << "line-through"; break;
+      case PANGO_ATTR_VARIANT: if (((PangoAttrInt *) a)->value == PANGO_VARIANT_SMALL_CAPS) css << "font-variant:small-caps"; break;
+      case PANGO_ATTR_LETTER_SPACING: css << QStringLiteral ("letter-spacing:%1px").arg (((PangoAttrInt *) a)->value / PANGO_SCALE); break;
+      case PANGO_ATTR_FONT_DESC: {
+        PangoFontDescription *d = ((PangoAttrFontDesc *) a)->desc;
+        PangoFontMask m = pango_font_description_get_set_fields (d);
+        if (m & PANGO_FONT_MASK_FAMILY) css << QStringLiteral ("font-family:'%1'").arg (QString::fromUtf8 (pango_font_description_get_family (d)));
+        if (m & PANGO_FONT_MASK_WEIGHT) css << QStringLiteral ("font-weight:%1").arg (qBound (100, (int) pango_font_description_get_weight (d), 900));
+        if (m & PANGO_FONT_MASK_STYLE) css << (pango_font_description_get_style (d) == PANGO_STYLE_NORMAL ? "font-style:normal" : "font-style:italic");
+        if (m & PANGO_FONT_MASK_SIZE)
+          css << (pango_font_description_get_size_is_absolute (d)
+                  ? QStringLiteral ("font-size:%1px").arg (pango_font_description_get_size (d) / PANGO_SCALE)
+                  : QStringLiteral ("font-size:%1pt").arg (pango_font_description_get_size (d) / (double) PANGO_SCALE));
+        break;
+      }
+      default: break;
+      }
+      pango_attribute_destroy (a);
+    }
+    g_slist_free (list);
+    if (!deco.isEmpty ()) css << "text-decoration:" + deco.join (' ');
+    QString seg = QString::fromUtf8 (t.mid (start, end - start)).toHtmlEscaped ();
+    out += css.isEmpty () ? seg : QStringLiteral ("<span style=\"%1\">%2</span>").arg (css.join (';'), seg);
+    done = end;
+  } while (pango_attr_iterator_next (it));
+  pango_attr_iterator_destroy (it);
+  if (done < t.size ()) out += QString::fromUtf8 (t.mid (done)).toHtmlEscaped ();
+  out.replace ('\n', QStringLiteral ("<br>"));
+  return QStringLiteral ("<qt>") + out + QStringLiteral ("</qt>");
 }
 
 QString gtkqt_markup_to_html (const gchar *markup)
@@ -1513,6 +1604,13 @@ gboolean gtk_widget_is_visible (GtkWidget *widget)
   return qw ? qw->isVisible () : widget->priv->visible;
 }
 
+/* mapped and visible: drawing on it shows */
+gboolean gtk_widget_is_drawable (GtkWidget *widget)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  return qw && qw->isVisible () && !qw->visibleRegion ().isEmpty ();
+}
+
 void gtk_widget_set_no_show_all (GtkWidget *widget, gboolean no_show_all) { widget->priv->no_show_all = no_show_all; }
 
 gboolean gtk_widget_get_mapped (GtkWidget *widget)
@@ -2647,4 +2745,195 @@ void gtk_tooltip_set_tip_area (GtkTooltip *t, const GdkRectangle *rect)
   if (rect) *t->area = QRect (rect->x, rect->y, rect->width, rect->height);
 }
 void gtk_tooltip_trigger_tooltip_query (GdkDisplay *) {}
+}
+
+extern "C" {
+GtkBorder *gtk_border_new (void) { return g_slice_new0 (GtkBorder); }
+GtkBorder *gtk_border_copy (const GtkBorder *b) { return g_slice_dup (GtkBorder, b); }
+void gtk_border_free (GtkBorder *b) { g_slice_free (GtkBorder, b); }
+G_DEFINE_BOXED_TYPE (GtkBorder, gtk_border, gtk_border_copy, gtk_border_free)
+}
+
+/* ======================================================================
+ * Style properties: per-class GParamSpecs with GTK's defaults. Qt draws
+ * the widgets, so these only tell programs that size or draw things
+ * themselves what GTK's theme would have said.
+ * ====================================================================== */
+static GParamSpecPool *style_pool ()
+{
+  static GParamSpecPool *pool;
+  if (!pool) {
+    pool = g_param_spec_pool_new (FALSE);
+    auto add = [] (GType t, GParamSpec *ps) {
+      g_param_spec_ref_sink (ps);
+      ps->flags = (GParamFlags) (ps->flags | G_PARAM_READABLE);
+      g_param_spec_pool_insert (pool, ps, t);
+    };
+    const GParamFlags R = G_PARAM_READABLE;
+    GType W = gtk_widget_get_type ();
+    add (W, g_param_spec_int ("focus-line-width", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    add (W, g_param_spec_int ("focus-padding", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    add (W, g_param_spec_boolean ("interior-focus", nullptr, nullptr, TRUE, R));
+    add (W, g_param_spec_string ("focus-line-pattern", nullptr, nullptr, "\1\1", R));
+    add (W, g_param_spec_float ("cursor-aspect-ratio", nullptr, nullptr, 0, 1, 0.04f, R));
+    add (W, g_param_spec_boolean ("wide-separators", nullptr, nullptr, FALSE, R));
+    add (W, g_param_spec_int ("separator-width", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (W, g_param_spec_int ("separator-height", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (W, g_param_spec_int ("scroll-arrow-hlength", nullptr, nullptr, 1, G_MAXINT, 16, R));
+    add (W, g_param_spec_int ("scroll-arrow-vlength", nullptr, nullptr, 1, G_MAXINT, 16, R));
+    add (W, g_param_spec_int ("text-handle-width", nullptr, nullptr, 1, G_MAXINT, 16, R));
+    add (W, g_param_spec_int ("text-handle-height", nullptr, nullptr, 1, G_MAXINT, 20, R));
+    add (W, g_param_spec_boxed ("cursor-color", nullptr, nullptr, gdk_color_get_type (), R));
+    add (W, g_param_spec_boxed ("secondary-cursor-color", nullptr, nullptr, gdk_color_get_type (), R));
+    GType TV = gtk_tree_view_get_type ();
+    add (TV, g_param_spec_int ("horizontal-separator", nullptr, nullptr, 0, G_MAXINT, 4, R));
+    add (TV, g_param_spec_int ("vertical-separator", nullptr, nullptr, 0, G_MAXINT, 4, R));
+    add (TV, g_param_spec_int ("expander-size", nullptr, nullptr, 0, G_MAXINT, 14, R));
+    add (TV, g_param_spec_boolean ("indent-expanders", nullptr, nullptr, TRUE, R));
+    add (TV, g_param_spec_boolean ("allow-rules", nullptr, nullptr, TRUE, R));
+    add (TV, g_param_spec_int ("grid-line-width", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    add (TV, g_param_spec_int ("tree-line-width", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    GType B = gtk_button_get_type ();
+    add (B, g_param_spec_int ("child-displacement-x", nullptr, nullptr, G_MININT, G_MAXINT, 0, R));
+    add (B, g_param_spec_int ("child-displacement-y", nullptr, nullptr, G_MININT, G_MAXINT, 0, R));
+    add (B, g_param_spec_boolean ("displace-focus", nullptr, nullptr, FALSE, R));
+    add (B, g_param_spec_int ("image-spacing", nullptr, nullptr, 0, G_MAXINT, 2, R));
+    add (B, g_param_spec_boxed ("default-border", nullptr, nullptr, gtk_border_get_type (), R));
+    add (B, g_param_spec_boxed ("default-outside-border", nullptr, nullptr, gtk_border_get_type (), R));
+    add (B, g_param_spec_boxed ("inner-border", nullptr, nullptr, gtk_border_get_type (), R));
+    GType CB = gtk_check_button_get_type ();
+    add (CB, g_param_spec_int ("indicator-size", nullptr, nullptr, 0, G_MAXINT, 16, R));
+    add (CB, g_param_spec_int ("indicator-spacing", nullptr, nullptr, 0, G_MAXINT, 2, R));
+    GType SW = gtk_scrolled_window_get_type ();
+    add (SW, g_param_spec_int ("scrollbar-spacing", nullptr, nullptr, 0, G_MAXINT, 3, R));
+    add (SW, g_param_spec_boolean ("scrollbars-within-bevel", nullptr, nullptr, FALSE, R));
+    GType RG = gtk_range_get_type ();
+    add (RG, g_param_spec_int ("slider-width", nullptr, nullptr, 0, G_MAXINT, 14, R));
+    add (RG, g_param_spec_int ("trough-border", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    add (RG, g_param_spec_int ("stepper-size", nullptr, nullptr, 0, G_MAXINT, 14, R));
+    add (RG, g_param_spec_int ("stepper-spacing", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (RG, g_param_spec_int ("arrow-displacement-x", nullptr, nullptr, G_MININT, G_MAXINT, 0, R));
+    add (RG, g_param_spec_int ("arrow-displacement-y", nullptr, nullptr, G_MININT, G_MAXINT, 0, R));
+    add (RG, g_param_spec_float ("arrow-scaling", nullptr, nullptr, 0, 1, 0.5f, R));
+    add (gtk_scale_get_type (), g_param_spec_int ("slider-length", nullptr, nullptr, 0, G_MAXINT, 31, R));
+    add (gtk_scale_get_type (), g_param_spec_int ("value-spacing", nullptr, nullptr, 0, G_MAXINT, 2, R));
+    add (gtk_scrollbar_get_type (), g_param_spec_int ("min-slider-length", nullptr, nullptr, 0, G_MAXINT, 21, R));
+    add (gtk_scrollbar_get_type (), g_param_spec_boolean ("fixed-slider-length", nullptr, nullptr, FALSE, R));
+    add (gtk_scrollbar_get_type (), g_param_spec_boolean ("has-backward-stepper", nullptr, nullptr, TRUE, R));
+    add (gtk_scrollbar_get_type (), g_param_spec_boolean ("has-forward-stepper", nullptr, nullptr, TRUE, R));
+    add (gtk_scrollbar_get_type (), g_param_spec_boolean ("has-secondary-backward-stepper", nullptr, nullptr, FALSE, R));
+    add (gtk_scrollbar_get_type (), g_param_spec_boolean ("has-secondary-forward-stepper", nullptr, nullptr, FALSE, R));
+    add (gtk_paned_get_type (), g_param_spec_int ("handle-size", nullptr, nullptr, 0, G_MAXINT, 5, R));
+    add (gtk_menu_get_type (), g_param_spec_int ("horizontal-padding", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (gtk_menu_get_type (), g_param_spec_int ("vertical-padding", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    add (gtk_menu_get_type (), g_param_spec_int ("horizontal-offset", nullptr, nullptr, G_MININT, G_MAXINT, -2, R));
+    add (gtk_menu_get_type (), g_param_spec_int ("vertical-offset", nullptr, nullptr, G_MININT, G_MAXINT, 0, R));
+    add (gtk_menu_item_get_type (), g_param_spec_int ("horizontal-padding", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (gtk_menu_item_get_type (), g_param_spec_int ("toggle-spacing", nullptr, nullptr, 0, G_MAXINT, 5, R));
+    add (gtk_menu_item_get_type (), g_param_spec_int ("arrow-spacing", nullptr, nullptr, 0, G_MAXINT, 10, R));
+    add (gtk_menu_item_get_type (), g_param_spec_float ("arrow-scaling", nullptr, nullptr, 0, 1, 0.8f, R));
+    add (gtk_entry_get_type (), g_param_spec_boxed ("inner-border", nullptr, nullptr, gtk_border_get_type (), R));
+    add (gtk_entry_get_type (), g_param_spec_boolean ("icon-prelight", nullptr, nullptr, TRUE, R));
+    add (gtk_notebook_get_type (), g_param_spec_int ("tab-overlap", nullptr, nullptr, G_MININT, G_MAXINT, 2, R));
+    add (gtk_notebook_get_type (), g_param_spec_int ("tab-curvature", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    add (gtk_notebook_get_type (), g_param_spec_boolean ("has-tab-gap", nullptr, nullptr, TRUE, R));
+    add (gtk_notebook_get_type (), g_param_spec_int ("arrow-spacing", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (gtk_toolbar_get_type (), g_param_spec_int ("space-size", nullptr, nullptr, 0, G_MAXINT, 12, R));
+    add (gtk_toolbar_get_type (), g_param_spec_int ("internal-padding", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (gtk_toolbar_get_type (), g_param_spec_int ("max-child-expand", nullptr, nullptr, 0, G_MAXINT, G_MAXINT, R));
+    add (gtk_toolbar_get_type (), g_param_spec_enum ("button-relief", nullptr, nullptr, gtk_relief_style_get_type (), GTK_RELIEF_NONE, R));
+    add (gtk_toolbar_get_type (), g_param_spec_enum ("shadow-type", nullptr, nullptr, gtk_shadow_type_get_type (), GTK_SHADOW_OUT, R));
+    add (gtk_dialog_get_type (), g_param_spec_int ("content-area-border", nullptr, nullptr, 0, G_MAXINT, 2, R));
+    add (gtk_dialog_get_type (), g_param_spec_int ("content-area-spacing", nullptr, nullptr, 0, G_MAXINT, 0, R));
+    add (gtk_dialog_get_type (), g_param_spec_int ("button-spacing", nullptr, nullptr, 0, G_MAXINT, 6, R));
+    add (gtk_dialog_get_type (), g_param_spec_int ("action-area-border", nullptr, nullptr, 0, G_MAXINT, 5, R));
+    add (gtk_frame_get_type (), g_param_spec_int ("shadow-width", nullptr, nullptr, 0, G_MAXINT, 0, R));
+  }
+  return pool;
+}
+
+/* a style property's value: from the program's pspec default, or Qt's
+ * metrics where those say it better */
+static void style_value (GtkWidget *w, GParamSpec *ps, GValue *v)
+{
+  g_value_init (v, G_PARAM_SPEC_VALUE_TYPE (ps));
+  g_param_value_set_default (ps, v);
+  QWidget *qw = gtkqt_qw (w);
+  QStyle *st = qw ? qw->style () : QApplication::style ();
+  const char *n = ps->name;
+  if (G_VALUE_HOLDS_INT (v)) {
+    if (!strcmp (n, "indicator-size") && ps->owner_type == gtk_check_button_get_type ())
+      g_value_set_int (v, st->pixelMetric (QStyle::PM_IndicatorWidth, nullptr, qw));
+    else if (!strcmp (n, "slider-width") && ps->owner_type == gtk_range_get_type ())
+      g_value_set_int (v, st->pixelMetric (QStyle::PM_ScrollBarExtent, nullptr, qw));
+    else if (!strcmp (n, "handle-size") && ps->owner_type == gtk_paned_get_type ())
+      g_value_set_int (v, st->pixelMetric (QStyle::PM_SplitterWidth, nullptr, qw));
+    else if (!strcmp (n, "expander-size") && ps->owner_type == gtk_tree_view_get_type ())
+      g_value_set_int (v, qMax (8, st->pixelMetric (QStyle::PM_SmallIconSize, nullptr, qw) - 2));
+  } else if (G_VALUE_HOLDS (v, gtk_border_get_type ()) && !g_value_get_boxed (v)) {
+    GtkBorder b = {};
+    if (!strcmp (n, "default-border") || !strcmp (n, "inner-border")) b.left = b.right = b.top = b.bottom = 1;
+    g_value_set_boxed (v, &b);
+  }
+}
+
+extern "C" {
+void gtk_widget_class_install_style_property (GtkWidgetClass *klass, GParamSpec *pspec)
+{
+  GType t = G_TYPE_FROM_CLASS (klass);
+  if (g_param_spec_pool_lookup (style_pool (), pspec->name, t, FALSE)) {
+    g_warning ("%s: class '%s' already contains a style property named '%s'", G_STRLOC, g_type_name (t), pspec->name);
+    return;
+  }
+  g_param_spec_ref_sink (pspec);
+  g_param_spec_pool_insert (style_pool (), pspec, t);
+}
+void gtk_widget_class_install_style_property_parser (GtkWidgetClass *klass, GParamSpec *pspec, gpointer)
+{
+  gtk_widget_class_install_style_property (klass, pspec);
+}
+GParamSpec *gtk_widget_class_find_style_property (GtkWidgetClass *klass, const gchar *name)
+{
+  return g_param_spec_pool_lookup (style_pool (), name, G_TYPE_FROM_CLASS (klass), TRUE);
+}
+GParamSpec **gtk_widget_class_list_style_properties (GtkWidgetClass *klass, guint *n)
+{
+  return g_param_spec_pool_list (style_pool (), G_TYPE_FROM_CLASS (klass), n);
+}
+void gtk_widget_style_get_property (GtkWidget *w, const gchar *name, GValue *value)
+{
+  GParamSpec *ps = g_param_spec_pool_lookup (style_pool (), name, G_OBJECT_TYPE (w), TRUE);
+  if (!ps) {
+    g_warning ("%s: widget class '%s' has no style property named '%s'", G_STRLOC, G_OBJECT_TYPE_NAME (w), name);
+    return;
+  }
+  GValue v = G_VALUE_INIT;
+  style_value (w, ps, &v);
+  if (G_VALUE_TYPE (value) == G_VALUE_TYPE (&v)) g_value_copy (&v, value);
+  else if (g_value_type_transformable (G_VALUE_TYPE (&v), G_VALUE_TYPE (value))) g_value_transform (&v, value);
+  g_value_unset (&v);
+}
+void gtk_widget_style_get_valist (GtkWidget *w, const gchar *first, va_list args)
+{
+  for (const gchar *name = first; name; name = va_arg (args, const gchar *)) {
+    GParamSpec *ps = g_param_spec_pool_lookup (style_pool (), name, G_OBJECT_TYPE (w), TRUE);
+    if (!ps) {
+      g_warning ("%s: widget class '%s' has no style property named '%s'", G_STRLOC, G_OBJECT_TYPE_NAME (w), name);
+      break;
+    }
+    GValue v = G_VALUE_INIT;
+    style_value (w, ps, &v);
+    gchar *error = nullptr;
+    G_VALUE_LCOPY (&v, args, 0, &error);
+    g_value_unset (&v);
+    if (error) { g_warning ("%s: %s", G_STRLOC, error); g_free (error); break; }
+  }
+}
+void gtk_widget_style_get (GtkWidget *w, const gchar *first, ...)
+{
+  va_list args;
+  va_start (args, first);
+  gtk_widget_style_get_valist (w, first, args);
+  va_end (args);
+}
 }

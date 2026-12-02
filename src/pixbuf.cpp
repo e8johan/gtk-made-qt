@@ -257,6 +257,45 @@ GdkPixbuf *gdk_pixbuf_new_from_resource (const char *path, GError **error)
   return gtkqt_pixbuf_from_image (img);
 }
 
+/* read at the size asked for, so that vector images (SVG) are drawn at
+ * that size rather than scaled up */
+GdkPixbuf *gdk_pixbuf_new_from_resource_at_scale (const char *path, int width, int height, gboolean preserve_aspect_ratio, GError **error)
+{
+  GBytes *bytes = g_resources_lookup_data (path, G_RESOURCE_LOOKUP_FLAGS_NONE, error);
+  if (!bytes) return nullptr;
+  gsize n = 0;
+  const char *d = (const char *) g_bytes_get_data (bytes, &n);
+  QByteArray data = QByteArray::fromRawData (d, (int) n);
+  QBuffer buf (&data);
+  buf.open (QIODevice::ReadOnly);
+  QImageReader reader (&buf);
+  QSize nat = reader.size ();
+  QImage img;
+  if (nat.isValid ()) {
+    int w = width > 0 ? width : nat.width (), h = height > 0 ? height : nat.height ();
+    if (preserve_aspect_ratio) {
+      QSize s = nat.scaled (width > 0 ? width : INT_MAX / 2, height > 0 ? height : INT_MAX / 2, Qt::KeepAspectRatio);
+      w = s.width (); h = s.height ();
+    }
+    reader.setScaledSize (QSize (qMax (1, w), qMax (1, h)));
+    img = reader.read ();
+  }
+  g_bytes_unref (bytes);
+  if (img.isNull ()) {
+    /* pixdata and the like: load, then scale */
+    GdkPixbuf *p = gdk_pixbuf_new_from_resource (path, error);
+    if (!p) return nullptr;
+    QImage *src = img_of (p);
+    int w = width > 0 ? width : src->width (), h = height > 0 ? height : src->height ();
+    if (width <= 0 && height > 0 && preserve_aspect_ratio) w = src->width () * height / qMax (1, src->height ());
+    if (height <= 0 && width > 0 && preserve_aspect_ratio) h = src->height () * width / qMax (1, src->width ());
+    *src = normalized (src->scaled (qMax (1, w), qMax (1, h), preserve_aspect_ratio ? Qt::KeepAspectRatio : Qt::IgnoreAspectRatio,
+                                    Qt::SmoothTransformation));
+    return p;
+  }
+  return gtkqt_pixbuf_from_image (img);
+}
+
 GdkPixbuf *gdk_pixbuf_new_subpixbuf (GdkPixbuf *src, int x, int y, int width, int height)
 {
   QImage *img = img_of (src);

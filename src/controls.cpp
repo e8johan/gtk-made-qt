@@ -18,27 +18,94 @@
 class GtkQtLabel : public QLabel {
 public:
   Qt::TextElideMode elide = Qt::ElideNone;
+  double angle = 0;     /* degrees, counter-clockwise (gtk_label_set_angle) */
+  /* the size of the text turned by angle */
+  QSize rotated (QSize s) const
+  {
+    if (angle == 0) return s;
+    QTransform t;
+    t.rotate (-angle);
+    return t.mapRect (QRectF (0, 0, s.width (), s.height ())).toAlignedRect ().size ();
+  }
+  QSize sizeHint () const override
+  {
+    if (angle == 0 && wordWrap ()) return wrap_natural ();
+    return rotated (QLabel::sizeHint ());
+  }
+  /* GTK 3: a wrapping label would like its text on one line (per
+   * paragraph) and wraps only when it gets less room */
+  QSize wrap_natural () const
+  {
+    int w;
+    if (textFormat () == Qt::RichText || (textFormat () == Qt::AutoText && Qt::mightBeRichText (text ()))) {
+      QTextDocument doc;
+      doc.setDefaultFont (font ());
+      doc.setDocumentMargin (0);
+      doc.setHtml (text ());
+      w = qCeil (doc.size ().width ());
+    } else {
+      QFontMetrics fm (font ());
+      w = 0;
+      for (const QString &line : text ().split ('\n')) w = qMax (w, fm.horizontalAdvance (line));
+    }
+    QMargins m = contentsMargins ();
+    w += m.left () + m.right () + 2 * margin () + 1;
+    if (QScreen *sc = screen ()) w = qMin (w, sc->availableGeometry ().width () * 4 / 5);
+    w = qBound (minimumWidth (), w, maximumWidth ());
+    int h = heightForWidth (w);
+    return QSize (w, h > 0 ? h : QLabel::sizeHint ().height ());
+  }
   QSize minimumSizeHint () const override
   {
     QSize s = QLabel::minimumSizeHint ();
+    if (angle != 0) return rotated (QLabel::sizeHint ());
     if (elide != Qt::ElideNone) s.setWidth (fontMetrics ().horizontalAdvance (QStringLiteral ("...")) + 4);
     return s;
   }
+  bool hasHeightForWidth () const override { return angle == 0 && QLabel::hasHeightForWidth (); }
 protected:
   void paintEvent (QPaintEvent *e) override
   {
+    if (angle != 0) { paint_rotated (); return; }
     if (elide == Qt::ElideNone || textFormat () == Qt::RichText || wordWrap ()) { QLabel::paintEvent (e); return; }
     QPainter p (this);
     QRect r = contentsRect ();
     QString t = fontMetrics ().elidedText (text (), elide, r.width ());
     style ()->drawItemText (&p, r, alignment (), palette (), isEnabled (), t, foregroundRole ());
   }
+  /* GTK turns the text about the label's centre; it is laid out at its
+   * natural size */
+  void paint_rotated ()
+  {
+    QPainter p (this);
+    QSize text = QLabel::sizeHint ();
+    p.translate (rect ().center () + QPointF (0.5, 0.5));
+    p.rotate (-angle);
+    QRect r (-text.width () / 2, -text.height () / 2, text.width (), text.height ());
+    if (textFormat () == Qt::RichText) {
+      QTextDocument doc;
+      doc.setDefaultFont (font ());
+      doc.setDocumentMargin (0);
+      doc.setHtml (text_ ());
+      QAbstractTextDocumentLayout::PaintContext ctx;
+      ctx.palette = palette ();
+      ctx.palette.setColor (QPalette::Text, palette ().color (isEnabled () ? QPalette::Active : QPalette::Disabled, foregroundRole ()));
+      QSizeF ds = doc.size ();
+      p.translate (-ds.width () / 2, -ds.height () / 2);
+      doc.documentLayout ()->draw (&p, ctx);
+    } else
+      style ()->drawItemText (&p, r, Qt::AlignCenter, palette (), isEnabled (), text_ (), foregroundRole ());
+  }
+  QString text_ () const { return QLabel::text (); }
 };
 
 struct LabelData {
   QString label;        /* as given (may contain markup / mnemonics) */
   bool markup = false, underline = false;
   GtkWidget *mnemonic_widget = nullptr;
+  PangoAttrList *attrs = nullptr;     /* gtk_label_set_attributes */
+  PangoWrapMode wrap_mode = PANGO_WRAP_WORD;
+  ~LabelData () { if (attrs) pango_attr_list_unref (attrs); }
 };
 
 static LabelData *label_data (GtkWidget *w)
@@ -67,7 +134,28 @@ static void label_refresh (GtkWidget *w)
   if (!l) return;
   if (g_object_get_data (G_OBJECT (w), "gtkqt-button-text")) label_mirror_to_button (w);
   QByteArray raw = d->label.toUtf8 ();
-  if (d->markup) {
+  if (d->attrs) {
+    /* the program's attributes over the text (and its markup's) */
+    PangoAttrList *attrs = nullptr;
+    char *text = nullptr;
+    gunichar accel = 0;
+    if (!d->markup || !pango_parse_markup (raw.constData (), -1, d->underline ? '_' : 0, &attrs, &text, &accel, nullptr)) {
+      QByteArray plain = raw;
+      if (d->underline) {
+        QString t = gtkqt_mnemonic (raw.constData ()).remove (QRegularExpression (QStringLiteral ("&(?!&)"))).replace (QStringLiteral ("&&"), QStringLiteral ("&"));
+        plain = t.toUtf8 ();
+      }
+      text = g_strdup (plain.constData ());
+      attrs = pango_attr_list_new ();
+    }
+    GSList *own = pango_attr_list_get_attributes (d->attrs);
+    for (GSList *a = own; a; a = a->next) pango_attr_list_change (attrs, (PangoAttribute *) a->data);
+    g_slist_free (own);
+    l->setTextFormat (Qt::RichText);
+    l->setText (gtkqt_attrs_to_html (text, attrs));
+    g_free (text);
+    pango_attr_list_unref (attrs);
+  } else if (d->markup) {
     QString html = gtkqt_markup_to_html (raw.constData ());
     if (d->underline) html.replace (QRegularExpression (QStringLiteral ("_(\\w)")), QStringLiteral ("<u>\\1</u>"));
     l->setTextFormat (Qt::RichText);
@@ -121,6 +209,15 @@ static void gtk_label_class_init (GtkLabelClass *klass)
               [] (GObject *o, const GValue *v) { gtk_label_set_width_chars (GTK_LABEL (o), g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("max-width-chars", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_label_set_max_width_chars (GTK_LABEL (o), g_value_get_int (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("attributes", nullptr, nullptr, pango_attr_list_get_type (), RW),
+              [] (GObject *o, const GValue *v) { gtk_label_set_attributes (GTK_LABEL (o), (PangoAttrList *) g_value_get_boxed (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boxed (v, gtk_label_get_attributes (GTK_LABEL (o))); });
+  gtkqt_prop (klass, g_param_spec_double ("angle", nullptr, nullptr, 0, 360, 0, RW),
+              [] (GObject *o, const GValue *v) { gtk_label_set_angle (GTK_LABEL (o), g_value_get_double (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_double (v, gtk_label_get_angle (GTK_LABEL (o))); });
+  gtkqt_prop (klass, g_param_spec_enum ("wrap-mode", nullptr, nullptr, pango_wrap_mode_get_type (), PANGO_WRAP_WORD, RW),
+              [] (GObject *o, const GValue *v) { gtk_label_set_wrap_mode (GTK_LABEL (o), (PangoWrapMode) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_label_get_wrap_mode (GTK_LABEL (o))); });
   gtkqt_prop (klass, g_param_spec_object ("mnemonic-widget", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
               [] (GObject *o, const GValue *v) { gtk_label_set_mnemonic_widget (GTK_LABEL (o), (GtkWidget *) g_value_get_object (v)); }, nullptr);
 }
@@ -261,7 +358,46 @@ void gtk_label_set_yalign (GtkLabel *label, gfloat yalign)
 
 void gtk_label_set_line_wrap (GtkLabel *label, gboolean wrap) { gtk_label_set_wrap (label, wrap); }
 void gtk_label_set_wrap (GtkLabel *label, gboolean wrap) { if (auto *l = gtkqt_q<QLabel> (GTK_WIDGET (label))) l->setWordWrap (wrap); }
-void gtk_label_set_wrap_mode (GtkLabel *, PangoWrapMode) {}
+/* Qt breaks between words; a word longer than the line is broken too */
+void gtk_label_set_wrap_mode (GtkLabel *label, PangoWrapMode wrap_mode) { label_data (GTK_WIDGET (label))->wrap_mode = wrap_mode; }
+PangoWrapMode gtk_label_get_wrap_mode (GtkLabel *label) { return label_data (GTK_WIDGET (label))->wrap_mode; }
+void gtk_label_set_line_wrap_mode (GtkLabel *label, PangoWrapMode wrap_mode) { gtk_label_set_wrap_mode (label, wrap_mode); }
+PangoWrapMode gtk_label_get_line_wrap_mode (GtkLabel *label) { return gtk_label_get_wrap_mode (label); }
+gboolean gtk_label_get_line_wrap (GtkLabel *label)
+{
+  auto *l = gtkqt_q<QLabel> (GTK_WIDGET (label));
+  return l && l->wordWrap ();
+}
+gboolean gtk_label_get_wrap (GtkLabel *label) { return gtk_label_get_line_wrap (label); }
+
+void gtk_label_set_attributes (GtkLabel *label, PangoAttrList *attrs)
+{
+  LabelData *d = label_data (GTK_WIDGET (label));
+  if (attrs) pango_attr_list_ref (attrs);
+  if (d->attrs) pango_attr_list_unref (d->attrs);
+  d->attrs = attrs;
+  label_refresh (GTK_WIDGET (label));
+  g_object_notify (G_OBJECT (label), "attributes");
+}
+PangoAttrList *gtk_label_get_attributes (GtkLabel *label) { return label_data (GTK_WIDGET (label))->attrs; }
+
+void gtk_label_set_angle (GtkLabel *label, gdouble angle)
+{
+  auto *l = dynamic_cast<GtkQtLabel *> (gtkqt_obj (GTK_WIDGET (label)));
+  if (!l) return;
+  angle = std::fmod (angle, 360.0);
+  if (angle < 0) angle += 360;
+  if (l->angle == angle) return;
+  l->angle = angle;
+  l->updateGeometry ();
+  l->update ();
+  g_object_notify (G_OBJECT (label), "angle");
+}
+gdouble gtk_label_get_angle (GtkLabel *label)
+{
+  auto *l = dynamic_cast<GtkQtLabel *> (gtkqt_obj (GTK_WIDGET (label)));
+  return l ? l->angle : 0;
+}
 
 void gtk_label_set_selectable (GtkLabel *label, gboolean setting)
 {
@@ -743,6 +879,7 @@ void gtk_button_set_always_show_image (GtkButton *, gboolean) {}
 void gtk_button_set_relief (GtkButton *button, GtkReliefStyle relief)
 {
   if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (button))) b->setFlat (relief == GTK_RELIEF_NONE);
+  else if (auto *tb = gtkqt_q<QToolButton> (GTK_WIDGET (button))) tb->setAutoRaise (relief == GTK_RELIEF_NONE);
 }
 
 void gtk_button_set_has_frame (GtkButton *button, gboolean has_frame)
@@ -2405,4 +2542,278 @@ void gtk_arrow_set (GtkArrow *arrow, GtkArrowType arrow_type, GtkShadowType shad
   arrow->shadow_type = shadow_type;
   if (auto *q = dynamic_cast<GtkQtArrow *> (gtkqt_qw (GTK_WIDGET (arrow)))) { q->type = arrow_type; q->update (); }
 }
+} /* extern "C" */
+
+/* ======================================================================
+ * GtkScaleButton / GtkVolumeButton: a button showing an icon for the
+ * value; clicking pops up a vertical slider with + and - buttons, the
+ * wheel over the button steps the value
+ * ====================================================================== */
+struct ScaleData {
+  GtkAdjustment *adj = nullptr;
+  gulong h_changed = 0, h_value = 0;
+  QStringList icons;
+  GtkIconSize size = GTK_ICON_SIZE_SMALL_TOOLBAR;
+  bool syncing = false, volume = false, symbolic = false;
+  QPointer<QFrame> popup;
+  QPointer<QSlider> slider;
+  GtkWidget *plus = nullptr, *minus = nullptr;
+};
+static ScaleData *scale_data (GtkWidget *w)
+{
+  auto *d = static_cast<ScaleData *> (g_object_get_data (G_OBJECT (w), "gtkqt-scale-button"));
+  if (!d) {
+    d = new ScaleData;
+    g_object_set_data_full (G_OBJECT (w), "gtkqt-scale-button", d, [] (gpointer p) {
+      auto *d = static_cast<ScaleData *> (p);
+      if (d->adj) {
+        g_signal_handler_disconnect (d->adj, d->h_changed);
+        g_signal_handler_disconnect (d->adj, d->h_value);
+        g_object_unref (d->adj);
+      }
+      if (d->popup) delete d->popup;
+      delete d;
+    });
+  }
+  return d;
+}
+static const int scale_steps = 1000;
+
+class GtkQtScaleButton : public QToolButton {
+public:
+  GtkWidget *owner = nullptr;
+protected:
+  void wheelEvent (QWheelEvent *e) override
+  {
+    ScaleData *d = scale_data (owner);
+    int dy = e->angleDelta ().y () ? e->angleDelta ().y () : e->angleDelta ().x ();
+    if (!d->adj || !dy) return;
+    GtkQtEmitGuard guard;
+    double step = d->adj->step_increment > 0 ? d->adj->step_increment : (d->adj->upper - d->adj->lower) / 20;
+    gtk_adjustment_set_value (d->adj, d->adj->value + (dy > 0 ? step : -step));
+    e->accept ();
+  }
+};
+
+/* the icon for the value, as GTK picks it: [0] at the lowest, [1] at the
+ * highest, the rest spread over the values between; two icons split the
+ * range in half */
+static void scale_update (GtkWidget *w)
+{
+  ScaleData *d = scale_data (w);
+  auto *b = gtkqt_q<QToolButton> (w);
+  if (!b || !d->adj) return;
+  double lo = d->adj->lower, hi = d->adj->upper - d->adj->page_size, v = d->adj->value;
+  double f = hi > lo ? (v - lo) / (hi - lo) : 0;
+  QString name;
+  int n = d->icons.size ();
+  if (n == 1) name = d->icons[0];
+  else if (n == 2) name = f < 0.5 ? d->icons[0] : d->icons[1];
+  else if (n > 2) {
+    if (v <= lo) name = d->icons[0];
+    else if (v >= hi) name = d->icons[1];
+    else name = d->icons[qBound (2, 2 + int (f * (n - 2)), n - 1)];
+  }
+  if (!name.isEmpty ()) {
+    QByteArray n8 = (d->symbolic && !name.endsWith ("-symbolic") ? name + "-symbolic" : name).toUtf8 ();
+    QIcon icon = gtkqt_icon (n8.constData ());
+    if (icon.isNull ()) icon = gtkqt_icon (name.toUtf8 ().constData ());
+    b->setIcon (icon);
+  }
+  int px = gtkqt_icon_size_px (d->size);
+  b->setIconSize (QSize (px, px));
+  if (d->volume) {
+    int pct = qRound (f * 100);
+    b->setToolTip (pct <= 0 ? QObject::tr ("Muted") : pct >= 100 ? QObject::tr ("Full Volume") : QStringLiteral ("%1 %").arg (pct));
+  }
+  if (d->slider) {
+    d->syncing = true;
+    d->slider->setValue (qRound (f * scale_steps));
+    d->syncing = false;
+  }
+}
+
+static void scale_value_cb (GtkAdjustment *a, gpointer w)
+{
+  scale_update ((GtkWidget *) w);
+  g_signal_emit_by_name (w, "value-changed", gtk_adjustment_get_value (a));
+  g_object_notify (G_OBJECT (w), "value");
+}
+static void scale_changed_cb (GtkAdjustment *, gpointer w) { scale_update ((GtkWidget *) w); }
+
+static void scale_popup (GtkWidget *w)
+{
+  ScaleData *d = scale_data (w);
+  auto *b = gtkqt_q<QToolButton> (w);
+  if (!b || !d->adj) return;
+  if (!d->popup) {
+    auto *f = new QFrame (b, Qt::Popup);
+    f->setFrameShape (QFrame::StyledPanel);
+    auto *l = new QVBoxLayout (f);
+    l->setContentsMargins (4, 4, 4, 4);
+    l->setSpacing (2);
+    auto make = [&] (const char *icon, const char *text, double dir) {
+      auto *tb = new QToolButton (f);
+      QIcon i = gtkqt_icon (icon);
+      if (i.isNull ()) tb->setText (QString::fromLatin1 (text)); else tb->setIcon (i);
+      tb->setAutoRaise (true);
+      tb->setAutoRepeat (true);
+      QObject::connect (tb, &QToolButton::clicked, tb, [w, dir] {
+        GtkQtEmitGuard guard;
+        ScaleData *d = scale_data (w);
+        if (!d->adj) return;
+        double step = d->adj->page_increment > 0 ? d->adj->page_increment : d->adj->step_increment;
+        gtk_adjustment_set_value (d->adj, d->adj->value + dir * step);
+      });
+      l->addWidget (tb, 0, Qt::AlignHCenter);
+      return tb;
+    };
+    make ("list-add", "+", 1);
+    auto *s = new QSlider (Qt::Vertical, f);
+    s->setRange (0, scale_steps);
+    s->setMinimumHeight (120);
+    QObject::connect (s, &QSlider::valueChanged, s, [w] (int v) {
+      ScaleData *d = scale_data (w);
+      if (d->syncing || !d->adj) return;
+      GtkQtEmitGuard guard;
+      double lo = d->adj->lower, hi = d->adj->upper - d->adj->page_size;
+      gtk_adjustment_set_value (d->adj, lo + (hi - lo) * v / scale_steps);
+    });
+    l->addWidget (s, 1, Qt::AlignHCenter);
+    make ("list-remove", "-", -1);
+    d->popup = f;
+    d->slider = s;
+    QObject::connect (f, &QObject::destroyed, f, [] {});
+  }
+  scale_update (w);
+  QFrame *f = d->popup;
+  f->adjustSize ();
+  QPoint at = b->mapToGlobal (QPoint (b->width () / 2 - f->width () / 2, b->height ()));
+  if (QScreen *sc = b->screen ()) {
+    QRect a = sc->availableGeometry ();
+    if (at.y () + f->height () > a.bottom ()) at.setY (b->mapToGlobal (QPoint (0, 0)).y () - f->height ());
+    at.setX (qBound (a.left (), at.x (), a.right () - f->width ()));
+  }
+  f->move (at);
+  g_signal_emit_by_name (w, "popup");
+  f->show ();
+  d->slider->setFocus ();
+}
+
+static QObject *scale_button_create (GtkWidget *w)
+{
+  auto *b = new GtkQtScaleButton;
+  b->owner = w;
+  b->setAutoRaise (false);
+  b->setToolButtonStyle (Qt::ToolButtonIconOnly);
+  gtkqt_connect (w, b, &QToolButton::clicked, [] (GtkWidget *sw, bool) { scale_popup (sw); });
+  return b;
+}
+
+G_DEFINE_TYPE (GtkScaleButton, gtk_scale_button, GTK_TYPE_BUTTON)
+G_DEFINE_TYPE (GtkVolumeButton, gtk_volume_button, gtk_scale_button_get_type ())
+static void gtk_scale_button_init (GtkScaleButton *) {}
+static void gtk_scale_button_class_init (GtkScaleButtonClass *klass)
+{
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), scale_button_create);
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("value-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_DOUBLE);
+  g_signal_new ("popup", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("popdown", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  gtkqt_prop (klass, g_param_spec_double ("value", nullptr, nullptr, -G_MAXDOUBLE, G_MAXDOUBLE, 0, RW),
+              [] (GObject *o, const GValue *v) { gtk_scale_button_set_value ((GtkScaleButton *) o, g_value_get_double (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_double (v, gtk_scale_button_get_value ((GtkScaleButton *) o)); });
+  gtkqt_prop (klass, g_param_spec_enum ("size", nullptr, nullptr, gtk_icon_size_get_type (), GTK_ICON_SIZE_SMALL_TOOLBAR, RW),
+              [] (GObject *o, const GValue *v) {
+                scale_data (GTK_WIDGET (o))->size = (GtkIconSize) g_value_get_enum (v);
+                scale_update (GTK_WIDGET (o));
+              },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, scale_data (GTK_WIDGET (o))->size); });
+  gtkqt_prop (klass, g_param_spec_object ("adjustment", nullptr, nullptr, GTK_TYPE_ADJUSTMENT, RW),
+              [] (GObject *o, const GValue *v) { gtk_scale_button_set_adjustment ((GtkScaleButton *) o, (GtkAdjustment *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_scale_button_get_adjustment ((GtkScaleButton *) o)); });
+  gtkqt_prop (klass, g_param_spec_boxed ("icons", nullptr, nullptr, G_TYPE_STRV, RW),
+              [] (GObject *o, const GValue *v) { gtk_scale_button_set_icons ((GtkScaleButton *) o, (const gchar **) g_value_get_boxed (v)); },
+              [] (GObject *o, GValue *v) {
+                ScaleData *d = scale_data (GTK_WIDGET (o));
+                auto **sv = g_new0 (gchar *, d->icons.size () + 1);
+                for (int i = 0; i < d->icons.size (); i++) sv[i] = g_strdup (d->icons[i].toUtf8 ().constData ());
+                g_value_take_boxed (v, sv);
+              });
+}
+static void gtk_volume_button_init (GtkVolumeButton *) {}
+static void gtk_volume_button_class_init (GtkVolumeButtonClass *klass)
+{
+  gtkqt_prop (klass, g_param_spec_boolean ("use-symbolic", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) {
+                scale_data (GTK_WIDGET (o))->symbolic = g_value_get_boolean (v);
+                scale_update (GTK_WIDGET (o));
+              },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, scale_data (GTK_WIDGET (o))->symbolic); });
+}
+
+extern "C" {
+GtkWidget *gtk_scale_button_new (GtkIconSize size, gdouble min, gdouble max, gdouble step, const gchar **icons)
+{
+  GtkWidget *w = (GtkWidget *) g_object_new (gtk_scale_button_get_type (), nullptr);
+  scale_data (w)->size = size;
+  gtk_scale_button_set_adjustment ((GtkScaleButton *) w, gtk_adjustment_new (min, min, max, step, 10 * step, 0));
+  gtk_scale_button_set_icons ((GtkScaleButton *) w, icons);
+  return w;
+}
+GtkWidget *gtk_volume_button_new (void)
+{
+  static const gchar *icons[] = { "audio-volume-muted", "audio-volume-high", "audio-volume-low", "audio-volume-medium", nullptr };
+  GtkWidget *w = (GtkWidget *) g_object_new (gtk_volume_button_get_type (), nullptr);
+  ScaleData *d = scale_data (w);
+  d->volume = true;
+  d->symbolic = TRUE;
+  gtk_scale_button_set_adjustment ((GtkScaleButton *) w, gtk_adjustment_new (0, 0, 1, 0.02, 0.2, 0));
+  gtk_scale_button_set_icons ((GtkScaleButton *) w, icons);
+  return w;
+}
+void gtk_scale_button_set_adjustment (GtkScaleButton *button, GtkAdjustment *adjustment)
+{
+  GtkWidget *w = GTK_WIDGET (button);
+  ScaleData *d = scale_data (w);
+  if (d->adj == adjustment) return;
+  if (d->adj) {
+    g_signal_handler_disconnect (d->adj, d->h_changed);
+    g_signal_handler_disconnect (d->adj, d->h_value);
+    g_object_unref (d->adj);
+  }
+  d->adj = adjustment;
+  if (adjustment) {
+    g_object_ref_sink (adjustment);
+    d->h_changed = g_signal_connect (adjustment, "changed", G_CALLBACK (scale_changed_cb), w);
+    d->h_value = g_signal_connect (adjustment, "value-changed", G_CALLBACK (scale_value_cb), w);
+  }
+  scale_update (w);
+  g_object_notify (G_OBJECT (button), "adjustment");
+}
+GtkAdjustment *gtk_scale_button_get_adjustment (GtkScaleButton *button) { return scale_data (GTK_WIDGET (button))->adj; }
+void gtk_scale_button_set_value (GtkScaleButton *button, gdouble value)
+{
+  ScaleData *d = scale_data (GTK_WIDGET (button));
+  if (d->adj) gtk_adjustment_set_value (d->adj, value);
+}
+gdouble gtk_scale_button_get_value (GtkScaleButton *button)
+{
+  ScaleData *d = scale_data (GTK_WIDGET (button));
+  return d->adj ? gtk_adjustment_get_value (d->adj) : 0;
+}
+void gtk_scale_button_set_icons (GtkScaleButton *button, const gchar **icons)
+{
+  ScaleData *d = scale_data (GTK_WIDGET (button));
+  d->icons.clear ();
+  for (int i = 0; icons && icons[i]; i++) d->icons << QString::fromUtf8 (icons[i]);
+  scale_update (GTK_WIDGET (button));
+}
+GtkWidget *gtk_scale_button_get_popup (GtkScaleButton *button)
+{
+  /* the popup is Qt's own frame; programs get the button */
+  return GTK_WIDGET (button);
+}
+GtkWidget *gtk_scale_button_get_plus_button (GtkScaleButton *button) { return scale_data (GTK_WIDGET (button))->plus; }
+GtkWidget *gtk_scale_button_get_minus_button (GtkScaleButton *button) { return scale_data (GTK_WIDGET (button))->minus; }
 } /* extern "C" */

@@ -64,6 +64,12 @@ struct _GdkImage;
 XImage    *gdk_x11_image_get_ximage (struct _GdkImage *image);
 #define GDK_IMAGE_XIMAGE(image)     (gdk_x11_image_get_ximage (image))
 #define GDK_IMAGE_XDISPLAY(image)   (gdk_x11_get_default_xdisplay ())
+/* GTK 3: the display is Qt's, not a connection to an X server, so code
+ * that only works on X11 (global key grabs, root window event filters)
+ * takes the path it takes on Wayland */
+#define GDK_IS_X11_DISPLAY(d)       (((void) (d)), FALSE)
+#define GDK_IS_X11_WINDOW(w)        (((void) (w)), FALSE)
+#define GDK_IS_X11_SCREEN(s)        (((void) (s)), FALSE)
 /* GTK 1: the Display was a variable */
 #define gdk_display                 (gdk_x11_get_default_xdisplay ())
 #define gdk_root_window             (gdk_x11_get_default_root_xwindow ())

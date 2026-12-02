@@ -1211,6 +1211,17 @@ void gtk_toolbar_set_style (GtkToolbar *toolbar, GtkToolbarStyle style)
   for (QToolButton *b : t->findChildren<QToolButton *> ())
     b->setToolButtonStyle (tool_button_style (gtkqt_from_qobject (b), map[style & 3]));
 }
+GtkToolbarStyle gtk_toolbar_get_style (GtkToolbar *toolbar)
+{
+  auto *t = gtkqt_q<QToolBar> (GTK_WIDGET (toolbar));
+  if (!t) return GTK_TOOLBAR_BOTH;
+  switch (t->toolButtonStyle ()) {
+  case Qt::ToolButtonIconOnly: return GTK_TOOLBAR_ICONS;
+  case Qt::ToolButtonTextOnly: return GTK_TOOLBAR_TEXT;
+  case Qt::ToolButtonTextBesideIcon: return GTK_TOOLBAR_BOTH_HORIZ;
+  default: return GTK_TOOLBAR_BOTH;
+  }
+}
 
 void gtk_toolbar_set_icon_size (GtkToolbar *toolbar, GtkIconSize icon_size)
 {
@@ -1223,6 +1234,29 @@ GtkIconSize gtk_toolbar_get_icon_size (GtkToolbar *toolbar)
   gpointer s = g_object_get_data (G_OBJECT (toolbar), "gtkqt-icon-size");
   return s ? (GtkIconSize) GPOINTER_TO_INT (s) : GTK_ICON_SIZE_LARGE_TOOLBAR;
 }
+
+/* QToolBar puts what does not fit behind its extension button always */
+void gtk_toolbar_set_show_arrow (GtkToolbar *toolbar, gboolean show_arrow)
+{
+  g_object_set_data (G_OBJECT (toolbar), "gtkqt-no-arrow", GINT_TO_POINTER (show_arrow ? 0 : 1));
+}
+gboolean gtk_toolbar_get_show_arrow (GtkToolbar *toolbar) { return !g_object_get_data (G_OBJECT (toolbar), "gtkqt-no-arrow"); }
+
+/* GtkToolShell: the toolbar a tool item is on */
+GtkIconSize gtk_tool_shell_get_icon_size (GtkToolShell *shell)
+{
+  return GTK_IS_TOOLBAR (shell) ? gtk_toolbar_get_icon_size (GTK_TOOLBAR (shell)) : GTK_ICON_SIZE_LARGE_TOOLBAR;
+}
+GtkOrientation gtk_tool_shell_get_orientation (GtkToolShell *shell)
+{
+  auto *t = GTK_IS_TOOLBAR (shell) ? gtkqt_q<QToolBar> (GTK_WIDGET (shell)) : nullptr;
+  return t && t->orientation () == Qt::Vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL;
+}
+GtkToolbarStyle gtk_tool_shell_get_style (GtkToolShell *shell)
+{
+  return GTK_IS_TOOLBAR (shell) ? gtk_toolbar_get_style (GTK_TOOLBAR (shell)) : GTK_TOOLBAR_ICONS;
+}
+void gtk_tool_shell_rebuild_menu (GtkToolShell *) {}
 
 gint gtk_toolbar_get_n_items (GtkToolbar *toolbar) { return g_list_length (GTK_WIDGET (toolbar)->priv->children); }
 

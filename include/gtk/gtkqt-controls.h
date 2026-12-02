@@ -44,6 +44,15 @@ gfloat       gtk_label_get_xalign (GtkLabel *label);
 void         gtk_label_set_line_wrap (GtkLabel *label, gboolean wrap);
 void         gtk_label_set_wrap (GtkLabel *label, gboolean wrap);
 void         gtk_label_set_wrap_mode (GtkLabel *label, PangoWrapMode wrap_mode);
+PangoWrapMode gtk_label_get_wrap_mode (GtkLabel *label);
+void         gtk_label_set_line_wrap_mode (GtkLabel *label, PangoWrapMode wrap_mode);
+PangoWrapMode gtk_label_get_line_wrap_mode (GtkLabel *label);
+gboolean     gtk_label_get_line_wrap (GtkLabel *label);
+gboolean     gtk_label_get_wrap (GtkLabel *label);
+void         gtk_label_set_attributes (GtkLabel *label, PangoAttrList *attrs);
+PangoAttrList *gtk_label_get_attributes (GtkLabel *label);
+void         gtk_label_set_angle (GtkLabel *label, gdouble angle);
+gdouble      gtk_label_get_angle (GtkLabel *label);
 void         gtk_label_set_selectable (GtkLabel *label, gboolean setting);
 void         gtk_label_set_ellipsize (GtkLabel *label, PangoEllipsizeMode mode);
 void         gtk_label_set_width_chars (GtkLabel *label, gint n_chars);
@@ -141,6 +150,28 @@ GtkWidget *gtk_radio_button_new_with_mnemonic_from_widget (GtkRadioButton *radio
 GSList    *gtk_radio_button_get_group (GtkRadioButton *radio_button);
 void       gtk_radio_button_set_group (GtkRadioButton *radio_button, GSList *group);
 void       gtk_radio_button_join_group (GtkRadioButton *radio_button, GtkRadioButton *group_source);
+
+/* GtkScaleButton / GtkVolumeButton: an icon button that pops up a slider */
+GTKQT_SIMPLE_TYPE (GtkScaleButton, GtkButton)
+GTKQT_SIMPLE_TYPE (GtkVolumeButton, GtkScaleButton)
+#define GTK_TYPE_SCALE_BUTTON (gtk_scale_button_get_type ())
+#define GTK_SCALE_BUTTON(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SCALE_BUTTON, GtkScaleButton))
+#define GTK_IS_SCALE_BUTTON(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_SCALE_BUTTON))
+#define GTK_TYPE_VOLUME_BUTTON (gtk_volume_button_get_type ())
+#define GTK_VOLUME_BUTTON(o)  (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_VOLUME_BUTTON, GtkVolumeButton))
+#define GTK_IS_VOLUME_BUTTON(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_VOLUME_BUTTON))
+GType      gtk_scale_button_get_type (void) G_GNUC_CONST;
+GType      gtk_volume_button_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_scale_button_new (GtkIconSize size, gdouble min, gdouble max, gdouble step, const gchar **icons);
+GtkWidget *gtk_volume_button_new (void);
+void       gtk_scale_button_set_icons (GtkScaleButton *button, const gchar **icons);
+gdouble    gtk_scale_button_get_value (GtkScaleButton *button);
+void       gtk_scale_button_set_value (GtkScaleButton *button, gdouble value);
+GtkAdjustment *gtk_scale_button_get_adjustment (GtkScaleButton *button);
+void       gtk_scale_button_set_adjustment (GtkScaleButton *button, GtkAdjustment *adjustment);
+GtkWidget *gtk_scale_button_get_plus_button (GtkScaleButton *button);
+GtkWidget *gtk_scale_button_get_minus_button (GtkScaleButton *button);
+GtkWidget *gtk_scale_button_get_popup (GtkScaleButton *button);
 
 GTKQT_SIMPLE_TYPE (GtkLinkButton, GtkButton)
 #define GTK_TYPE_LINK_BUTTON (gtk_link_button_get_type ())

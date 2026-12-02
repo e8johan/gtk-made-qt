@@ -178,6 +178,7 @@ QString     gtkqt_str (const gchar *s);                     /* UTF-8 -> QString 
 const char *gtkqt_ret (GtkWidget *w, const QString &s);     /* keep a UTF-8 copy alive in w */
 QString     gtkqt_mnemonic (const gchar *s);                /* "_File" -> "&File", "__" -> "_" */
 QString     gtkqt_markup_to_html (const gchar *markup);     /* Pango markup -> Qt rich text */
+QString     gtkqt_attrs_to_html (const gchar *text, PangoAttrList *attrs);   /* text with Pango attributes -> rich text */
 QString     gtkqt_stock_label (const gchar *stock_id);      /* "gtk-ok" -> "&OK" (or empty) */
 QIcon       gtkqt_icon (const gchar *icon_name);            /* theme icon or stock id, with fallbacks */
 int         gtkqt_icon_size_px (GtkIconSize size);
