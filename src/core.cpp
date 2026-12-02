@@ -400,7 +400,13 @@ QString gtkqt_attrs_to_html (const gchar *text, PangoAttrList *attrs)
       case PANGO_ATTR_FAMILY: css << QStringLiteral ("font-family:'%1'").arg (QString::fromUtf8 (((PangoAttrString *) a)->value)); break;
       case PANGO_ATTR_SIZE: css << QStringLiteral ("font-size:%1pt").arg (((PangoAttrSize *) a)->size / (double) PANGO_SCALE); break;
       case PANGO_ATTR_ABSOLUTE_SIZE: css << QStringLiteral ("font-size:%1px").arg (((PangoAttrSize *) a)->size / PANGO_SCALE); break;
-      case PANGO_ATTR_SCALE: css << QStringLiteral ("font-size:%1%").arg (qRound (((PangoAttrFloat *) a)->value * 100)); break;
+      /* Qt's rich text has no relative sizes: from the default font */
+      case PANGO_ATTR_SCALE: {
+        QFont f = QApplication::font ();
+        double pt = f.pointSizeF () > 0 ? f.pointSizeF () : f.pixelSize () * 0.75;
+        css << QStringLiteral ("font-size:%1pt").arg (pt * ((PangoAttrFloat *) a)->value, 0, 'f', 1);
+        break;
+      }
       case PANGO_ATTR_UNDERLINE: if (((PangoAttrInt *) a)->value != PANGO_UNDERLINE_NONE) deco << "underline"; break;
       case PANGO_ATTR_STRIKETHROUGH: if (((PangoAttrInt *) a)->value) deco << "line-through"; break;
       case PANGO_ATTR_VARIANT: if (((PangoAttrInt *) a)->value == PANGO_VARIANT_SMALL_CAPS) css << "font-variant:small-caps"; break;

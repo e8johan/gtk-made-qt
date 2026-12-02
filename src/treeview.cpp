@@ -1156,7 +1156,8 @@ public:
       case R_PIXBUF:
         if (role == Qt::DecorationRole) {
           if (d->pixbuf) out = QPixmap::fromImage (gtkqt_pixbuf_image (d->pixbuf));
-          else if (!d->icon_name.isEmpty ()) out = gtkqt_icon (d->icon_name.toUtf8 ().constData ());
+          /* at the renderer's stock-size, as GTK draws it */
+          else if (!d->icon_name.isEmpty ()) out = cell_pixmap (c.renderer, nullptr);
         }
         break;
       case R_PROGRESS:
