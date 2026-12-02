@@ -2444,7 +2444,9 @@ public:
     case QEvent::MouseMove: {
       auto *me = static_cast<QMouseEvent *> (e);
       if (button == Qt::NoButton || !(me->buttons () & button)) return false;
-      if ((me->position ().toPoint () - press).manhattanLength () < QApplication::startDragDistance ()) return false;
+      /* below the threshold the press may still become a drag: the view
+       * does not extend its selection meanwhile (GTK's does not) */
+      if ((me->position ().toPoint () - press).manhattanLength () < QApplication::startDragDistance ()) return true;
       button = Qt::NoButton;
       /* the drag takes the mouse: the widget sees no release (GTK's
        * does not either) */
@@ -2485,6 +2487,15 @@ public:
     for (const DropTarget &t : dd->targets)
       if (offered.contains (t.name)) return &t;
     return nullptr;
+  }
+  /* GTK takes the action the destination chose (a list moving its own
+   * rows answers MOVE to a COPY source); Qt only one the source offers */
+  static void accept_as (QDropEvent *de, GdkDragAction a)
+  {
+    Qt::DropAction qa = gdk_to_qt_action (a);
+    if (!(de->possibleActions () & qa)) qa = de->proposedAction ();
+    de->setDropAction (qa);
+    de->accept ();
   }
   bool eventFilter (QObject *o, QEvent *e) override
   {
@@ -2533,10 +2544,8 @@ public:
       else if (dd->flags & GTK_DEST_DEFAULT_MOTION && found)
         a = (ctx->suggested_action & dd->actions) ? ctx->suggested_action : (GdkDragAction) (ctx->actions & dd->actions);
       if (a && (dd->flags & GTK_DEST_DEFAULT_HIGHLIGHT)) gtk_drag_highlight (widget);
-      if (a) {
-        de->setDropAction (gdk_to_qt_action (a));
-        de->accept ();
-      } else de->ignore ();
+      if (a) accept_as (de, a);
+      else de->ignore ();
       st->event = nullptr;
       return true;
     }
@@ -2559,10 +2568,8 @@ public:
       st->finished = true;
       st->success = handled;
     }
-    if (st->success) {
-      de->setDropAction (st->del ? Qt::MoveAction : gdk_to_qt_action (ctx->action ? ctx->action : GDK_ACTION_COPY));
-      de->accept ();
-    } else de->ignore ();
+    if (st->success) accept_as (de, st->del ? GDK_ACTION_MOVE : ctx->action ? ctx->action : GDK_ACTION_COPY);
+    else de->ignore ();
     g_object_unref (widget);
     end ();
     return true;

@@ -295,9 +295,27 @@ gboolean gtkqt_init_check (int *argc, char ***argv, int api_version)
   }
   if (!QCoreApplication::instance ()) {
     avoid_real_gtk_theme ();
-    if (argc && argv && *argv)
-      new QApplication (*argc, *argv);
-    else
+    if (argc && argv && *argv && *argc > 0) {
+      /* QApplication keeps argc and argv for its lifetime, while GTK
+       * programs may pass their own locals (Audacious does): Qt gets a
+       * copy, and the program its arguments without the ones Qt took */
+      static int qt_argc;
+      static char **qt_argv;
+      int n = *argc;
+      qt_argc = n;
+      qt_argv = g_new0 (char *, n + 1);
+      QVector<char *> before (n);
+      for (int i = 0; i < n; i++) before[i] = qt_argv[i] = g_strdup ((*argv)[i] ? (*argv)[i] : "");
+      new QApplication (qt_argc, qt_argv);
+      if (qt_argc != n) {
+        int k = 0;
+        for (int j = 0; j < qt_argc; j++)
+          for (int i = 0; i < n; i++)
+            if (before[i] == qt_argv[j]) { (*argv)[k++] = (*argv)[i]; break; }
+        (*argv)[k] = nullptr;
+        *argc = k;
+      }
+    } else
       gtkqt_ensure_app ();
   }
   gtkqt_ensure_app ();
