@@ -126,6 +126,27 @@ GTKQT_SCRIPT="wait 1500; drag layout 200 250 600 400; click Red; click Text; cli
 The reference is Ubuntu's own `xournal` under Xvfb, driven with `xdotool`
 (click the tool button, click on the page, `xdotool type`).
 
+## Audacious 4.6 (GTK 3 interface as a plugin; native Qt to compare)
+
+The interface is a plugin, so both packages are built with the shared
+library (Debian's 4.6.1 tarballs; the plugin options switch off what
+needs missing libraries, plus the X11-only `aosd` and `hotkey`):
+
+```bash
+gtk-made-qt-env --shared meson setup build -Dqt=false -Dgtk=true -Ddbus=false --prefix=/tmp/aud
+```
+
+The same sources with `-Dqt=true -Dgtk=false` give the native Qt
+interface, and plain `meson setup` against the system GTK the reference.
+`audacious -e tone://440 "tone://440;660"` fills a playlist without sound
+hardware (the tone generator; `-e` enqueues without playing). Dialogs
+by menu: `menu Output/Equalizer ...`, `menu File/Settings ...`,
+`focus treeview; key Down; key Alt+I` (Song Info of the selected entry).
+
+Drags need a real platform: offscreen Qt has no drag support, so QDrag
+returns at once. Run under Xvfb with `QT_QPA_PLATFORM=xcb` and move the
+mouse with `xdotool mousedown 1`, a few `mousemove_relative`, `mouseup 1`.
+
 ## Memory
 
 ```bash

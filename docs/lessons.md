@@ -238,3 +238,16 @@ Things that cost time once; check here before debugging something similar.
   for classes without Q_OBJECT; the library has no moc, so walk
   `children()` with `dynamic_cast`. Found building in an Alpine root (GCC
   15, Qt 6.11, musl), where the tests also pass.
+- QApplication keeps `argc` (by reference) and `argv` for its lifetime;
+  GTK copies them. Audacious calls `gtk_init` with locals from a helper,
+  and on xcb Qt read them back for WM_CLASS long after: a crash only under
+  X11, never offscreen. Qt gets a private copy now.
+- Qt draws the cursor row's focus frame whenever the view has focus; GTK 3
+  only after keyboard use (focus-visible). `QTreeView::drawRow` passes no
+  widget to PE_FrameFocusRect, so a proxy style finds the view through
+  the option's `styleObject`. Focusing a window's first widget with
+  `Qt::TabFocusReason` also sets WA_KeyboardFocusChange: clear it.
+- Qt only accepts a drop action the source offered; GTK lets a local
+  destination answer MOVE to a COPY source (lists moving their own rows).
+- Offscreen Qt has no drag support: QDrag::exec returns IgnoreAction at
+  once. Test drags under Xvfb with xcb and xdotool.
