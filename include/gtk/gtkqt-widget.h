@@ -31,6 +31,11 @@ typedef struct _GtkTooltip GtkTooltip;
 typedef GdkRectangle GtkAllocation;
 typedef struct { gint width, height; } GtkRequisition;
 typedef struct { gint16 left, right, top, bottom; } GtkBorder;
+GType      gtk_border_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_BORDER (gtk_border_get_type ())
+GtkBorder *gtk_border_new (void);
+GtkBorder *gtk_border_copy (const GtkBorder *border_);
+void       gtk_border_free (GtkBorder *border_);
 
 /* GtkObject (GTK 1/2) is the floating-reference base class: that is
  * GInitiallyUnowned in GTK 3+, and it is here too. */
@@ -199,6 +204,7 @@ gboolean   gtk_widget_hide_on_delete (GtkWidget *widget);
 void       gtk_widget_set_visible (GtkWidget *widget, gboolean visible);
 gboolean   gtk_widget_get_visible (GtkWidget *widget);
 gboolean   gtk_widget_is_visible (GtkWidget *widget);
+gboolean   gtk_widget_is_drawable (GtkWidget *widget);
 void       gtk_widget_set_no_show_all (GtkWidget *widget, gboolean no_show_all);
 gboolean   gtk_widget_get_mapped (GtkWidget *widget);
 gboolean   gtk_widget_get_realized (GtkWidget *widget);

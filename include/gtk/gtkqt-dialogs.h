@@ -46,6 +46,8 @@ typedef struct _GtkMessageDialogClass { GtkDialogClass parent_class; } GtkMessag
 #define GTK_MESSAGE_DIALOG(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_MESSAGE_DIALOG, GtkMessageDialog))
 #define GTK_IS_MESSAGE_DIALOG(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_MESSAGE_DIALOG))
 GType      gtk_message_dialog_get_type (void) G_GNUC_CONST;
+void       gtk_message_dialog_set_image (GtkMessageDialog *message_dialog, GtkWidget *image);
+GtkWidget *gtk_message_dialog_get_image (GtkMessageDialog *message_dialog);
 GtkWidget *gtk_message_dialog_new (GtkWindow *parent, GtkDialogFlags flags, GtkMessageType type,
                                    GtkButtonsType buttons, const gchar *message_format, ...) G_GNUC_PRINTF (5, 6);
 GtkWidget *gtk_message_dialog_new_with_markup (GtkWindow *parent, GtkDialogFlags flags, GtkMessageType type,
@@ -107,6 +109,13 @@ GTKQT_SIMPLE_TYPE (GtkFileChooserDialog, GtkDialog)
 GType      gtk_file_chooser_dialog_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_file_chooser_dialog_new (const gchar *title, GtkWindow *parent, GtkFileChooserAction action,
                                         const gchar *first_button_text, ...) G_GNUC_NULL_TERMINATED;
+/* GtkFileChooserWidget: the file chooser to put in a window of one's own */
+GTKQT_SIMPLE_TYPE (GtkFileChooserWidget, GtkVBox)
+#define GTK_TYPE_FILE_CHOOSER_WIDGET (gtk_file_chooser_widget_get_type ())
+#define GTK_FILE_CHOOSER_WIDGET(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FILE_CHOOSER_WIDGET, GtkFileChooserWidget))
+#define GTK_IS_FILE_CHOOSER_WIDGET(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FILE_CHOOSER_WIDGET))
+GType      gtk_file_chooser_widget_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_file_chooser_widget_new (GtkFileChooserAction action);
 /* GtkFileChooserButton: a button showing the chosen file or folder; it owns a file chooser dialog */
 GTKQT_SIMPLE_TYPE (GtkFileChooserButton, GtkHBox)
 #define GTK_TYPE_FILE_CHOOSER_BUTTON (gtk_file_chooser_button_get_type ())
@@ -136,6 +145,28 @@ GSList     *gtkqt_file_chooser_get_files3 (GtkFileChooser *chooser);   /* GTK 2/
 void       gtk_file_chooser_add_filter (GtkFileChooser *chooser, GtkFileFilter *filter);
 void       gtk_file_chooser_set_filter (GtkFileChooser *chooser, GtkFileFilter *filter);
 gboolean   gtk_file_chooser_set_current_folder_file (GtkFileChooser *chooser, GFile *file, GError **error);
+void       gtk_file_chooser_set_local_only (GtkFileChooser *chooser, gboolean local_only);
+gboolean   gtk_file_chooser_get_local_only (GtkFileChooser *chooser);
+gboolean   gtk_file_chooser_set_uri (GtkFileChooser *chooser, const char *uri);
+GSList    *gtk_file_chooser_get_uris (GtkFileChooser *chooser);
+gboolean   gtk_file_chooser_set_current_folder_uri (GtkFileChooser *chooser, const gchar *uri);
+gchar     *gtk_file_chooser_get_current_folder_uri (GtkFileChooser *chooser);
+gboolean   gtk_file_chooser_select_filename (GtkFileChooser *chooser, const char *filename);
+void       gtk_file_chooser_unselect_filename (GtkFileChooser *chooser, const char *filename);
+gboolean   gtk_file_chooser_select_uri (GtkFileChooser *chooser, const char *uri);
+void       gtk_file_chooser_unselect_all (GtkFileChooser *chooser);
+void       gtk_file_chooser_select_all (GtkFileChooser *chooser);
+GtkFileChooserAction gtk_file_chooser_get_action (GtkFileChooser *chooser);
+gboolean   gtk_file_chooser_get_select_multiple (GtkFileChooser *chooser);
+GtkFileFilter *gtk_file_chooser_get_filter (GtkFileChooser *chooser);
+void       gtk_file_chooser_remove_filter (GtkFileChooser *chooser, GtkFileFilter *filter);
+GSList    *gtk_file_chooser_list_filters (GtkFileChooser *chooser);
+void       gtk_file_chooser_set_show_hidden (GtkFileChooser *chooser, gboolean show_hidden);
+gboolean   gtk_file_chooser_get_show_hidden (GtkFileChooser *chooser);
+void       gtk_file_chooser_set_create_folders (GtkFileChooser *chooser, gboolean create_folders);
+gboolean   gtk_file_chooser_get_create_folders (GtkFileChooser *chooser);
+gchar     *gtk_file_chooser_get_preview_filename (GtkFileChooser *chooser);
+gchar     *gtk_file_chooser_get_preview_uri (GtkFileChooser *chooser);
 
 /* GtkNativeDialog / GtkFileChooserNative (GTK 3.20+, 4) */
 typedef struct _GtkNativeDialog { GObject parent_instance; gpointer priv; } GtkNativeDialog;
@@ -201,6 +232,8 @@ GtkWidget *gtk_color_button_new (void);
 GtkWidget *gtk_color_button_new_with_rgba (const GdkRGBA *rgba);
 void       gtk_color_chooser_get_rgba (GtkColorChooser *chooser, GdkRGBA *color);
 void       gtk_color_chooser_set_rgba (GtkColorChooser *chooser, const GdkRGBA *color);
+void       gtk_color_chooser_set_use_alpha (GtkColorChooser *chooser, gboolean use_alpha);
+gboolean   gtk_color_chooser_get_use_alpha (GtkColorChooser *chooser);
 void       gtk_color_button_set_color (GtkColorButton *button, const GdkColor *color);   /* GTK 2 */
 void       gtk_color_button_get_color (GtkColorButton *button, GdkColor *color);
 void       gtk_color_button_set_rgba (GtkColorButton *button, const GdkRGBA *rgba);

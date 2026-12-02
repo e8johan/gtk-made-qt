@@ -19,8 +19,12 @@ with open(out, "w") as f:
     f.write("#ifndef GTKQT_GDK_KEYSYMS_H\n#define GTKQT_GDK_KEYSYMS_H\n\n")
     for name, val in entries:
         f.write("#define GDK_KEY_%s %s\n" % (name, val))
-    f.write("\n/* GTK 1/2 spelling (GDK_Return etc.) */\n")
-    f.write("#if !defined(GTKQT_API_VERSION) || GTKQT_API_VERSION <= 2 || defined(GDK_KEYSYMS_COMPAT)\n")
+    f.write("\n#endif\n")
+    # outside the guard: gdkkeysyms-compat.h asks for them after gtk.h
+    f.write("\n/* GTK 1/2 spelling (GDK_Return etc.); gdkkeysyms-compat.h asks for it\n"
+            " * in GTK 3 programs, perhaps after this header was first included */\n")
+    f.write("#if (!defined(GTKQT_API_VERSION) || GTKQT_API_VERSION <= 2 || defined(GDK_KEYSYMS_COMPAT)) && !defined(GTKQT_GDK_KEYSYMS_COMPAT)\n")
+    f.write("#define GTKQT_GDK_KEYSYMS_COMPAT\n")
     for name, _ in entries:
         f.write("#define GDK_%s GDK_KEY_%s\n" % (name, name))
-    f.write("#endif\n\n#endif\n")
+    f.write("#endif\n")

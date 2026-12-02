@@ -1241,6 +1241,8 @@ GtkSettings *gtk_settings_get_default (void)
   return s;
 }
 GtkSettings *gtk_widget_get_settings (GtkWidget *) { return gtk_settings_get_default (); }
+GtkSettings *gtk_settings_get_for_screen (GdkScreen *) { return gtk_settings_get_default (); }
+GtkSettings *gtk_settings_get_for_display (GdkDisplay *) { return gtk_settings_get_default (); }
 void gtk_settings_set_string_property (GtkSettings *s, const gchar *name, const gchar *v, const gchar *)
 {
   if (g_object_class_find_property (G_OBJECT_GET_CLASS (s), name)) g_object_set (s, name, v, nullptr);
@@ -1718,6 +1720,26 @@ gchar *gtk_clipboard_wait_for_text (GtkClipboard *c)
   if (!m || !m->hasText ()) return nullptr;
   return g_strdup (m->text ().toUtf8 ().constData ());
 }
+gchar **gtk_clipboard_wait_for_uris (GtkClipboard *c)
+{
+  const QMimeData *m = QGuiApplication::clipboard ()->mimeData (clip_mode (c));
+  if (!m || !m->hasUrls ()) return nullptr;
+  QList<QUrl> urls = m->urls ();
+  auto **v = g_new0 (gchar *, urls.size () + 1);
+  for (int i = 0; i < urls.size (); i++) v[i] = g_strdup (urls[i].toString (QUrl::FullyEncoded).toUtf8 ().constData ());
+  return v;
+}
+gboolean gtk_clipboard_wait_is_uris_available (GtkClipboard *c)
+{
+  const QMimeData *m = QGuiApplication::clipboard ()->mimeData (clip_mode (c));
+  return m && m->hasUrls ();
+}
+void gtk_clipboard_request_uris (GtkClipboard *c, GtkClipboardURIReceivedFunc callback, gpointer data)
+{
+  gchar **u = gtk_clipboard_wait_for_uris (c);
+  if (callback) callback (c, u, data);
+  g_strfreev (u);
+}
 gboolean gtk_clipboard_wait_is_text_available (GtkClipboard *c)
 {
   const QMimeData *m = QGuiApplication::clipboard ()->mimeData (clip_mode (c));
@@ -2189,36 +2211,282 @@ gint gtk_selection_data_get_format (const GtkSelectionData *d) { return d ? d->f
 typedef struct { GObjectClass parent_class; } GdkDragContextClass;
 G_DEFINE_TYPE (GdkDragContext, gdk_drag_context, G_TYPE_OBJECT)
 static void gdk_drag_context_init (GdkDragContext *) {}
+struct DragState;
+static void drag_state_free (gpointer p);
 static void drag_context_finalize (GObject *o)
 {
   g_list_free (((GdkDragContext *) o)->targets);
+  if (((GdkDragContext *) o)->windowing_data) drag_state_free (((GdkDragContext *) o)->windowing_data);
   G_OBJECT_CLASS (gdk_drag_context_parent_class)->finalize (o);
 }
 static void gdk_drag_context_class_init (GdkDragContextClass *klass) { G_OBJECT_CLASS (klass)->finalize = drag_context_finalize; }
 
+/* ======================================================================
+ * Drag and drop with GTK's protocol on QDrag / QDropEvent.
+ *
+ * Source: a widget made a source with gtk_drag_source_set starts a QDrag
+ * when the button moves past the threshold: drag-begin, then the data is
+ * asked for by drag-data-get when a destination wants it (in this
+ * process at once, from other programs when they drop), drag-data-delete
+ * after a move, drag-end.
+ *
+ * Destination: drag-motion (the program answers with gdk_drag_status, or
+ * GTK_DEST_DEFAULT_MOTION does), drag-leave, drag-drop; the program asks
+ * for the data with gtk_drag_get_data (drag-data-received) and ends with
+ * gtk_drag_finish. x and y are the widget's coordinates.
+ * ====================================================================== */
 struct DropTarget { QByteArray name; guint flags, info; };
-struct DropData { QList<DropTarget> targets; GtkDestDefaults flags; GdkDragAction actions; };
+struct DropData { QList<DropTarget> targets; GtkDestDefaults flags; GdkDragAction actions; bool track_motion = false; };
+
+/* what a GdkDragContext carries here */
+struct DragState {
+  GtkWidget *source = nullptr;          /* the source widget, while a drag of ours runs */
+  QDropEvent *event = nullptr;          /* the destination's current Qt event */
+  const QMimeData *mime = nullptr;
+  GtkWidget *dest = nullptr;
+  bool finished = false, success = false, del = false;
+  QPixmap icon;
+  QPoint hot;
+};
+static void drag_state_free (gpointer p) { delete (DragState *) p; }
+static DragState *drag_state (GdkDragContext *c)
+{
+  if (!c) return nullptr;
+  if (!c->windowing_data) c->windowing_data = new DragState;
+  return (DragState *) c->windowing_data;
+}
 
 /* the formats a Qt drop offers, as GTK target names */
 static QList<QByteArray> drop_targets (const QMimeData *m)
 {
   QList<QByteArray> t;
+  if (!m) return t;
   if (m->hasUrls ()) t << "text/uri-list";
   if (m->hasText ()) t << "UTF8_STRING" << "text/plain" << "COMPOUND_TEXT" << "STRING" << "TEXT";
   for (const QString &f : m->formats ()) if (!t.contains (f.toUtf8 ())) t << f.toUtf8 ();
   return t;
 }
+static bool is_text_target (const QByteArray &n)
+{
+  return n == "UTF8_STRING" || n.startsWith ("text/plain") || n == "STRING" || n == "TEXT" || n == "COMPOUND_TEXT";
+}
+static QByteArray mime_bytes (const QMimeData *m, const QByteArray &target)
+{
+  QByteArray bytes;
+  if (!m) return bytes;
+  if (m->hasFormat (QString::fromUtf8 (target))) return m->data (QString::fromUtf8 (target));
+  if (target == "text/uri-list") {
+    for (const QUrl &u : m->urls ()) bytes += u.toEncoded () + "\r\n";
+  } else if (is_text_target (target) && m->hasText ()) {
+    bytes = m->text ().toUtf8 ();
+  }
+  return bytes;
+}
 
 static GdkDragAction qt_to_gdk_action (Qt::DropAction a)
 {
-  return a == Qt::MoveAction ? GDK_ACTION_MOVE : a == Qt::LinkAction ? GDK_ACTION_LINK : GDK_ACTION_COPY;
+  return a == Qt::MoveAction ? GDK_ACTION_MOVE : a == Qt::LinkAction ? GDK_ACTION_LINK : a == Qt::CopyAction ? GDK_ACTION_COPY
+         : (GdkDragAction) 0;
+}
+static GdkDragAction qt_to_gdk_actions (Qt::DropActions a)
+{
+  int r = 0;
+  if (a & Qt::CopyAction) r |= GDK_ACTION_COPY;
+  if (a & Qt::MoveAction) r |= GDK_ACTION_MOVE;
+  if (a & Qt::LinkAction) r |= GDK_ACTION_LINK;
+  return (GdkDragAction) r;
+}
+static Qt::DropAction gdk_to_qt_action (GdkDragAction a)
+{
+  return (a & GDK_ACTION_MOVE) ? Qt::MoveAction : (a & GDK_ACTION_LINK) ? Qt::LinkAction : (a & (GDK_ACTION_COPY | GDK_ACTION_DEFAULT)) ? Qt::CopyAction
+         : Qt::IgnoreAction;
+}
+static Qt::DropActions gdk_to_qt_actions (GdkDragAction a)
+{
+  Qt::DropActions r;
+  if (a & (GDK_ACTION_COPY | GDK_ACTION_DEFAULT)) r |= Qt::CopyAction;
+  if (a & GDK_ACTION_MOVE) r |= Qt::MoveAction;
+  if (a & GDK_ACTION_LINK) r |= Qt::LinkAction;
+  return r ? r : Qt::CopyAction;
 }
 
+/* ---------- source ---------- */
+struct SourceData {
+  GdkModifierType mask = (GdkModifierType) 0;
+  GtkTargetList *targets = nullptr;
+  GdkDragAction actions = (GdkDragAction) 0;
+  QPixmap icon;
+  ~SourceData () { if (targets) gtk_target_list_unref (targets); }
+};
+static SourceData *source_data (GtkWidget *w) { return static_cast<SourceData *> (g_object_get_data (G_OBJECT (w), "gtkqt-drag-source")); }
+
+/* the data, asked of the source widget when a destination wants it */
+class GtkQtDragMime : public QMimeData {
+public:
+  GtkWidget *widget;
+  GdkDragContext *ctx;
+  GtkTargetList *targets;
+  GtkQtDragMime (GtkWidget *w, GdkDragContext *c, GtkTargetList *t) : widget (w), ctx (c), targets (t)
+  {
+    g_object_ref (widget); g_object_ref (ctx); gtk_target_list_ref (targets);
+  }
+  ~GtkQtDragMime () override { g_object_unref (widget); g_object_unref (ctx); gtk_target_list_unref (targets); }
+  /* the GTK target a Qt format stands for */
+  const GtkTargetPair *pair_for (const QString &format) const
+  {
+    const GtkTargetPair *text = nullptr;
+    for (GList *i = targets ? targets->list : nullptr; i; i = i->next) {
+      auto *p = (const GtkTargetPair *) i->data;
+      gchar *n = gdk_atom_name (p->target);
+      bool same = format == QString::fromUtf8 (n);
+      if (!text && is_text_target (n)) text = p;
+      g_free (n);
+      if (same) return p;
+    }
+    return format.startsWith ("text/plain") ? text : nullptr;
+  }
+  QStringList formats () const override
+  {
+    QStringList f;
+    bool text = false;
+    for (GList *i = targets ? targets->list : nullptr; i; i = i->next) {
+      gchar *n = gdk_atom_name (((GtkTargetPair *) i->data)->target);
+      if (is_text_target (n)) text = true; else f << QString::fromUtf8 (n);
+      g_free (n);
+    }
+    if (text) f.prepend ("text/plain;charset=utf-8"), f.prepend ("text/plain");
+    return f;
+  }
+  bool hasFormat (const QString &m) const override { return formats ().contains (m); }
+  QByteArray fetch (const QString &format) const
+  {
+    const GtkTargetPair *p = pair_for (format);
+    if (!p || !widget->priv || widget->priv->destroyed) return QByteArray ();
+    GtkSelectionData sel = {};
+    sel.selection = gdk_atom_intern ("XdndSelection", FALSE);
+    sel.target = p->target;
+    sel.length = -1;
+    GtkQtEmitGuard guard;
+    g_signal_emit_by_name (widget, "drag-data-get", ctx, &sel, p->info, (guint) 0);
+    QByteArray r = sel.data && sel.length >= 0 ? QByteArray ((const char *) sel.data, sel.length) : QByteArray ();
+    g_free (sel.data);
+    return r;
+  }
+protected:
+  QVariant retrieveData (const QString &format, QMetaType type) const override
+  {
+    QByteArray b = fetch (format);
+    if (format == "text/uri-list" && type.id () == QMetaType::QUrl) return QUrl::fromEncoded (b.split ('\n').value (0).trimmed ());
+    if (format.startsWith ("text/plain") && type.id () == QMetaType::QString) return QString::fromUtf8 (b);
+    return b;
+  }
+};
+
+/* run a drag from widget: the GTK signals around QDrag::exec */
+static GdkDragContext *drag_run (GtkWidget *widget, GtkTargetList *targets, GdkDragAction actions, QWidget *from)
+{
+  auto *ctx = (GdkDragContext *) g_object_new (gdk_drag_context_get_type (), nullptr);
+  ctx->protocol = GDK_DRAG_PROTO_LOCAL;
+  ctx->is_source = TRUE;
+  ctx->source_window = widget->window;
+  for (GList *i = targets ? targets->list : nullptr; i; i = i->next) ctx->targets = g_list_append (ctx->targets, ((GtkTargetPair *) i->data)->target);
+  ctx->actions = actions;
+  ctx->suggested_action = (actions & GDK_ACTION_COPY) ? GDK_ACTION_COPY : (actions & GDK_ACTION_MOVE) ? GDK_ACTION_MOVE : actions;
+  DragState *st = drag_state (ctx);
+  st->source = widget;
+  if (SourceData *sd = source_data (widget)) st->icon = sd->icon;
+  g_object_ref (widget);
+  {
+    GtkQtEmitGuard guard;
+    g_signal_emit_by_name (widget, "drag-begin", ctx);
+  }
+  auto *drag = new QDrag (from);
+  drag->setMimeData (new GtkQtDragMime (widget, ctx, targets));
+  if (!st->icon.isNull ()) { drag->setPixmap (st->icon); drag->setHotSpot (st->hot); }
+  Qt::DropAction done = drag->exec (gdk_to_qt_actions (actions), gdk_to_qt_action (ctx->suggested_action));
+  ctx->action = qt_to_gdk_action (done);
+  if (widget->priv && !widget->priv->destroyed) {
+    GtkQtEmitGuard guard;
+    if (done == Qt::MoveAction) g_signal_emit_by_name (widget, "drag-data-delete", ctx);
+    g_signal_emit_by_name (widget, "drag-end", ctx);
+  }
+  st->source = nullptr;
+  g_object_unref (widget);
+  return ctx;
+}
+
+/* the press and the motion past the threshold that start a drag */
+class GtkQtDragSourceFilter : public QObject {
+public:
+  GtkWidget *widget;
+  QPoint press;
+  Qt::MouseButton button = Qt::NoButton;
+  explicit GtkQtDragSourceFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w) {}
+  static GdkModifierType button_mask (Qt::MouseButton b)
+  {
+    return (GdkModifierType) (b == Qt::LeftButton ? GDK_BUTTON1_MASK : b == Qt::MiddleButton ? GDK_BUTTON2_MASK
+                              : b == Qt::RightButton ? GDK_BUTTON3_MASK : 0);
+  }
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    SourceData *sd = widget->priv && !widget->priv->destroyed ? source_data (widget) : nullptr;
+    if (!sd) return false;
+    switch (e->type ()) {
+    case QEvent::MouseButtonPress: {
+      auto *me = static_cast<QMouseEvent *> (e);
+      button = (sd->mask & button_mask (me->button ())) ? me->button () : Qt::NoButton;
+      press = me->position ().toPoint ();
+      return false;
+    }
+    case QEvent::MouseButtonRelease:
+      button = Qt::NoButton;
+      return false;
+    case QEvent::MouseMove: {
+      auto *me = static_cast<QMouseEvent *> (e);
+      if (button == Qt::NoButton || !(me->buttons () & button)) return false;
+      if ((me->position ().toPoint () - press).manhattanLength () < QApplication::startDragDistance ()) return false;
+      button = Qt::NoButton;
+      /* the drag takes the mouse: the widget sees no release (GTK's
+       * does not either) */
+      g_object_unref (drag_run (widget, sd->targets, sd->actions, qobject_cast<QWidget *> (o)));
+      return true;
+    }
+    default:
+      return false;
+    }
+  }
+};
+
+static QWidget *dnd_target_widget (GtkWidget *widget)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  if (auto *a = qobject_cast<QAbstractScrollArea *> (qw)) return a->viewport ();
+  return qw;
+}
+
+/* ---------- destination ---------- */
 class GtkQtDropFilter : public QObject {
 public:
   GtkWidget *widget;
+  GdkDragContext *ctx = nullptr;     /* while a drag is over the widget */
   explicit GtkQtDropFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w) {}
-  bool eventFilter (QObject *, QEvent *e) override
+  ~GtkQtDropFilter () override { end (); }
+  void end ()
+  {
+    if (!ctx) return;
+    DragState *st = drag_state (ctx);
+    st->event = nullptr;
+    st->mime = nullptr;
+    g_object_unref (ctx);
+    ctx = nullptr;
+  }
+  const DropTarget *match (DropData *dd, const QList<QByteArray> &offered)
+  {
+    for (const DropTarget &t : dd->targets)
+      if (offered.contains (t.name)) return &t;
+    return nullptr;
+  }
+  bool eventFilter (QObject *o, QEvent *e) override
   {
     if (e->type () != QEvent::DragEnter && e->type () != QEvent::DragMove && e->type () != QEvent::Drop &&
         e->type () != QEvent::DragLeave)
@@ -2227,54 +2495,76 @@ public:
     if (!dd || !widget->priv || widget->priv->destroyed) return false;
     GtkQtEmitGuard guard;
     if (e->type () == QEvent::DragLeave) {
-      g_signal_emit_by_name (widget, "drag-leave", nullptr, (guint) 0);
+      if (ctx) g_signal_emit_by_name (widget, "drag-leave", ctx, (guint) 0);
+      if (dd->flags & GTK_DEST_DEFAULT_HIGHLIGHT) gtk_drag_unhighlight (widget);
+      end ();
       return false;
     }
     auto *de = static_cast<QDropEvent *> (e);
     const QMimeData *m = de->mimeData ();
     QList<QByteArray> offered = drop_targets (m);
-    const DropTarget *match = nullptr;
-    for (const DropTarget &t : dd->targets)
-      if (offered.contains (t.name)) { match = &t; break; }
+    const DropTarget *found = match (dd, offered);
     /* plain text into a text view: Qt's own drop handling does it */
-    bool text_view = GTK_IS_TEXT_VIEW (widget);
-    if (text_view && (!match || match->name != "text/uri-list")) return false;
-    auto *ctx = (GdkDragContext *) g_object_new (gdk_drag_context_get_type (), nullptr);
-    ctx->protocol = GDK_DRAG_PROTO_XDND;
-    for (const QByteArray &t : offered) ctx->targets = g_list_append (ctx->targets, gdk_atom_intern (t.constData (), FALSE));
-    ctx->actions = (GdkDragAction) (GDK_ACTION_COPY | GDK_ACTION_MOVE);
-    ctx->suggested_action = ctx->action = qt_to_gdk_action (de->proposedAction ());
+    if (GTK_IS_TEXT_VIEW (widget) && (!found || found->name != "text/uri-list")) return false;
+    if (!ctx) {
+      ctx = (GdkDragContext *) g_object_new (gdk_drag_context_get_type (), nullptr);
+      ctx->protocol = GDK_DRAG_PROTO_XDND;
+      for (const QByteArray &t : offered) ctx->targets = g_list_append (ctx->targets, gdk_atom_intern (t.constData (), FALSE));
+      ctx->dest_window = widget->window;
+      if (auto *gm = dynamic_cast<const GtkQtDragMime *> (m)) ctx->source_window = gm->widget->window;
+    }
+    DragState *st = drag_state (ctx);
+    st->event = de;
+    st->mime = m;
+    st->dest = widget;
+    st->finished = false;
+    ctx->actions = qt_to_gdk_actions (de->possibleActions ());
+    ctx->suggested_action = qt_to_gdk_action (de->proposedAction ());
+    QWidget *qw = gtkqt_qw (widget);
+    QWidget *ow = qobject_cast<QWidget *> (o);
     QPoint pos = de->position ().toPoint ();
+    if (ow && qw && ow != qw) pos = ow->mapTo (qw, pos);
     if (e->type () != QEvent::Drop) {
+      ctx->action = (GdkDragAction) 0;
       gboolean handled = FALSE;
       g_signal_emit_by_name (widget, "drag-motion", ctx, pos.x (), pos.y (), (guint) 0, &handled);
-      if (match || handled) de->acceptProposedAction (); else de->ignore ();
-      g_object_unref (ctx);
+      GdkDragAction a = (GdkDragAction) 0;
+      if (handled) a = ctx->action;
+      else if (dd->flags & GTK_DEST_DEFAULT_MOTION && found)
+        a = (ctx->suggested_action & dd->actions) ? ctx->suggested_action : (GdkDragAction) (ctx->actions & dd->actions);
+      if (a && (dd->flags & GTK_DEST_DEFAULT_HIGHLIGHT)) gtk_drag_highlight (widget);
+      if (a) {
+        de->setDropAction (gdk_to_qt_action (a));
+        de->accept ();
+      } else de->ignore ();
+      st->event = nullptr;
       return true;
     }
-    if (!match) { g_object_unref (ctx); de->ignore (); return true; }
+    /* the drop */
+    if (dd->flags & GTK_DEST_DEFAULT_HIGHLIGHT) gtk_drag_unhighlight (widget);
+    ctx->action = (de->dropAction () != Qt::IgnoreAction) ? qt_to_gdk_action (de->dropAction ()) : ctx->suggested_action;
     gboolean handled = FALSE;
-    if (!(dd->flags & GTK_DEST_DEFAULT_DROP)) g_signal_emit_by_name (widget, "drag-drop", ctx, pos.x (), pos.y (), (guint) 0, &handled);
-    GtkSelectionData sel = {};
-    sel.selection = gdk_atom_intern ("XdndSelection", FALSE);
-    sel.target = gdk_atom_intern (match->name.constData (), FALSE);
-    sel.format = 8;
-    QByteArray bytes;
-    if (match->name == "text/uri-list") {
-      for (const QUrl &u : m->urls ()) bytes += u.toEncoded () + "\r\n";
-    } else if (m->hasText () && (match->name == "UTF8_STRING" || match->name.startsWith ("text/plain") ||
-                                 match->name == "STRING" || match->name == "TEXT" || match->name == "COMPOUND_TEXT")) {
-      bytes = m->text ().toUtf8 ();
-    } else {
-      bytes = m->data (QString::fromUtf8 (match->name));
-    }
-    gtk_selection_data_set (&sel, sel.target, 8, (const guchar *) bytes.constData (), bytes.size ());
     g_object_ref (widget);
-    g_signal_emit_by_name (widget, "drag-data-received", ctx, pos.x (), pos.y (), &sel, match->info, (guint) 0);
+    g_signal_emit_by_name (widget, "drag-drop", ctx, pos.x (), pos.y (), (guint) 0, &handled);
+    if (!handled && (dd->flags & GTK_DEST_DEFAULT_DROP)) {
+      if (found) {
+        g_object_set_data (G_OBJECT (ctx), "gtkqt-default-drop", GINT_TO_POINTER (1));
+        gtk_drag_get_data (widget, ctx, gdk_atom_intern (found->name.constData (), FALSE), 0);
+      } else gtk_drag_finish (ctx, FALSE, FALSE, 0);
+      handled = TRUE;
+    }
+    if (!st->finished) {
+      /* not finished during the drop: taken if the program said it
+       * handles it */
+      st->finished = true;
+      st->success = handled;
+    }
+    if (st->success) {
+      de->setDropAction (st->del ? Qt::MoveAction : gdk_to_qt_action (ctx->action ? ctx->action : GDK_ACTION_COPY));
+      de->accept ();
+    } else de->ignore ();
     g_object_unref (widget);
-    g_free (sel.data);
-    de->acceptProposedAction ();
-    g_object_unref (ctx);
+    end ();
     return true;
   }
 };
@@ -2290,8 +2580,7 @@ void gtk_drag_dest_set (GtkWidget *widget, GtkDestDefaults flags, const GtkTarge
   g_object_set_data_full (G_OBJECT (widget), "gtkqt-drop", dd, [] (gpointer p) { delete static_cast<DropData *> (p); });
   QWidget *qw = gtkqt_qw (widget);
   if (!qw) return;
-  QWidget *target = qw;
-  if (auto *a = qobject_cast<QAbstractScrollArea *> (qw)) target = a->viewport ();
+  QWidget *target = dnd_target_widget (widget);
   target->setAcceptDrops (true);
   qw->setAcceptDrops (true);
   /* findChild needs Q_OBJECT (Qt 6.11 checks), which the library's classes lack */
@@ -2301,6 +2590,50 @@ void gtk_drag_dest_set (GtkWidget *widget, GtkDestDefaults flags, const GtkTarge
 }
 
 void gtk_drag_dest_unset (GtkWidget *widget) { g_object_set_data (G_OBJECT (widget), "gtkqt-drop", nullptr); }
+
+void gtk_drag_dest_set_target_list (GtkWidget *widget, GtkTargetList *list)
+{
+  auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
+  if (!dd) return;
+  dd->targets.clear ();
+  for (GList *i = list ? list->list : nullptr; i; i = i->next) {
+    auto *p = (GtkTargetPair *) i->data;
+    gchar *n = gdk_atom_name (p->target);
+    dd->targets << DropTarget { QByteArray (n), p->flags, p->info };
+    g_free (n);
+  }
+}
+GtkTargetList *gtk_drag_dest_get_target_list (GtkWidget *widget)
+{
+  auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
+  if (!dd) return nullptr;
+  /* a list the widget keeps, as GTK's */
+  GtkTargetList *l = gtk_target_list_new (nullptr, 0);
+  for (const DropTarget &t : dd->targets) gtk_target_list_add (l, gdk_atom_intern (t.name.constData (), FALSE), t.flags, t.info);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-drop-list", l, (GDestroyNotify) gtk_target_list_unref);
+  return l;
+}
+GdkAtom gtk_drag_dest_find_target (GtkWidget *widget, GdkDragContext *context, GtkTargetList *list)
+{
+  auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
+  for (GList *i = list ? list->list : nullptr; i; i = i->next)
+    if (g_list_find (context->targets, ((GtkTargetPair *) i->data)->target)) return ((GtkTargetPair *) i->data)->target;
+  if (!list && dd)
+    for (const DropTarget &t : dd->targets) {
+      GdkAtom a = gdk_atom_intern (t.name.constData (), FALSE);
+      if (g_list_find (context->targets, a)) return a;
+    }
+  return GDK_NONE;
+}
+void gtk_drag_dest_set_track_motion (GtkWidget *widget, gboolean track)
+{
+  if (auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"))) dd->track_motion = track;
+}
+gboolean gtk_drag_dest_get_track_motion (GtkWidget *widget)
+{
+  auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
+  return dd && dd->track_motion;
+}
 
 /* GTK's standard targets added to a destination's list (info 0) */
 static void drop_add (GtkWidget *widget, std::initializer_list<const char *> names)
@@ -2320,15 +2653,199 @@ static void drop_add (GtkWidget *widget, std::initializer_list<const char *> nam
 void gtk_drag_dest_add_uri_targets (GtkWidget *widget) { drop_add (widget, { "text/uri-list" }); }
 void gtk_drag_dest_add_text_targets (GtkWidget *widget) { drop_add (widget, { "UTF8_STRING", "text/plain;charset=utf-8", "text/plain", "STRING", "TEXT" }); }
 void gtk_drag_dest_add_image_targets (GtkWidget *widget) { drop_add (widget, { "image/png", "image/jpeg", "image/bmp" }); }
-void gtk_drag_finish (GdkDragContext *, gboolean, gboolean, guint32) {}
-void gtk_drag_get_data (GtkWidget *, GdkDragContext *, GdkAtom, guint32) {}
-void gtk_drag_highlight (GtkWidget *) {}
-void gtk_drag_unhighlight (GtkWidget *) {}
+
+/* the data, from the drag over the widget: drag-data-received at once */
+void gtk_drag_get_data (GtkWidget *widget, GdkDragContext *context, GdkAtom target, guint32 time_)
+{
+  DragState *st = drag_state (context);
+  if (!st || !st->mime) return;
+  gchar *name = gdk_atom_name (target);
+  QByteArray n (name ? name : "");
+  g_free (name);
+  guint info = 0;
+  if (auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop")))
+    for (const DropTarget &t : dd->targets) if (t.name == n) { info = t.info; break; }
+  QByteArray bytes = mime_bytes (st->mime, n);
+  GtkSelectionData sel = {};
+  sel.selection = gdk_atom_intern ("XdndSelection", FALSE);
+  sel.target = target;
+  if (st->mime->hasFormat (QString::fromUtf8 (n)) || !bytes.isEmpty () || drop_targets (st->mime).contains (n))
+    gtk_selection_data_set (&sel, target, 8, (const guchar *) bytes.constData (), bytes.size ());
+  else
+    sel.length = -1;
+  QPoint pos;
+  if (st->event) {
+    pos = st->event->position ().toPoint ();
+    QWidget *qw = gtkqt_qw (widget), *tw = dnd_target_widget (widget);
+    if (qw && tw && qw != tw) pos = tw->mapTo (qw, pos);
+  }
+  GtkQtEmitGuard guard;
+  g_object_ref (widget);
+  g_signal_emit_by_name (widget, "drag-data-received", context, pos.x (), pos.y (), &sel, info, time_);
+  /* GTK_DEST_DEFAULT_DROP finishes for the program */
+  if (g_object_get_data (G_OBJECT (context), "gtkqt-default-drop") && !st->finished)
+    gtk_drag_finish (context, sel.length >= 0, (context->action & GDK_ACTION_MOVE) != 0, time_);
+  g_object_unref (widget);
+  g_free (sel.data);
+}
+
+void gtk_drag_finish (GdkDragContext *context, gboolean success, gboolean del, guint32)
+{
+  DragState *st = drag_state (context);
+  if (!st || st->finished) return;
+  st->finished = true;
+  st->success = success;
+  st->del = del;
+}
+
+/* a frame around the destination while a drag is over it */
+void gtk_drag_highlight (GtkWidget *widget)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  if (!qw || qw->property ("gtkqt-highlight").toBool ()) return;
+  qw->setProperty ("gtkqt-highlight", true);
+  qw->setProperty ("gtkqt-highlight-sheet", qw->styleSheet ());
+  QString name = QStringLiteral ("gtkqt_hl_%1").arg ((quintptr) qw);
+  if (qw->objectName ().isEmpty ()) qw->setObjectName (name);
+  qw->setStyleSheet (qw->styleSheet () + QStringLiteral ("\n#%1 { border: 1px solid palette(highlight); }").arg (qw->objectName ()));
+}
+void gtk_drag_unhighlight (GtkWidget *widget)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  if (!qw || !qw->property ("gtkqt-highlight").toBool ()) return;
+  qw->setProperty ("gtkqt-highlight", false);
+  qw->setStyleSheet (qw->property ("gtkqt-highlight-sheet").toString ());
+}
+
 void gdk_drag_status (GdkDragContext *context, GdkDragAction action, guint32) { if (context) context->action = action; }
 GList *gdk_drag_context_list_targets (GdkDragContext *c) { return c ? c->targets : nullptr; }
 GdkDragAction gdk_drag_context_get_actions (GdkDragContext *c) { return c ? c->actions : (GdkDragAction) 0; }
 GdkDragAction gdk_drag_context_get_suggested_action (GdkDragContext *c) { return c ? c->suggested_action : (GdkDragAction) 0; }
 GdkDragAction gdk_drag_context_get_selected_action (GdkDragContext *c) { return c ? c->action : (GdkDragAction) 0; }
+GdkWindow *gdk_drag_context_get_source_window (GdkDragContext *c) { return c ? c->source_window : nullptr; }
+GdkWindow *gdk_drag_context_get_dest_window (GdkDragContext *c) { return c ? c->dest_window : nullptr; }
+GdkDragProtocol gdk_drag_context_get_protocol (GdkDragContext *c) { return c ? c->protocol : GDK_DRAG_PROTO_NONE; }
+GtkWidget *gtk_drag_get_source_widget (GdkDragContext *c)
+{
+  DragState *st = drag_state (c);
+  if (st && st->source) return st->source;
+  if (st && st->mime)
+    if (auto *gm = dynamic_cast<const GtkQtDragMime *> (st->mime)) return gm->widget;
+  return nullptr;
+}
+
+/* ---------- source API ---------- */
+void gtk_drag_source_set (GtkWidget *widget, GdkModifierType start_button_mask, const GtkTargetEntry *targets, gint n, GdkDragAction actions)
+{
+  auto *sd = new SourceData;
+  sd->mask = start_button_mask;
+  sd->targets = gtk_target_list_new (targets, n);
+  sd->actions = actions;
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-drag-source", sd, [] (gpointer p) { delete static_cast<SourceData *> (p); });
+  QWidget *target = dnd_target_widget (widget);
+  if (!target) return;
+  for (QObject *c : target->children ())
+    if (dynamic_cast<GtkQtDragSourceFilter *> (c)) return;
+  target->installEventFilter (new GtkQtDragSourceFilter (widget, target));
+}
+void gtk_drag_source_unset (GtkWidget *widget) { g_object_set_data (G_OBJECT (widget), "gtkqt-drag-source", nullptr); }
+void gtk_drag_source_set_target_list (GtkWidget *widget, GtkTargetList *list)
+{
+  SourceData *sd = source_data (widget);
+  if (!sd) return;
+  if (list) gtk_target_list_ref (list);
+  if (sd->targets) gtk_target_list_unref (sd->targets);
+  sd->targets = list ? list : gtk_target_list_new (nullptr, 0);
+}
+GtkTargetList *gtk_drag_source_get_target_list (GtkWidget *widget)
+{
+  SourceData *sd = source_data (widget);
+  return sd ? sd->targets : nullptr;
+}
+static void source_add (GtkWidget *widget, void (*add) (GtkTargetList *, guint))
+{
+  SourceData *sd = source_data (widget);
+  if (!sd) return;
+  add (sd->targets, 0);
+}
+void gtk_drag_source_add_text_targets (GtkWidget *widget) { source_add (widget, gtk_target_list_add_text_targets); }
+void gtk_drag_source_add_uri_targets (GtkWidget *widget) { source_add (widget, gtk_target_list_add_uri_targets); }
+void gtk_drag_source_add_image_targets (GtkWidget *widget)
+{
+  if (SourceData *sd = source_data (widget)) gtk_target_list_add_image_targets (sd->targets, 0, TRUE);
+}
+static QPixmap icon_pixmap (const gchar *name)
+{
+  QIcon i = QIcon::fromTheme (gtkqt_str (name));
+  return i.isNull () ? QPixmap () : i.pixmap (32, 32);
+}
+void gtk_drag_source_set_icon_pixbuf (GtkWidget *widget, GdkPixbuf *pixbuf)
+{
+  if (SourceData *sd = source_data (widget)) sd->icon = pixbuf ? QPixmap::fromImage (gtkqt_pixbuf_image (pixbuf)) : QPixmap ();
+}
+void gtk_drag_source_set_icon_name (GtkWidget *widget, const gchar *icon_name)
+{
+  if (SourceData *sd = source_data (widget)) sd->icon = icon_pixmap (icon_name);
+}
+void gtk_drag_source_set_icon_stock (GtkWidget *widget, const gchar *stock_id) { gtk_drag_source_set_icon_name (widget, stock_id); }
+
+/* the drag's icon, set from drag-begin */
+void gtk_drag_set_icon_pixbuf (GdkDragContext *context, GdkPixbuf *pixbuf, gint hot_x, gint hot_y)
+{
+  DragState *st = drag_state (context);
+  if (!st) return;
+  st->icon = pixbuf ? QPixmap::fromImage (gtkqt_pixbuf_image (pixbuf)) : QPixmap ();
+  st->hot = QPoint (hot_x, hot_y);
+}
+void gtk_drag_set_icon_name (GdkDragContext *context, const gchar *icon_name, gint hot_x, gint hot_y)
+{
+  DragState *st = drag_state (context);
+  if (!st) return;
+  st->icon = icon_pixmap (icon_name);
+  st->hot = QPoint (hot_x, hot_y);
+}
+void gtk_drag_set_icon_stock (GdkDragContext *context, const gchar *stock_id, gint hot_x, gint hot_y) { gtk_drag_set_icon_name (context, stock_id, hot_x, hot_y); }
+void gtk_drag_set_icon_widget (GdkDragContext *context, GtkWidget *widget, gint hot_x, gint hot_y)
+{
+  DragState *st = drag_state (context);
+  QWidget *qw = widget ? gtkqt_qw (widget) : nullptr;
+  if (!st || !qw) return;
+  qw->adjustSize ();
+  st->icon = qw->grab ();
+  st->hot = QPoint (hot_x, hot_y);
+}
+void gtk_drag_set_icon_surface (GdkDragContext *context, cairo_surface_t *surface)
+{
+  DragState *st = drag_state (context);
+  if (!st || !surface) return;
+  st->icon = QPixmap::fromImage (gtkqt_surface_image (surface));
+  double dx = 0, dy = 0;
+  cairo_surface_get_device_offset (surface, &dx, &dy);
+  st->hot = QPoint ((int) -dx, (int) -dy);
+}
+
+gboolean gtk_drag_check_threshold (GtkWidget *, gint start_x, gint start_y, gint current_x, gint current_y)
+{
+  return (QPoint (current_x, current_y) - QPoint (start_x, start_y)).manhattanLength () >= QApplication::startDragDistance ();
+}
+
+/* a drag the program starts itself (from its own motion handler) */
+GdkDragContext *gtk_drag_begin_with_coordinates (GtkWidget *widget, GtkTargetList *targets, GdkDragAction actions, gint, GdkEvent *, gint, gint)
+{
+  QWidget *from = dnd_target_widget (widget);
+  if (!from) return nullptr;
+  if (QWidget *g = QWidget::mouseGrabber ()) g->releaseMouse ();
+  GdkDragContext *ctx = drag_run (widget, targets, actions, from);
+  /* GTK returns the context the drag goes on with; ours has ended:
+   * the program does not own it */
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-last-drag", ctx, g_object_unref);
+  return ctx;
+}
+GdkDragContext *gtk_drag_begin (GtkWidget *widget, GtkTargetList *targets, GdkDragAction actions, gint button, GdkEvent *event)
+{
+  return gtk_drag_begin_with_coordinates (widget, targets, actions, button, event, -1, -1);
+}
+void gtk_drag_cancel (GdkDragContext *) {}
 
 } /* extern "C" */
 
@@ -3169,6 +3686,82 @@ GtkAdjustment *gtk_scrolled_window_get_hadjustment (GtkScrolledWindow *sw) { ret
 GtkAdjustment *gtk_scrolled_window_get_vadjustment (GtkScrolledWindow *sw) { return scroll_adjustment (sw, true); }
 }
 
+/* ---------- GtkScrollable: the widgets that scroll themselves ---------- */
+G_DEFINE_INTERFACE (GtkScrollable, gtk_scrollable, G_TYPE_OBJECT)
+static void gtk_scrollable_default_init (GtkScrollableInterface *) {}
+/* the widgets that implement it here; added when the interface is first used */
+static void scrollable_add_to_types ()
+{
+  static const GInterfaceInfo info = { nullptr, nullptr, nullptr };
+  for (GType t : { gtk_tree_view_get_type (), gtk_text_view_get_type (), gtk_layout_get_type (), gtk_viewport_get_type () })
+    if (!g_type_is_a (t, gtk_scrollable_get_type ())) g_type_add_interface_static (t, gtk_scrollable_get_type (), &info);
+}
+static GtkAdjustment *scrollable_adjustment (GtkScrollable *s, bool vertical)
+{
+  GObject *o = G_OBJECT (s);
+  if (GTK_IS_TREE_VIEW (o))
+    return vertical ? gtk_tree_view_get_vadjustment (GTK_TREE_VIEW (o)) : gtk_tree_view_get_hadjustment (GTK_TREE_VIEW (o));
+  if (GTK_IS_LAYOUT (o))
+    return vertical ? gtk_layout_get_vadjustment (GTK_LAYOUT (o)) : gtk_layout_get_hadjustment (GTK_LAYOUT (o));
+  /* a viewport scrolls with its scrolled window */
+  if (G_TYPE_CHECK_INSTANCE_TYPE (o, gtk_viewport_get_type ())) {
+    GtkWidget *p = gtk_widget_get_parent (GTK_WIDGET (o));
+    if (p && GTK_IS_SCROLLED_WINDOW (p))
+      return vertical ? gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (p)) : gtk_scrolled_window_get_hadjustment (GTK_SCROLLED_WINDOW (p));
+    return nullptr;
+  }
+  QWidget *qw = GTK_IS_WIDGET (o) ? gtkqt_qw (GTK_WIDGET (o)) : nullptr;
+  QAbstractScrollArea *area = qobject_cast<QAbstractScrollArea *> (qw);
+  if (!area && qw) area = qw->findChild<QAbstractScrollArea *> ();
+  if (!area) return nullptr;
+  return gtkqt_scrollbar_adjustment (o, vertical ? "gtkqt-vadj" : "gtkqt-hadj",
+                                     vertical ? area->verticalScrollBar () : area->horizontalScrollBar ());
+}
+static void scrollable_set_adjustment (GtkScrollable *s, GtkAdjustment *adj, bool vertical)
+{
+  GObject *o = G_OBJECT (s);
+  if (GTK_IS_LAYOUT (o)) {
+    if (vertical) gtk_layout_set_vadjustment (GTK_LAYOUT (o), adj); else gtk_layout_set_hadjustment (GTK_LAYOUT (o), adj);
+    return;
+  }
+  /* the others keep their scroll bars' adjustments: follow the program's */
+  GtkAdjustment *own = scrollable_adjustment (s, vertical);
+  if (!adj || !own || adj == own) return;
+  g_object_ref_sink (adj);
+  gtk_adjustment_configure (adj, gtk_adjustment_get_value (own), gtk_adjustment_get_lower (own), gtk_adjustment_get_upper (own),
+                            gtk_adjustment_get_step_increment (own), gtk_adjustment_get_page_increment (own), gtk_adjustment_get_page_size (own));
+  g_signal_connect_object (own, "changed", G_CALLBACK (+[] (GtkAdjustment *own, GtkAdjustment *adj) {
+    gtk_adjustment_configure (adj, gtk_adjustment_get_value (own), gtk_adjustment_get_lower (own), gtk_adjustment_get_upper (own),
+                              gtk_adjustment_get_step_increment (own), gtk_adjustment_get_page_increment (own), gtk_adjustment_get_page_size (own));
+  }), adj, (GConnectFlags) 0);
+  g_signal_connect_object (own, "value-changed", G_CALLBACK (+[] (GtkAdjustment *own, GtkAdjustment *adj) {
+    if (gtk_adjustment_get_value (adj) != gtk_adjustment_get_value (own)) gtk_adjustment_set_value (adj, gtk_adjustment_get_value (own));
+  }), adj, (GConnectFlags) 0);
+  g_signal_connect_object (adj, "value-changed", G_CALLBACK (+[] (GtkAdjustment *adj, GtkAdjustment *own) {
+    if (gtk_adjustment_get_value (adj) != gtk_adjustment_get_value (own)) gtk_adjustment_set_value (own, gtk_adjustment_get_value (adj));
+  }), own, (GConnectFlags) 0);
+  g_object_set_data_full (o, vertical ? "gtkqt-program-vadj" : "gtkqt-program-hadj", adj, g_object_unref);
+}
+
+extern "C" {
+GType gtkqt_scrollable_type (void)
+{
+  static gsize once;
+  if (g_once_init_enter (&once)) { scrollable_add_to_types (); g_once_init_leave (&once, 1); }
+  return gtk_scrollable_get_type ();
+}
+GtkAdjustment *gtk_scrollable_get_hadjustment (GtkScrollable *s) { gtkqt_scrollable_type (); return scrollable_adjustment (s, false); }
+GtkAdjustment *gtk_scrollable_get_vadjustment (GtkScrollable *s) { gtkqt_scrollable_type (); return scrollable_adjustment (s, true); }
+void gtk_scrollable_set_hadjustment (GtkScrollable *s, GtkAdjustment *a) { gtkqt_scrollable_type (); scrollable_set_adjustment (s, a, false); }
+void gtk_scrollable_set_vadjustment (GtkScrollable *s, GtkAdjustment *a) { gtkqt_scrollable_type (); scrollable_set_adjustment (s, a, true); }
+static GtkScrollablePolicy policy (GtkScrollable *s, const char *key) { return (GtkScrollablePolicy) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (s), key)); }
+GtkScrollablePolicy gtk_scrollable_get_hscroll_policy (GtkScrollable *s) { return policy (s, "gtkqt-hscroll-policy"); }
+GtkScrollablePolicy gtk_scrollable_get_vscroll_policy (GtkScrollable *s) { return policy (s, "gtkqt-vscroll-policy"); }
+void gtk_scrollable_set_hscroll_policy (GtkScrollable *s, GtkScrollablePolicy p) { g_object_set_data (G_OBJECT (s), "gtkqt-hscroll-policy", GINT_TO_POINTER (p)); }
+void gtk_scrollable_set_vscroll_policy (GtkScrollable *s, GtkScrollablePolicy p) { g_object_set_data (G_OBJECT (s), "gtkqt-vscroll-policy", GINT_TO_POINTER (p)); }
+gboolean gtk_scrollable_get_border (GtkScrollable *, GtkBorder *) { return FALSE; }
+}
+
 /* ======================================================================
  * GTK 3 overrides, on the GTK 2 modify_* calls; devices
  * ====================================================================== */
@@ -3543,6 +4136,23 @@ static void gtk_status_icon_init (GtkStatusIcon *s)
   s->priv = d;
   d->tray = new QSystemTrayIcon;
   QObject::connect (d->tray, &QSystemTrayIcon::activated, d->tray, [s] (QSystemTrayIcon::ActivationReason r) {
+    GtkQtEmitGuard guard;
+    /* the click as GTK reports it first: the program may take it */
+    guint button = r == QSystemTrayIcon::Context ? 3 : r == QSystemTrayIcon::MiddleClick ? 2 : 1;
+    GdkEvent *ev = gdk_event_new (r == QSystemTrayIcon::DoubleClick ? GDK_2BUTTON_PRESS : GDK_BUTTON_PRESS);
+    QPoint p = QCursor::pos ();
+    ev->button.button = button;
+    ev->button.x_root = ev->button.x = p.x ();
+    ev->button.y_root = ev->button.y = p.y ();
+    ev->button.time = (guint32) QDateTime::currentMSecsSinceEpoch ();
+    gboolean handled = FALSE;
+    g_signal_emit_by_name (s, "button-press-event", &ev->button, &handled);
+    if (!handled) {
+      ev->type = GDK_BUTTON_RELEASE;
+      g_signal_emit_by_name (s, "button-release-event", &ev->button, &handled);
+    }
+    gdk_event_free (ev);
+    if (handled) return;
     if (r == QSystemTrayIcon::Trigger || r == QSystemTrayIcon::DoubleClick) g_signal_emit_by_name (s, "activate");
     else if (r == QSystemTrayIcon::Context) g_signal_emit_by_name (s, "popup-menu", 3u, 0u);
   });
@@ -3566,6 +4176,10 @@ static void gtk_status_icon_class_init (GtkStatusIconClass *klass)
   g_signal_new ("popup-menu", t, (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr,
                 G_TYPE_NONE, 2, G_TYPE_UINT, G_TYPE_UINT);
   g_signal_new ("size-changed", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_INT);
+  for (const char *n : { "button-press-event", "button-release-event", "scroll-event" })
+    g_signal_new (n, t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_POINTER);
+  g_signal_new ("query-tooltip", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 4,
+                G_TYPE_INT, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_OBJECT);
 }
 
 extern "C" {
@@ -3615,7 +4229,35 @@ void gtk_status_icon_set_blinking (GtkStatusIcon *s, gboolean blinking)
 }
 gboolean gtk_status_icon_get_blinking (GtkStatusIcon *s) { return sid (s)->blink != nullptr; }
 gboolean gtk_status_icon_is_embedded (GtkStatusIcon *s) { return QSystemTrayIcon::isSystemTrayAvailable () && sid (s)->tray->isVisible (); }
-gint gtk_status_icon_get_size (GtkStatusIcon *) { return 22; }
+gint gtk_status_icon_get_size (GtkStatusIcon *s)
+{
+  QRect g = sid (s)->tray->geometry ();
+  return g.isValid () ? qMin (g.width (), g.height ()) : 22;
+}
+/* where the tray shows the icon, when the platform tells */
+gboolean gtk_status_icon_get_geometry (GtkStatusIcon *s, GdkScreen **screen, GdkRectangle *area, GtkOrientation *orientation)
+{
+  QRect g = sid (s)->tray->geometry ();
+  if (screen) *screen = gdk_screen_get_default ();
+  if (area) { area->x = g.x (); area->y = g.y (); area->width = g.width (); area->height = g.height (); }
+  if (orientation) *orientation = GTK_ORIENTATION_HORIZONTAL;
+  return g.isValid ();
+}
+GdkScreen *gtk_status_icon_get_screen (GtkStatusIcon *) { return gdk_screen_get_default (); }
+void gtk_status_icon_set_screen (GtkStatusIcon *, GdkScreen *) {}
+/* the tray shows the tooltip text; a program's own tooltip window
+ * (query-tooltip) has no hover to start from */
+void gtk_status_icon_set_has_tooltip (GtkStatusIcon *s, gboolean has_tooltip) { g_object_set_data (G_OBJECT (s), "gtkqt-has-tooltip", GINT_TO_POINTER (has_tooltip ? 1 : 0)); }
+gboolean gtk_status_icon_get_has_tooltip (GtkStatusIcon *s) { return g_object_get_data (G_OBJECT (s), "gtkqt-has-tooltip") != nullptr; }
+void gtk_status_icon_set_tooltip_markup (GtkStatusIcon *s, const gchar *markup)
+{
+  sid (s)->tray->setToolTip (markup ? gtkqt_markup_to_html (markup) : QString ());
+}
+gchar *gtk_status_icon_get_tooltip_text (GtkStatusIcon *s)
+{
+  QString t = sid (s)->tray->toolTip ();
+  return t.isEmpty () ? nullptr : g_strdup (t.toUtf8 ().constData ());
+}
 GdkPixbuf *gtk_status_icon_get_pixbuf (GtkStatusIcon *s) { return sid (s)->pixbuf; }
 
 /* the menu pops up at the pointer, which is over the icon */
@@ -3876,6 +4518,14 @@ void gtk_window_set_skip_pager_hint (GtkWindow *, gboolean) {}
 struct _GdkRegion { QRegion r; };
 
 static QRect qrect (const GdkRectangle *r) { return r ? QRect (r->x, r->y, r->width, r->height) : QRect (); }
+/* GTK 2: gdk_window_shape_combine_region with a GdkRegion */
+extern "C" void gtkqt_window_shape_combine_gdkregion (GdkWindow *window, const GdkRegion *region, gint ox, gint oy)
+{
+  QWidget *qw = window ? (window->qw ? window->qw : (window->widget ? gtkqt_qw (window->widget) : nullptr)) : nullptr;
+  if (!qw) return;
+  if (!region) qw->clearMask ();
+  else qw->setMask (region->r.translated (ox, oy));
+}
 static GdkRectangle grect (const QRect &r) { return { r.x (), r.y (), r.width (), r.height () }; }
 
 extern "C" {

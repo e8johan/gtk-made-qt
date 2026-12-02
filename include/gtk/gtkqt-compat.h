@@ -48,6 +48,12 @@ typedef GtkWidget GtkNative;
 #endif
 
 /* ---- GTK 2: cell renderers draw on a GdkDrawable ---- */
+/* GTK 2 shapes windows with a GdkRegion, GTK 3 with a cairo region */
+#if GTKQT_API_VERSION <= 2
+void gtkqt_window_shape_combine_gdkregion (GdkWindow *window, const GdkRegion *region, gint offset_x, gint offset_y);
+#define gdk_window_shape_combine_region gtkqt_window_shape_combine_gdkregion
+#endif
+
 #if GTKQT_API_VERSION <= 2
 #define gtk_cell_renderer_render(c, w, wi, b, a, e, f) gtkqt_cell_renderer_render2 ((c), (w), (wi), (b), (a), (e), (f))
 #endif

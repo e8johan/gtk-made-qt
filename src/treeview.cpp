@@ -1449,8 +1449,11 @@ public:
       p->restore ();
       return;
     }
-    if (!paint_by_renderers (p, opt, i)) paint_cell (p, opt, i);
-    paint_marks (p, opt, i);
+    QStyleOptionViewItem o = opt;
+    /* GTK 3 shows the cursor only once the keyboard is used (focus-visible) */
+    if (o.widget && !o.widget->window ()->testAttribute (Qt::WA_KeyboardFocusChange)) o.state &= ~QStyle::State_HasFocus;
+    if (!paint_by_renderers (p, o, i)) paint_cell (p, o, i);
+    paint_marks (p, o, i);
   }
 
   /* a column with a renderer the program wrote: its cells render
@@ -1692,10 +1695,37 @@ static void column_allocate (GtkWidget *vw, int section)
 
 /* typing finds a row as GTK's search does: the search column's text (or
  * the program's equal function) from the cursor row on */
+/* GTK 3 draws the cursor row's focus line only once the keyboard has
+ * been used in the window (focus-visible); Qt draws it whenever the view
+ * has focus */
+class GtkQtFocusVisibleStyle : public QProxyStyle {
+public:
+  void drawPrimitive (PrimitiveElement pe, const QStyleOption *o, QPainter *p, const QWidget *w) const override
+  {
+    /* QTreeView::drawRow passes no widget; the option names it */
+    const QWidget *v = w ? w : qobject_cast<const QWidget *> (o ? o->styleObject : nullptr);
+    if (pe == PE_FrameFocusRect && v && qobject_cast<const QAbstractItemView *> (v) && !v->window ()->testAttribute (Qt::WA_KeyboardFocusChange))
+      return;
+    QProxyStyle::drawPrimitive (pe, o, p, w);
+  }
+};
+static QStyle *focus_visible_style ()
+{
+  static QPointer<GtkQtFocusVisibleStyle> style;
+  if (!style) style = new GtkQtFocusVisibleStyle;
+  return style;
+}
+
 class GtkQtTreeView : public QTreeView {
 public:
   GtkWidget *gw;
-  explicit GtkQtTreeView (GtkWidget *w) : gw (w) {}
+  explicit GtkQtTreeView (GtkWidget *w) : gw (w) { setStyle (focus_visible_style ()); }
+  void keyPressEvent (QKeyEvent *e) override
+  {
+    /* moving the cursor with the keyboard shows it, as in GTK */
+    if (QWidget *win = window ()) if (!win->testAttribute (Qt::WA_KeyboardFocusChange)) { win->setAttribute (Qt::WA_KeyboardFocusChange); viewport ()->update (); }
+    QTreeView::keyPressEvent (e);
+  }
   void keyboardSearch (const QString &search) override
   {
     ViewData *d = vd (gw);
@@ -3091,12 +3121,14 @@ void gtk_tree_view_get_drag_dest_row (GtkTreeView *view, GtkTreePath **path, Gtk
   if (pos) *pos = d ? d->drag_pos : GTK_TREE_VIEW_DROP_BEFORE;
 }
 
-/* drag_x, drag_y as drag-motion gives them: the rows' (bin window) coordinates */
-gboolean gtk_tree_view_get_dest_row_at_pos (GtkTreeView *view, gint x, gint y, GtkTreePath **path, GtkTreeViewDropPosition *pos)
+/* drag_x, drag_y as drag-motion gives them: the widget's coordinates */
+gboolean gtk_tree_view_get_dest_row_at_pos (GtkTreeView *view, gint wx, gint wy, GtkTreePath **path, GtkTreeViewDropPosition *pos)
 {
   QTreeView *tv = qtv (view);
   ViewData *d = vd (GTK_WIDGET (view));
   if (path) *path = nullptr;
+  gint x = wx, y = wy;
+  gtk_tree_view_convert_widget_to_bin_window_coords (view, wx, wy, &x, &y);
   QModelIndex i = tv && d && d->model ? tv->indexAt (QPoint (x, y)) : QModelIndex ();
   if (!i.isValid ()) return FALSE;
   QRect r = tv->visualRect (i);

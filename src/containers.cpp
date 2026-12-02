@@ -207,7 +207,11 @@ void gtkqt_window_before_show (GtkWidget *w)
       QPoint p = c->mapTo (guard, QPoint (0, 0));
       if (!best || p.y () < bp.y () || (p.y () == bp.y () && p.x () < bp.x ())) { best = c; bp = p; }
     }
-    if (best) best->setFocus (Qt::TabFocusReason);
+    if (best) {
+      best->setFocus (Qt::TabFocusReason);
+      /* not the user's keyboard: no focus indicator yet (GTK's focus-visible) */
+      guard->setAttribute (Qt::WA_KeyboardFocusChange, false);
+    }
   });
   /* the window's full request, as GTK sizes it (adjustSize stops at 2/3
    * of the screen); only the screen itself limits it */
@@ -658,6 +662,32 @@ static void box_rebuild (GtkWidget *box)
   for (GList *li = box->priv->children; li; li = li->next) {
     auto *c = (GtkWidget *) li->data;
     if (c->priv->pack_type == GTK_PACK_END) end.prepend (c); else start.append (c);
+  }
+  /* a button box lays its buttons out by its style, at their natural
+   * size (the same for all, the widest), whatever expand they were added
+   * with; GTK_BUTTONBOX_EXPAND shares out the room */
+  if (GTK_IS_BUTTON_BOX (box) && d->button_box_style != GTK_BUTTONBOX_EXPAND) {
+    QList<GtkWidget *> all = start + end;
+    int widest = 0;
+    for (GtkWidget *c : all)
+      if (QWidget *cw = gtkqt_qw (c)) if (!cw->isHidden ()) widest = qMax (widest, d->orientation == Qt::Horizontal ? cw->sizeHint ().width () : cw->sizeHint ().height ());
+    bool first = true;
+    auto stretch = [&] { l->addStretch (1); };
+    int style = d->button_box_style;
+    if (style == GTK_BUTTONBOX_END || style == GTK_BUTTONBOX_CENTER || style == GTK_BUTTONBOX_SPREAD) stretch ();
+    for (GtkWidget *c : all) {
+      QWidget *cw = gtkqt_qw (c);
+      if (!cw) continue;
+      if (!first) {
+        if (style == GTK_BUTTONBOX_EDGE || style == GTK_BUTTONBOX_SPREAD) stretch ();
+        else if (d->spacing) l->addSpacing (d->spacing);
+      }
+      first = false;
+      if (d->orientation == Qt::Horizontal) cw->setMinimumWidth (widest); else cw->setMinimumHeight (widest);
+      l->addWidget (cw, 0);
+    }
+    if (style == GTK_BUTTONBOX_START || style == GTK_BUTTONBOX_CENTER || style == GTK_BUTTONBOX_SPREAD || all.isEmpty ()) stretch ();
+    return;
   }
   bool any_expand = d->homogeneous;
   for (GtkWidget *c : start + end) if (child_wants_space (c, d->orientation)) any_expand = true;
@@ -1389,6 +1419,21 @@ void gtk_alignment_set_padding (GtkAlignment *alignment, guint top, guint bottom
 }
 
 GtkWidget *gtk_event_box_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_EVENT_BOX, nullptr); }
+/* an invisible window: the box draws no background of its own */
+void gtk_event_box_set_visible_window (GtkEventBox *box, gboolean visible)
+{
+  g_object_set_data (G_OBJECT (box), "gtkqt-invisible", GINT_TO_POINTER (visible ? 0 : 1));
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (box))) {
+    qw->setAutoFillBackground (visible && qw->autoFillBackground ());
+    qw->setAttribute (Qt::WA_NoSystemBackground, !visible);
+  }
+}
+gboolean gtk_event_box_get_visible_window (GtkEventBox *box) { return !g_object_get_data (G_OBJECT (box), "gtkqt-invisible"); }
+void gtk_event_box_set_above_child (GtkEventBox *box, gboolean above)
+{
+  g_object_set_data (G_OBJECT (box), "gtkqt-above-child", GINT_TO_POINTER (above ? 1 : 0));
+}
+gboolean gtk_event_box_get_above_child (GtkEventBox *box) { return g_object_get_data (G_OBJECT (box), "gtkqt-above-child") != nullptr; }
 GtkWidget *gtk_viewport_new (GtkAdjustment *, GtkAdjustment *) { return (GtkWidget *) g_object_new (GTK_TYPE_VIEWPORT, nullptr); }
 
 } /* extern "C" */
@@ -1496,6 +1541,11 @@ static QObject *notebook_create (GtkWidget *w)
     g_signal_emit_by_name (nb, "switch-page", page, (guint) index);
     g_object_notify (G_OBJECT (nb), "page");
   });
+  /* the user dragged a tab (reorderable): GTK's page-reordered */
+  gtkqt_connect (w, t->tabBar (), &QTabBar::tabMoved, [] (GtkWidget *nb, int, int to) {
+    if (GtkWidget *page = gtk_notebook_get_nth_page (GTK_NOTEBOOK (nb), to))
+      g_signal_emit_by_name (nb, "page-reordered", page, (guint) to);
+  });
   return t;
 }
 
@@ -1522,15 +1572,17 @@ static void notebook_place (GtkContainer *c, GtkWidget *child)
     block.unblock ();
     Q_EMIT t->currentChanged (0);
   }
+  g_signal_emit_by_name (c, "page-added", child, (guint) idx);
 }
 
 static void notebook_unplace (GtkContainer *c, GtkWidget *child)
 {
   auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (c));
   QWidget *cw = gtkqt_qw (child);
+  int removed = -1;
   if (t && cw) {
-    int i = t->indexOf (cw);
-    if (i >= 0) t->removeTab (i);
+    removed = t->indexOf (cw);
+    if (removed >= 0) t->removeTab (removed);
     cw->hide ();
     cw->setParent (nullptr);
   }
@@ -1539,6 +1591,7 @@ static void notebook_unplace (GtkContainer *c, GtkWidget *child)
     gtk_widget_destroy (tab);
     g_object_unref (tab);
   }
+  if (removed >= 0) g_signal_emit_by_name (c, "page-removed", child, (guint) removed);
 }
 
 static void notebook_add (GtkContainer *c, GtkWidget *child)
@@ -1556,6 +1609,8 @@ static void gtk_notebook_class_init (GtkNotebookClass *klass)
   GTK_CONTAINER_CLASS (klass)->add = notebook_add;
   g_signal_new ("switch-page", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr,
                 G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
+  for (const char *n : { "page-added", "page-removed", "page-reordered" })
+    g_signal_new (n, G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
   gtkqt_prop (klass, g_param_spec_int ("page", nullptr, nullptr, -1, G_MAXINT, 0, RW),
               [] (GObject *o, const GValue *v) { gtk_notebook_set_current_page (GTK_NOTEBOOK (o), g_value_get_int (v)); },
               [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_notebook_get_current_page (GTK_NOTEBOOK (o))); });
@@ -1708,9 +1763,66 @@ const gchar *gtk_notebook_get_tab_label_text (GtkNotebook *, GtkWidget *child)
   return gtkqt_ret (child, child->priv->tab_label);
 }
 
-void gtk_notebook_set_tab_reorderable (GtkNotebook *notebook, GtkWidget *, gboolean reorderable)
+void gtk_notebook_set_tab_reorderable (GtkNotebook *notebook, GtkWidget *child, gboolean reorderable)
 {
+  if (child) g_object_set_data (G_OBJECT (child), "gtkqt-reorderable", GINT_TO_POINTER (reorderable ? 1 : 0));
   if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) t->setMovable (reorderable);
+}
+gboolean gtk_notebook_get_tab_reorderable (GtkNotebook *, GtkWidget *child)
+{
+  return child && g_object_get_data (G_OBJECT (child), "gtkqt-reorderable");
+}
+gboolean gtk_notebook_get_show_tabs (GtkNotebook *notebook) { return notebook->show_tabs; }
+gboolean gtk_notebook_get_show_border (GtkNotebook *notebook) { return notebook->show_border; }
+gboolean gtk_notebook_get_scrollable (GtkNotebook *notebook) { return notebook->scrollable; }
+GtkPositionType gtk_notebook_get_tab_pos (GtkNotebook *notebook) { return notebook->tab_pos; }
+
+/* moves the page; position -1 is the end */
+void gtk_notebook_reorder_child (GtkNotebook *notebook, GtkWidget *child, gint position)
+{
+  auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook));
+  QWidget *cw = gtkqt_qw (child);
+  if (!t || !cw) return;
+  int from = t->indexOf (cw);
+  int to = position < 0 || position >= t->count () ? t->count () - 1 : position;
+  if (from < 0 || from == to) return;
+  {
+    QSignalBlocker block (t->tabBar ());
+    t->tabBar ()->moveTab (from, to);
+  }
+  g_signal_emit_by_name (notebook, "page-reordered", child, (guint) to);
+}
+
+/* a widget beside the tabs (GTK_PACK_START: before them, END: after) */
+void gtk_notebook_set_action_widget (GtkNotebook *notebook, GtkWidget *widget, GtkPackType pack_type)
+{
+  auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook));
+  const char *key = pack_type == GTK_PACK_START ? "gtkqt-action-start" : "gtkqt-action-end";
+  auto *old = (GtkWidget *) g_object_get_data (G_OBJECT (notebook), key);
+  if (old == widget) return;
+  bool vertical = notebook->tab_pos == GTK_POS_LEFT || notebook->tab_pos == GTK_POS_RIGHT;
+  Qt::Corner corner = pack_type == GTK_PACK_START ? (vertical ? Qt::TopLeftCorner : Qt::TopLeftCorner)
+                      : (vertical ? Qt::BottomLeftCorner : Qt::TopRightCorner);
+  if (notebook->tab_pos == GTK_POS_BOTTOM) corner = pack_type == GTK_PACK_START ? Qt::BottomLeftCorner : Qt::BottomRightCorner;
+  if (old) {
+    if (t) t->setCornerWidget (nullptr, corner);
+    if (QWidget *ow = gtkqt_qw (old)) { ow->hide (); ow->setParent (nullptr); }
+    old->parent = nullptr;
+    g_object_unref (old);
+  }
+  g_object_set_data (G_OBJECT (notebook), key, widget);
+  if (!widget) return;
+  g_object_ref_sink (widget);
+  widget->parent = GTK_WIDGET (notebook);
+  if (t)
+    if (QWidget *aw = gtkqt_qw (widget)) {
+      t->setCornerWidget (aw, corner);
+      aw->setVisible (widget->priv->visible);
+    }
+}
+GtkWidget *gtk_notebook_get_action_widget (GtkNotebook *notebook, GtkPackType pack_type)
+{
+  return (GtkWidget *) g_object_get_data (G_OBJECT (notebook), pack_type == GTK_PACK_START ? "gtkqt-action-start" : "gtkqt-action-end");
 }
 }
 

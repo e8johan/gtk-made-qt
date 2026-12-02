@@ -205,6 +205,9 @@ static void gtk_message_dialog_class_init (GtkMessageDialogClass *klass)
                 gtk_label_set_text (GTK_LABEL (GTK_MESSAGE_DIALOG (o)->label), g_value_get_string (v));
                 message_fit (GTK_MESSAGE_DIALOG (o));
               }, nullptr);
+  gtkqt_prop (klass, g_param_spec_object ("image", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
+              [] (GObject *o, const GValue *v) { gtk_message_dialog_set_image (GTK_MESSAGE_DIALOG (o), (GtkWidget *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, GTK_MESSAGE_DIALOG (o)->image); });
   gtkqt_prop (klass, g_param_spec_string ("secondary-text", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (o), "%s", g_value_get_string (v)); }, nullptr);
 }
@@ -248,6 +251,7 @@ static GtkWidget *message_dialog_build (GtkWindow *parent, GtkDialogFlags flags,
   if (type <= GTK_MESSAGE_ERROR) gtk_box_pack_start (GTK_BOX (hbox), d->image, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (hbox), vbox, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (GTK_DIALOG (d)->vbox), hbox, TRUE, TRUE, 0);
+  g_object_set_data (G_OBJECT (d), "gtkqt-message-hbox", hbox);
   gtk_widget_show_all (hbox);
   gtk_widget_hide (secondary);
   GtkDialog *dl = GTK_DIALOG (d);
@@ -325,6 +329,23 @@ void gtk_message_dialog_format_secondary_markup (GtkMessageDialog *d, const gcha
 }
 
 GtkWidget *gtk_message_dialog_get_message_area (GtkMessageDialog *d) { return d->label->parent; }
+
+/* the program's image in place of the message type's */
+void gtk_message_dialog_set_image (GtkMessageDialog *d, GtkWidget *image)
+{
+  auto *hbox = (GtkWidget *) g_object_get_data (G_OBJECT (d), "gtkqt-message-hbox");
+  if (!hbox || image == d->image) return;
+  if (d->image && gtk_widget_get_parent (d->image) == hbox) gtk_container_remove (GTK_CONTAINER (hbox), d->image);
+  d->image = image;
+  if (image) {
+    gtk_box_pack_start (GTK_BOX (hbox), image, FALSE, FALSE, 0);
+    gtk_box_reorder_child (GTK_BOX (hbox), image, 0);
+    gtk_widget_set_valign (image, GTK_ALIGN_START);
+    gtk_widget_show (image);
+  }
+  g_object_notify (G_OBJECT (d), "image");
+}
+GtkWidget *gtk_message_dialog_get_image (GtkMessageDialog *d) { return d->image; }
 
 } /* extern "C" */
 
@@ -549,12 +570,33 @@ void gtk_file_filter_add_pixbuf_formats (GtkFileFilter *f)
 /* ======================================================================
  * GtkFileChooserDialog (a QFileDialog) and GtkFileChooserNative
  * ====================================================================== */
+/* the GtkFileChooser signals, from the QFileDialog's */
+static void gtkqt_file_chooser_signals (GType t)
+{
+  g_signal_new ("selection-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("current-folder-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("file-activated", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("update-preview", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+}
+static void file_dialog_connect (GtkWidget *w, QFileDialog *fd)
+{
+  gtkqt_connect (w, fd, &QFileDialog::currentChanged, [] (GtkWidget *cw, const QString &path) {
+    g_object_set_data_full (G_OBJECT (cw), "gtkqt-preview", g_strdup (path.toUtf8 ().constData ()), g_free);
+    g_signal_emit_by_name (cw, "selection-changed");
+    g_signal_emit_by_name (cw, "update-preview");
+  });
+  gtkqt_connect (w, fd, &QFileDialog::directoryEntered, [] (GtkWidget *cw, const QString &) {
+    g_signal_emit_by_name (cw, "current-folder-changed");
+  });
+}
+
 QObject *gtkqt_file_dialog_create (GtkWidget *w)
 {
   auto *fd = new QFileDialog;
   fd->setProperty ("gtkqt-self-drawn", true);
   fd->setOption (QFileDialog::DontUseNativeDialog, true);
   fd->setWindowFlag (Qt::Window);
+  file_dialog_connect (w, fd);
   gtkqt_connect (w, fd, &QDialog::finished, [] (GtkWidget *dw, int result) {
     int id = result == QDialog::Accepted
              ? GPOINTER_TO_INT (g_object_get_data (G_OBJECT (dw), "gtkqt-accept-id"))
@@ -574,6 +616,48 @@ static void gtk_file_chooser_dialog_class_init (GtkFileChooserDialogClass *klass
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), gtkqt_file_dialog_create);
   /* QFileDialog asks before overwriting itself; programs can still connect */
   g_signal_new ("confirm-overwrite", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_INT, 0);
+  gtkqt_file_chooser_signals (G_TYPE_FROM_CLASS (klass));
+  gtkqt_prop (klass, g_param_spec_enum ("action", nullptr, nullptr, gtk_file_chooser_action_get_type (), 0, RW),
+              [] (GObject *o, const GValue *v) { gtk_file_chooser_set_action ((GtkFileChooser *) o, (GtkFileChooserAction) g_value_get_enum (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("select-multiple", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_file_chooser_set_select_multiple ((GtkFileChooser *) o, g_value_get_boolean (v)); }, nullptr);
+}
+
+/* GtkFileChooserWidget: a QFileDialog without its buttons, inside the
+ * program's window. Accepting a file (double click, Enter) is GTK's
+ * file-activated; the dialog is not closed. */
+class GtkQtFileChooserWidget : public QFileDialog {
+public:
+  GtkWidget *owner = nullptr;
+  void done (int result) override
+  {
+    if (result == QDialog::Accepted && owner) {
+      GtkQtEmitGuard guard;
+      g_signal_emit_by_name (owner, "file-activated");
+    }
+    /* stays open: it is part of a window */
+    setResult (result);
+  }
+};
+static QObject *file_widget_create (GtkWidget *w)
+{
+  auto *fd = new GtkQtFileChooserWidget;
+  fd->owner = w;
+  fd->setOption (QFileDialog::DontUseNativeDialog, true);
+  fd->setWindowFlags (Qt::Widget);
+  fd->setSizeGripEnabled (false);
+  if (auto *box = fd->findChild<QDialogButtonBox *> ()) box->hide ();
+  file_dialog_connect (w, fd);
+  /* a file is accepted by double click / Enter; keep the line edit's
+   * Enter for that too */
+  return fd;
+}
+G_DEFINE_TYPE (GtkFileChooserWidget, gtk_file_chooser_widget, GTK_TYPE_VBOX)
+static void gtk_file_chooser_widget_init (GtkFileChooserWidget *) {}
+static void gtk_file_chooser_widget_class_init (GtkFileChooserWidgetClass *klass)
+{
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), file_widget_create);
+  gtkqt_file_chooser_signals (G_TYPE_FROM_CLASS (klass));
   gtkqt_prop (klass, g_param_spec_enum ("action", nullptr, nullptr, gtk_file_chooser_action_get_type (), 0, RW),
               [] (GObject *o, const GValue *v) { gtk_file_chooser_set_action ((GtkFileChooser *) o, (GtkFileChooserAction) g_value_get_enum (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("select-multiple", nullptr, nullptr, FALSE, RW),
@@ -904,12 +988,22 @@ GSList *gtkqt_file_chooser_get_files3 (GtkFileChooser *c)
   return l;
 }
 
+/* the chooser's filters, as GTK keeps them: the objects, in order */
+static GPtrArray *chooser_filters (GtkFileChooser *c)
+{
+  auto *a = (GPtrArray *) g_object_get_data (G_OBJECT (c), "gtkqt-filters");
+  if (!a) {
+    a = g_ptr_array_new_with_free_func (g_object_unref);
+    g_object_set_data_full (G_OBJECT (c), "gtkqt-filters", a, (GDestroyNotify) g_ptr_array_unref);
+  }
+  return a;
+}
+
 void gtk_file_chooser_add_filter (GtkFileChooser *c, GtkFileFilter *filter)
 {
   QFileDialog *fd = chooser (c);
-  g_object_ref_sink (filter);
+  g_ptr_array_add (chooser_filters (c), g_object_ref_sink (filter));
   if (fd) fd->setNameFilters (fd->nameFilters ().filter (QRegularExpression (".")) << filter_string (filter));
-  g_object_unref (filter);
   /* QFileDialog starts with a default "All files" entry; drop it once real filters exist */
   if (fd && fd->nameFilters ().size () > 1 && fd->nameFilters ().first () == QFileDialog::tr ("All Files (*)")) {
     QStringList l = fd->nameFilters ();
@@ -921,6 +1015,146 @@ void gtk_file_chooser_add_filter (GtkFileChooser *c, GtkFileFilter *filter)
 void gtk_file_chooser_set_filter (GtkFileChooser *c, GtkFileFilter *filter)
 {
   if (QFileDialog *fd = chooser (c)) fd->selectNameFilter (filter_string (filter));
+}
+
+GtkFileFilter *gtk_file_chooser_get_filter (GtkFileChooser *c)
+{
+  QFileDialog *fd = chooser (c);
+  GPtrArray *a = chooser_filters (c);
+  if (!fd || !a->len) return nullptr;
+  QString cur = fd->selectedNameFilter ();
+  for (guint i = 0; i < a->len; i++)
+    if (filter_string ((GtkFileFilter *) a->pdata[i]) == cur) return (GtkFileFilter *) a->pdata[i];
+  return nullptr;
+}
+GSList *gtk_file_chooser_list_filters (GtkFileChooser *c)
+{
+  GSList *l = nullptr;
+  GPtrArray *a = chooser_filters (c);
+  for (guint i = 0; i < a->len; i++) l = g_slist_append (l, a->pdata[i]);
+  return l;
+}
+void gtk_file_chooser_remove_filter (GtkFileChooser *c, GtkFileFilter *filter)
+{
+  QFileDialog *fd = chooser (c);
+  if (fd) {
+    QStringList l = fd->nameFilters ();
+    l.removeOne (filter_string (filter));
+    fd->setNameFilters (l.isEmpty () ? QStringList (QFileDialog::tr ("All Files (*)")) : l);
+  }
+  g_ptr_array_remove (chooser_filters (c), filter);
+}
+
+/* QFileDialog shows local files; remote URIs given by the program are
+ * still taken and handed back */
+void gtk_file_chooser_set_local_only (GtkFileChooser *c, gboolean local_only)
+{
+  g_object_set_data (G_OBJECT (c), "gtkqt-remote", GINT_TO_POINTER (!local_only));
+}
+gboolean gtk_file_chooser_get_local_only (GtkFileChooser *c) { return !g_object_get_data (G_OBJECT (c), "gtkqt-remote"); }
+static QUrl uri_url (const char *uri) { return QUrl (QString::fromUtf8 (uri ? uri : "")); }
+gboolean gtk_file_chooser_set_uri (GtkFileChooser *c, const char *uri)
+{
+  QUrl u = uri_url (uri);
+  if (u.isLocalFile ()) return gtk_file_chooser_set_filename (c, u.toLocalFile ().toUtf8 ().constData ());
+  if (QFileDialog *fd = chooser (c)) { fd->selectUrl (u); return TRUE; }
+  return FALSE;
+}
+gboolean gtk_file_chooser_select_uri (GtkFileChooser *c, const char *uri) { return gtk_file_chooser_set_uri (c, uri); }
+gboolean gtk_file_chooser_select_filename (GtkFileChooser *c, const char *filename) { return gtk_file_chooser_set_filename (c, filename); }
+void gtk_file_chooser_unselect_filename (GtkFileChooser *c, const char *filename)
+{
+  QFileDialog *fd = chooser (c);
+  if (!fd || !filename) return;
+  QStringList sel = fd->selectedFiles ();
+  if (sel.removeAll (QString::fromUtf8 (filename)) == 0) return;
+  gtk_file_chooser_unselect_all (c);
+  for (const QString &f : sel) fd->selectFile (f);
+}
+void gtk_file_chooser_unselect_all (GtkFileChooser *c)
+{
+  if (QFileDialog *fd = chooser (c))
+    if (auto *view = fd->findChild<QAbstractItemView *> ("listView")) view->clearSelection ();
+}
+void gtk_file_chooser_select_all (GtkFileChooser *c)
+{
+  QFileDialog *fd = chooser (c);
+  if (fd && fd->fileMode () == QFileDialog::ExistingFiles)
+    if (auto *view = fd->findChild<QAbstractItemView *> ("listView")) view->selectAll ();
+}
+GSList *gtk_file_chooser_get_uris (GtkFileChooser *c)
+{
+  GSList *l = nullptr;
+  if (is_file_button (c)) {
+    gchar *u = gtk_file_chooser_get_uri (c);
+    return u ? g_slist_append (l, u) : l;
+  }
+  if (QFileDialog *fd = chooser (c))
+    for (const QUrl &u : fd->selectedUrls ()) l = g_slist_append (l, g_strdup (u.toString (QUrl::FullyEncoded).toUtf8 ().constData ()));
+  return l;
+}
+gboolean gtk_file_chooser_set_current_folder_uri (GtkFileChooser *c, const gchar *uri)
+{
+  QUrl u = uri_url (uri);
+  if (u.isLocalFile ()) return gtk_file_chooser_set_current_folder (c, u.toLocalFile ().toUtf8 ().constData ());
+  if (QFileDialog *fd = chooser (c)) { fd->setDirectoryUrl (u); return TRUE; }
+  return FALSE;
+}
+gchar *gtk_file_chooser_get_current_folder_uri (GtkFileChooser *c)
+{
+  gchar *f = gtk_file_chooser_get_current_folder (c);
+  gchar *uri = f ? g_filename_to_uri (f, nullptr, nullptr) : nullptr;
+  g_free (f);
+  return uri;
+}
+GtkFileChooserAction gtk_file_chooser_get_action (GtkFileChooser *c)
+{
+  QFileDialog *fd = chooser (c);
+  if (!fd) return GTK_FILE_CHOOSER_ACTION_OPEN;
+  if (fd->acceptMode () == QFileDialog::AcceptSave) return GTK_FILE_CHOOSER_ACTION_SAVE;
+  return fd->fileMode () == QFileDialog::Directory ? GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER : GTK_FILE_CHOOSER_ACTION_OPEN;
+}
+gboolean gtk_file_chooser_get_select_multiple (GtkFileChooser *c)
+{
+  QFileDialog *fd = chooser (c);
+  return fd && fd->fileMode () == QFileDialog::ExistingFiles;
+}
+void gtk_file_chooser_set_show_hidden (GtkFileChooser *c, gboolean show)
+{
+  if (QFileDialog *fd = chooser (c)) fd->setFilter (show ? fd->filter () | QDir::Hidden : fd->filter () & ~QDir::Hidden);
+}
+gboolean gtk_file_chooser_get_show_hidden (GtkFileChooser *c)
+{
+  QFileDialog *fd = chooser (c);
+  return fd && (fd->filter () & QDir::Hidden);
+}
+void gtk_file_chooser_set_create_folders (GtkFileChooser *c, gboolean create)
+{
+  if (QFileDialog *fd = chooser (c)) fd->setOption (QFileDialog::ReadOnly, !create);
+}
+gboolean gtk_file_chooser_get_create_folders (GtkFileChooser *c)
+{
+  QFileDialog *fd = chooser (c);
+  return fd && !fd->testOption (QFileDialog::ReadOnly);
+}
+gchar *gtk_file_chooser_get_preview_filename (GtkFileChooser *c)
+{
+  auto *p = (const gchar *) g_object_get_data (G_OBJECT (c), "gtkqt-preview");
+  return p && *p ? g_strdup (p) : nullptr;
+}
+gchar *gtk_file_chooser_get_preview_uri (GtkFileChooser *c)
+{
+  gchar *f = gtk_file_chooser_get_preview_filename (c);
+  gchar *uri = f ? g_filename_to_uri (f, nullptr, nullptr) : nullptr;
+  g_free (f);
+  return uri;
+}
+
+GtkWidget *gtk_file_chooser_widget_new (GtkFileChooserAction action)
+{
+  GtkWidget *w = (GtkWidget *) g_object_new (GTK_TYPE_FILE_CHOOSER_WIDGET, nullptr);
+  gtk_file_chooser_set_action ((GtkFileChooser *) w, action);
+  return w;
 }
 
 GtkFileChooserNative *gtk_file_chooser_native_new (const gchar *title, GtkWindow *parent, GtkFileChooserAction action,
@@ -1224,6 +1458,8 @@ void gtk_color_button_set_use_alpha (GtkColorButton *b, gboolean use_alpha)
   g_object_set_data (G_OBJECT (b), "gtkqt-use-alpha", GINT_TO_POINTER (use_alpha ? 1 : 0));
 }
 gboolean gtk_color_button_get_use_alpha (GtkColorButton *b) { return g_object_get_data (G_OBJECT (b), "gtkqt-use-alpha") != nullptr; }
+void gtk_color_chooser_set_use_alpha (GtkColorChooser *c, gboolean use_alpha) { gtk_color_button_set_use_alpha ((GtkColorButton *) c, use_alpha); }
+gboolean gtk_color_chooser_get_use_alpha (GtkColorChooser *c) { return gtk_color_button_get_use_alpha ((GtkColorButton *) c); }
 void gtk_color_button_set_alpha (GtkColorButton *b, guint16 alpha)
 {
   auto *c = static_cast<QColor *> (g_object_get_data (G_OBJECT (b), "gtkqt-color"));

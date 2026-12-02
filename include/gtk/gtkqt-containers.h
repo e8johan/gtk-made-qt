@@ -219,6 +219,10 @@ GTKQT_SIMPLE_TYPE (GtkEventBox, GtkBin)
 #define GTK_IS_EVENT_BOX(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_EVENT_BOX))
 GType      gtk_event_box_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_event_box_new (void);
+void       gtk_event_box_set_visible_window (GtkEventBox *event_box, gboolean visible_window);
+gboolean   gtk_event_box_get_visible_window (GtkEventBox *event_box);
+void       gtk_event_box_set_above_child (GtkEventBox *event_box, gboolean above_child);
+gboolean   gtk_event_box_get_above_child (GtkEventBox *event_box);
 
 /* GtkPaned */
 GTKQT_SIMPLE_TYPE (GtkPaned, GtkContainer)
@@ -269,6 +273,14 @@ void       gtk_notebook_set_tab_label (GtkNotebook *notebook, GtkWidget *child, 
 GtkWidget *gtk_notebook_get_tab_label (GtkNotebook *notebook, GtkWidget *child);
 const gchar *gtk_notebook_get_tab_label_text (GtkNotebook *notebook, GtkWidget *child);
 void       gtk_notebook_set_tab_reorderable (GtkNotebook *notebook, GtkWidget *child, gboolean reorderable);
+gboolean   gtk_notebook_get_tab_reorderable (GtkNotebook *notebook, GtkWidget *child);
+gboolean   gtk_notebook_get_show_tabs (GtkNotebook *notebook);
+gboolean   gtk_notebook_get_show_border (GtkNotebook *notebook);
+gboolean   gtk_notebook_get_scrollable (GtkNotebook *notebook);
+GtkPositionType gtk_notebook_get_tab_pos (GtkNotebook *notebook);
+void       gtk_notebook_reorder_child (GtkNotebook *notebook, GtkWidget *child, gint position);
+void       gtk_notebook_set_action_widget (GtkNotebook *notebook, GtkWidget *widget, GtkPackType pack_type);
+GtkWidget *gtk_notebook_get_action_widget (GtkNotebook *notebook, GtkPackType pack_type);
 
 /* GtkStack + GtkStackSwitcher (GTK 3/4) */
 GTKQT_SIMPLE_TYPE (GtkStack, GtkContainer)

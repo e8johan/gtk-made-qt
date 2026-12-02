@@ -170,8 +170,14 @@ static void range_sync_from_adj (GtkWidget *w)
   sl->setPageStep (qMax (1, (int) qRound ((qobject_cast<QScrollBar *> (sl) ? a->page_size : a->page_increment) * res)));
   sl->setValue (qRound (a->value * res));
   d->syncing = false;
-  if (auto *label = qobject_cast<QLabel *> (w->priv->content.data ()))
+  if (auto *label = qobject_cast<QLabel *> (w->priv->content.data ())) {
     label->setText (range_format (w, a->value));
+    /* as wide as the widest value of the range, as GTK measures it, so
+     * the scale keeps its size while the value changes */
+    QFontMetrics fm (label->font ());
+    int wide = qMax (fm.horizontalAdvance (range_format (w, a->lower)), fm.horizontalAdvance (range_format (w, a->upper - a->page_size)));
+    label->setMinimumWidth (wide + 2);
+  }
 }
 
 static void range_value_changed_cb (GtkAdjustment *, gpointer w)
@@ -190,8 +196,42 @@ static void range_connect_slider (GtkWidget *w, QAbstractSlider *sl)
     if (d->syncing || !d->adj) return;
     double value = v / range_resolution (d);
     if (d->is_scale && d->digits >= 0) value = std::round (value * std::pow (10.0, d->digits)) / std::pow (10.0, d->digits);
-    gtk_adjustment_set_value (d->adj, value);
+    /* the user moved it: change-value, whose default handler sets the
+     * adjustment; a handler returning TRUE keeps it as it was */
+    gboolean handled = FALSE;
+    g_signal_emit_by_name (rw, "change-value", (gint) GTK_SCROLL_JUMP, value, &handled);
+    if (handled && !rw->priv->destroyed) range_sync_from_adj (rw);
   });
+}
+
+static gboolean range_real_change_value (GtkRange *range, GtkScrollType, gdouble value)
+{
+  RangeData *d = range_data (GTK_WIDGET (range));
+  if (!d->adj) return FALSE;
+  value = CLAMP (value, d->adj->lower, d->adj->upper - d->adj->page_size);
+  if (value != d->adj->value) gtk_adjustment_set_value (d->adj, value);
+  else range_sync_from_adj (GTK_WIDGET (range));
+  return FALSE;
+}
+
+/* keyboard steps (move-slider), as GTK binds them */
+static void range_real_move_slider (GtkRange *range, GtkScrollType scroll)
+{
+  RangeData *d = range_data (GTK_WIDGET (range));
+  if (!d->adj) return;
+  GtkAdjustment *a = d->adj;
+  double v = a->value;
+  switch (scroll) {
+  case GTK_SCROLL_STEP_BACKWARD: case GTK_SCROLL_STEP_LEFT: case GTK_SCROLL_STEP_UP: v -= a->step_increment; break;
+  case GTK_SCROLL_STEP_FORWARD: case GTK_SCROLL_STEP_RIGHT: case GTK_SCROLL_STEP_DOWN: v += a->step_increment; break;
+  case GTK_SCROLL_PAGE_BACKWARD: case GTK_SCROLL_PAGE_LEFT: case GTK_SCROLL_PAGE_UP: v -= a->page_increment; break;
+  case GTK_SCROLL_PAGE_FORWARD: case GTK_SCROLL_PAGE_RIGHT: case GTK_SCROLL_PAGE_DOWN: v += a->page_increment; break;
+  case GTK_SCROLL_START: v = a->lower; break;
+  case GTK_SCROLL_END: v = a->upper - a->page_size; break;
+  default: return;
+  }
+  gboolean handled = FALSE;
+  g_signal_emit_by_name (range, "change-value", (gint) scroll, v, &handled);
 }
 
 static QObject *scale_create (GtkWidget *w)
@@ -279,6 +319,11 @@ static void gtk_range_class_init (GtkRangeClass *klass)
   G_OBJECT_CLASS (klass)->constructed = gtk_range_constructed;
   G_OBJECT_CLASS (klass)->dispose = gtk_range_dispose;
   g_signal_new ("value-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new_class_handler ("change-value", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_CALLBACK (range_real_change_value),
+                              g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 2, gtk_scroll_type_get_type (), G_TYPE_DOUBLE);
+  g_signal_new_class_handler ("move-slider", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION),
+                              G_CALLBACK (range_real_move_slider), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, gtk_scroll_type_get_type ());
+  g_signal_new ("adjust-bounds", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_DOUBLE);
   gtkqt_prop (klass, g_param_spec_object ("adjustment", nullptr, nullptr, GTK_TYPE_ADJUSTMENT, RW),
               [] (GObject *o, const GValue *v) { if (auto *a = (GtkAdjustment *) g_value_get_object (v)) gtk_range_set_adjustment (GTK_RANGE (o), a); },
               [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_range_get_adjustment (GTK_RANGE (o))); });

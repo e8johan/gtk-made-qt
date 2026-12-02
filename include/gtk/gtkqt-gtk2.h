@@ -77,6 +77,17 @@ typedef struct _GtkSettings GtkSettings;
 GType        gtk_settings_get_type (void) G_GNUC_CONST;
 GtkSettings *gtk_settings_get_default (void);
 GtkSettings *gtk_widget_get_settings (GtkWidget *widget);
+GtkSettings *gtk_settings_get_for_screen (GdkScreen *screen);
+GtkSettings *gtk_settings_get_for_display (GdkDisplay *display);
+
+/* style properties: GTK's defaults (and Qt's metrics where they apply) */
+void        gtk_widget_class_install_style_property (GtkWidgetClass *klass, GParamSpec *pspec);
+void        gtk_widget_class_install_style_property_parser (GtkWidgetClass *klass, GParamSpec *pspec, gpointer parser);
+GParamSpec *gtk_widget_class_find_style_property (GtkWidgetClass *klass, const gchar *property_name);
+GParamSpec **gtk_widget_class_list_style_properties (GtkWidgetClass *klass, guint *n_properties);
+void        gtk_widget_style_get_property (GtkWidget *widget, const gchar *property_name, GValue *value);
+void        gtk_widget_style_get_valist (GtkWidget *widget, const gchar *first_property_name, va_list var_args);
+void        gtk_widget_style_get (GtkWidget *widget, const gchar *first_property_name, ...) G_GNUC_NULL_TERMINATED;
 void         gtk_settings_set_string_property (GtkSettings *settings, const gchar *name, const gchar *v_string, const gchar *origin);
 void         gtk_settings_set_long_property (GtkSettings *settings, const gchar *name, glong v_long, const gchar *origin);
 void         gtk_rc_parse_string (const gchar *rc_string);
@@ -179,6 +190,10 @@ GtkClipboard *gtk_clipboard_get (GdkAtom selection);
 GtkClipboard *gtk_widget_get_clipboard (GtkWidget *widget, GdkAtom selection);
 void          gtk_clipboard_set_text (GtkClipboard *clipboard, const gchar *text, gint len);
 gchar        *gtk_clipboard_wait_for_text (GtkClipboard *clipboard);
+gchar       **gtk_clipboard_wait_for_uris (GtkClipboard *clipboard);
+gboolean      gtk_clipboard_wait_is_uris_available (GtkClipboard *clipboard);
+typedef void (*GtkClipboardURIReceivedFunc) (GtkClipboard *clipboard, gchar **uris, gpointer data);
+void          gtk_clipboard_request_uris (GtkClipboard *clipboard, GtkClipboardURIReceivedFunc callback, gpointer user_data);
 gboolean      gtk_clipboard_wait_is_text_available (GtkClipboard *clipboard);
 void          gtk_clipboard_request_text (GtkClipboard *clipboard, GtkClipboardTextReceivedFunc callback, gpointer user_data);
 void          gtk_clipboard_clear (GtkClipboard *clipboard);
@@ -261,6 +276,35 @@ void      gtk_drag_finish (GdkDragContext *context, gboolean success, gboolean d
 void      gtk_drag_get_data (GtkWidget *widget, GdkDragContext *context, GdkAtom target, guint32 time_);
 void      gtk_drag_highlight (GtkWidget *widget);
 void      gtk_drag_unhighlight (GtkWidget *widget);
+void      gtk_drag_dest_set_target_list (GtkWidget *widget, GtkTargetList *target_list);
+GtkTargetList *gtk_drag_dest_get_target_list (GtkWidget *widget);
+GdkAtom   gtk_drag_dest_find_target (GtkWidget *widget, GdkDragContext *context, GtkTargetList *target_list);
+void      gtk_drag_dest_set_track_motion (GtkWidget *widget, gboolean track_motion);
+gboolean  gtk_drag_dest_get_track_motion (GtkWidget *widget);
+GtkWidget *gtk_drag_get_source_widget (GdkDragContext *context);
+gboolean  gtk_drag_check_threshold (GtkWidget *widget, gint start_x, gint start_y, gint current_x, gint current_y);
+
+/* ---------- drag sources ---------- */
+void      gtk_drag_source_set (GtkWidget *widget, GdkModifierType start_button_mask, const GtkTargetEntry *targets, gint n_targets,
+                               GdkDragAction actions);
+void      gtk_drag_source_unset (GtkWidget *widget);
+void      gtk_drag_source_set_target_list (GtkWidget *widget, GtkTargetList *target_list);
+GtkTargetList *gtk_drag_source_get_target_list (GtkWidget *widget);
+void      gtk_drag_source_add_text_targets (GtkWidget *widget);
+void      gtk_drag_source_add_uri_targets (GtkWidget *widget);
+void      gtk_drag_source_add_image_targets (GtkWidget *widget);
+void      gtk_drag_source_set_icon_pixbuf (GtkWidget *widget, GdkPixbuf *pixbuf);
+void      gtk_drag_source_set_icon_name (GtkWidget *widget, const gchar *icon_name);
+void      gtk_drag_source_set_icon_stock (GtkWidget *widget, const gchar *stock_id);
+void      gtk_drag_set_icon_pixbuf (GdkDragContext *context, GdkPixbuf *pixbuf, gint hot_x, gint hot_y);
+void      gtk_drag_set_icon_name (GdkDragContext *context, const gchar *icon_name, gint hot_x, gint hot_y);
+void      gtk_drag_set_icon_stock (GdkDragContext *context, const gchar *stock_id, gint hot_x, gint hot_y);
+void      gtk_drag_set_icon_widget (GdkDragContext *context, GtkWidget *widget, gint hot_x, gint hot_y);
+void      gtk_drag_set_icon_surface (GdkDragContext *context, cairo_surface_t *surface);
+GdkDragContext *gtk_drag_begin_with_coordinates (GtkWidget *widget, GtkTargetList *targets, GdkDragAction actions, gint button,
+                                                 GdkEvent *event, gint x, gint y);
+GdkDragContext *gtk_drag_begin (GtkWidget *widget, GtkTargetList *targets, GdkDragAction actions, gint button, GdkEvent *event);
+void      gtk_drag_cancel (GdkDragContext *context);
 
 /* ---------- GtkIMContext (input methods are Qt's; this reports no preedit) ---------- */
 #define GTK_TYPE_IM_CONTEXT (gtk_im_context_get_type ())
@@ -372,6 +416,25 @@ void       gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *f
 void           gtk_button_box_set_child_secondary (GtkButtonBox *widget, GtkWidget *child, gboolean is_secondary);
 GtkAdjustment *gtk_scrolled_window_get_hadjustment (GtkScrolledWindow *scrolled_window);
 GtkAdjustment *gtk_scrolled_window_get_vadjustment (GtkScrolledWindow *scrolled_window);
+
+/* GtkScrollable: GtkTreeView, GtkTextView, GtkLayout, GtkViewport */
+typedef struct _GtkScrollable GtkScrollable;
+typedef struct { GTypeInterface base_iface; gboolean (*get_border) (GtkScrollable *scrollable, GtkBorder *border); } GtkScrollableInterface;
+typedef enum { GTK_SCROLL_MINIMUM, GTK_SCROLL_NATURAL } GtkScrollablePolicy;
+GType          gtk_scrollable_get_type (void);
+GType          gtkqt_scrollable_type (void);
+#define GTK_TYPE_SCROLLABLE (gtkqt_scrollable_type ())
+#define GTK_SCROLLABLE(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SCROLLABLE, GtkScrollable))
+#define GTK_IS_SCROLLABLE(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_SCROLLABLE))
+GtkAdjustment *gtk_scrollable_get_hadjustment (GtkScrollable *scrollable);
+GtkAdjustment *gtk_scrollable_get_vadjustment (GtkScrollable *scrollable);
+void           gtk_scrollable_set_hadjustment (GtkScrollable *scrollable, GtkAdjustment *hadjustment);
+void           gtk_scrollable_set_vadjustment (GtkScrollable *scrollable, GtkAdjustment *vadjustment);
+GtkScrollablePolicy gtk_scrollable_get_hscroll_policy (GtkScrollable *scrollable);
+GtkScrollablePolicy gtk_scrollable_get_vscroll_policy (GtkScrollable *scrollable);
+void           gtk_scrollable_set_hscroll_policy (GtkScrollable *scrollable, GtkScrollablePolicy policy);
+void           gtk_scrollable_set_vscroll_policy (GtkScrollable *scrollable, GtkScrollablePolicy policy);
+gboolean       gtk_scrollable_get_border (GtkScrollable *scrollable, GtkBorder *border);
 void           gtk_viewport_set_shadow_type (GtkViewport *viewport, GtkShadowType type);
 
 /* ---------- accelerator queries (keyboard shortcuts in tooltips ...) ---------- */
@@ -548,6 +611,13 @@ void      gtk_status_icon_set_blinking (GtkStatusIcon *status_icon, gboolean bli
 gboolean  gtk_status_icon_get_blinking (GtkStatusIcon *status_icon);
 gboolean  gtk_status_icon_is_embedded (GtkStatusIcon *status_icon);
 gint      gtk_status_icon_get_size (GtkStatusIcon *status_icon);
+gboolean  gtk_status_icon_get_geometry (GtkStatusIcon *status_icon, GdkScreen **screen, GdkRectangle *area, GtkOrientation *orientation);
+GdkScreen *gtk_status_icon_get_screen (GtkStatusIcon *status_icon);
+void      gtk_status_icon_set_screen (GtkStatusIcon *status_icon, GdkScreen *screen);
+void      gtk_status_icon_set_has_tooltip (GtkStatusIcon *status_icon, gboolean has_tooltip);
+gboolean  gtk_status_icon_get_has_tooltip (GtkStatusIcon *status_icon);
+void      gtk_status_icon_set_tooltip_markup (GtkStatusIcon *status_icon, const gchar *markup);
+gchar    *gtk_status_icon_get_tooltip_text (GtkStatusIcon *status_icon);
 GdkPixbuf *gtk_status_icon_get_pixbuf (GtkStatusIcon *status_icon);
 void      gtk_status_icon_position_menu (GtkMenu *menu, gint *x, gint *y, gboolean *push_in, gpointer user_data);
 
