@@ -71,6 +71,8 @@ public:
       DrawData *d = static_cast<DrawData *> (g_object_get_data (G_OBJECT (w), "gtkqt-draw"));
       if (d && (d->cw > 0 || d->ch > 0)) return QSize (qMax (d->cw, 1), qMax (d->ch, 1));
     }
+    QSize ch, cm;
+    if (gtkqt_class_size (w, QSize (0, 0), QSize (0, 0), &ch, &cm)) return ch;
     if (auto fn = GTK_WIDGET_GET_CLASS (w)->size_request) {
       GtkRequisition r = { 0, 0 };
       fn (w, &r);
@@ -83,6 +85,8 @@ public:
   {
     if (layout ()) return QWidget::minimumSizeHint ();
     GtkWidget *w = gtkqt_from_qobject (const_cast<GtkQtDrawingWidget *> (this));
+    QSize ch, cm;
+    if (w && w->priv && !w->priv->destroyed && gtkqt_class_size (w, QSize (0, 0), QSize (0, 0), &ch, &cm)) return cm;
     return w && !GTK_IS_DRAWING_AREA (w) ? sizeHint () : QSize (0, 0);
   }
 

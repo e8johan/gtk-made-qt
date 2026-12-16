@@ -1594,3 +1594,41 @@ void gtk_font_chooser_set_font (GtkFontChooser *c, const gchar *fontname)
   if (GTK_IS_FONT_BUTTON (c)) gtk_font_button_set_font_name (GTK_FONT_BUTTON (c), fontname);
 }
 } /* extern "C" */
+
+extern "C" {
+/* asks for passwords and the like with Qt dialogs when a mount needs them */
+GMountOperation *gtk_mount_operation_new (GtkWindow *parent)
+{
+  GMountOperation *op = g_mount_operation_new ();
+  if (parent) g_object_set_data_full (G_OBJECT (op), "gtkqt-parent", g_object_ref (parent), g_object_unref);
+  g_signal_connect (op, "ask-password", G_CALLBACK (+[] (GMountOperation *op, const char *message, const char *default_user,
+                                                         const char *, GAskPasswordFlags flags, gpointer) {
+    auto *parent = (GtkWidget *) g_object_get_data (G_OBJECT (op), "gtkqt-parent");
+    QWidget *pw = parent ? gtkqt_qw (parent) : nullptr;
+    bool ok = true;
+    if (flags & G_ASK_PASSWORD_NEED_USERNAME) {
+      QString u = QInputDialog::getText (pw, QObject::tr ("Authentication"), gtkqt_str (message), QLineEdit::Normal, gtkqt_str (default_user), &ok);
+      if (!ok) { g_mount_operation_reply (op, G_MOUNT_OPERATION_ABORTED); return; }
+      g_mount_operation_set_username (op, u.toUtf8 ().constData ());
+    }
+    if (flags & G_ASK_PASSWORD_NEED_PASSWORD) {
+      QString p = QInputDialog::getText (pw, QObject::tr ("Authentication"), gtkqt_str (message), QLineEdit::Password, QString (), &ok);
+      if (!ok) { g_mount_operation_reply (op, G_MOUNT_OPERATION_ABORTED); return; }
+      g_mount_operation_set_password (op, p.toUtf8 ().constData ());
+    }
+    g_mount_operation_reply (op, G_MOUNT_OPERATION_HANDLED);
+  }), nullptr);
+  g_signal_connect (op, "ask-question", G_CALLBACK (+[] (GMountOperation *op, const char *message, const char **choices, gpointer) {
+    auto *parent = (GtkWidget *) g_object_get_data (G_OBJECT (op), "gtkqt-parent");
+    QMessageBox box (QMessageBox::Question, QObject::tr ("Question"), gtkqt_str (message), QMessageBox::NoButton, parent ? gtkqt_qw (parent) : nullptr);
+    QList<QAbstractButton *> buttons;
+    for (int i = 0; choices && choices[i]; i++) buttons << box.addButton (gtkqt_str (choices[i]), QMessageBox::AcceptRole);
+    box.exec ();
+    int choice = buttons.indexOf (box.clickedButton ());
+    if (choice < 0) { g_mount_operation_reply (op, G_MOUNT_OPERATION_ABORTED); return; }
+    g_mount_operation_set_choice (op, choice);
+    g_mount_operation_reply (op, G_MOUNT_OPERATION_HANDLED);
+  }), nullptr);
+  return op;
+}
+}

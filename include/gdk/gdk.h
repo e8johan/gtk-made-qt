@@ -146,6 +146,8 @@ typedef enum {
 #define GDK_BUTTON_MIDDLE    2
 #define GDK_BUTTON_SECONDARY 3
 #define GDK_CURRENT_TIME     0L
+#define GDK_EVENT_PROPAGATE  FALSE
+#define GDK_EVENT_STOP       TRUE
 
 /* GTK 2/3 style public event structures. In GTK 4 GdkEvent is opaque; the
  * gdk_event_get_*() accessors below work in every API level. */

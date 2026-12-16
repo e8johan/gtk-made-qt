@@ -60,6 +60,13 @@ void               gtk_text_attributes_copy_values (GtkTextAttributes *src, GtkT
 void               gtk_text_attributes_unref (GtkTextAttributes *values);
 GtkTextAttributes *gtk_text_attributes_ref (GtkTextAttributes *values);
 
+typedef struct _GtkTextTagClass {
+  GObjectClass parent_class;
+  gboolean (*event) (GtkTextTag *tag, GObject *event_object, GdkEvent *event, const struct _GtkTextIter *iter);
+  gpointer padding[8];
+} GtkTextTagClass;
+#define GTK_TEXT_TAG_CLASS(k) (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_TEXT_TAG, GtkTextTagClass))
+void gtk_text_tag_changed (GtkTextTag *tag, gboolean size_changed);
 /* GTK 2's public GtkTextTag fields */
 struct _GtkTextTag {
   GObject parent_instance;
@@ -73,7 +80,14 @@ struct _GtkTextTag {
 };
 /* a place in the text where views show a widget of their own */
 typedef struct _GtkTextChildAnchor { GObject parent_instance; gpointer segment; } GtkTextChildAnchor;
-typedef struct _GtkTextMark GtkTextMark;
+typedef struct _GtkTextMark { GObject parent_instance; gpointer segment; } GtkTextMark;
+typedef struct _GtkTextMarkClass { GObjectClass parent_class; gpointer padding[8]; } GtkTextMarkClass;
+#define GTK_TYPE_TEXT_MARK     (gtk_text_mark_get_type ())
+#define GTK_TEXT_MARK(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TEXT_MARK, GtkTextMark))
+#define GTK_IS_TEXT_MARK(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TEXT_MARK))
+#define GTK_TEXT_MARK_CLASS(k) (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_TEXT_MARK, GtkTextMarkClass))
+GType        gtk_text_mark_get_type (void) G_GNUC_CONST;
+GtkTextMark *gtk_text_mark_new (const gchar *name, gboolean left_gravity);
 typedef struct _GtkIMContext GtkIMContext;
 
 /* GtkTextIter lives on the stack in user code, so its size is public. */
@@ -103,6 +117,8 @@ struct _GtkTextBufferClass {
 };
 
 #define GTK_TYPE_TEXT_BUFFER  (gtk_text_buffer_get_type ())
+#define GTK_TEXT_BUFFER_CLASS(k) (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_TEXT_BUFFER, GtkTextBufferClass))
+#define GTK_TEXT_BUFFER_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_TEXT_BUFFER, GtkTextBufferClass))
 #define GTK_TEXT_BUFFER(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TEXT_BUFFER, GtkTextBuffer))
 #define GTK_IS_TEXT_BUFFER(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TEXT_BUFFER))
 #define GTK_TYPE_TEXT_TAG     (gtk_text_tag_get_type ())
@@ -113,8 +129,6 @@ GType          gtk_text_buffer_get_type (void) G_GNUC_CONST;
 GType          gtk_text_tag_get_type (void) G_GNUC_CONST;
 gint           gtk_text_tag_get_priority (GtkTextTag *tag);
 void           gtk_text_tag_set_priority (GtkTextTag *tag, gint priority);
-GType          gtk_text_mark_get_type (void) G_GNUC_CONST;
-#define GTK_TYPE_TEXT_MARK    (gtk_text_mark_get_type ())
 GType          gtk_text_iter_get_type (void) G_GNUC_CONST;
 
 GtkTextBuffer *gtk_text_buffer_new (GtkTextTagTable *table);
@@ -267,6 +281,16 @@ typedef enum {
   GTK_TEXT_WINDOW_PRIVATE, GTK_TEXT_WINDOW_WIDGET, GTK_TEXT_WINDOW_TEXT, GTK_TEXT_WINDOW_LEFT,
   GTK_TEXT_WINDOW_RIGHT, GTK_TEXT_WINDOW_TOP, GTK_TEXT_WINDOW_BOTTOM
 } GtkTextWindowType;
+GType gtk_text_window_type_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_TEXT_WINDOW_TYPE (gtk_text_window_type_get_type ())
+/* GTK 3: what a view draws below and above its text (draw_layer) */
+typedef enum { GTK_TEXT_VIEW_LAYER_BELOW, GTK_TEXT_VIEW_LAYER_ABOVE,
+               GTK_TEXT_VIEW_LAYER_BELOW_TEXT, GTK_TEXT_VIEW_LAYER_ABOVE_TEXT } GtkTextViewLayer;
+typedef enum { GTK_TEXT_EXTEND_SELECTION_WORD, GTK_TEXT_EXTEND_SELECTION_LINE } GtkTextExtendSelection;
+GType gtk_text_view_layer_get_type (void) G_GNUC_CONST;
+GType gtk_text_extend_selection_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_TEXT_VIEW_LAYER (gtk_text_view_layer_get_type ())
+#define GTK_TYPE_TEXT_EXTEND_SELECTION (gtk_text_extend_selection_get_type ())
 typedef struct _GtkTextView {
   GtkContainer parent_instance;
   GtkTextBuffer *buffer;
@@ -294,6 +318,13 @@ typedef struct _GtkTextViewClass {
   void (*copy_clipboard) (GtkTextView *text_view);
   void (*paste_clipboard) (GtkTextView *text_view);
   void (*toggle_overwrite) (GtkTextView *text_view);
+  /* GTK 3 */
+  GtkTextBuffer *(*create_buffer) (GtkTextView *text_view);
+  void (*draw_layer) (GtkTextView *text_view, GtkTextViewLayer layer, cairo_t *cr);
+  gboolean (*extend_selection) (GtkTextView *text_view, GtkTextExtendSelection granularity, const GtkTextIter *location,
+                                GtkTextIter *start, GtkTextIter *end);
+  void (*insert_emoji) (GtkTextView *text_view);
+  gpointer padding[4];
 } GtkTextViewClass;
 #define GTK_TYPE_TEXT_VIEW  (gtk_text_view_get_type ())
 #define GTK_TEXT_VIEW(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TEXT_VIEW, GtkTextView))
@@ -327,6 +358,32 @@ gboolean       gtk_text_view_scroll_to_iter (GtkTextView *text_view, GtkTextIter
                                              gboolean use_align, gdouble xalign, gdouble yalign);
 
 GdkWindow     *gtk_text_view_get_window (GtkTextView *text_view, GtkTextWindowType win);
+gboolean       gtk_text_view_get_accepts_tab (GtkTextView *text_view);
+gboolean       gtk_text_view_starts_display_line (GtkTextView *text_view, const GtkTextIter *iter);
+gboolean       gtk_text_view_forward_display_line (GtkTextView *text_view, GtkTextIter *iter);
+gboolean       gtk_text_view_backward_display_line (GtkTextView *text_view, GtkTextIter *iter);
+gboolean       gtk_text_view_forward_display_line_end (GtkTextView *text_view, GtkTextIter *iter);
+gboolean       gtk_text_view_backward_display_line_start (GtkTextView *text_view, GtkTextIter *iter);
+gboolean       gtk_text_view_move_visually (GtkTextView *text_view, GtkTextIter *iter, gint count);
+void           gtk_text_view_reset_im_context (GtkTextView *text_view);
+gboolean       gtk_text_view_im_context_filter_keypress (GtkTextView *text_view, GdkEventKey *event);
+gboolean       gtk_text_iter_forward_visible_cursor_position (GtkTextIter *iter);
+gboolean       gtk_text_iter_backward_visible_cursor_position (GtkTextIter *iter);
+gboolean       gtk_text_iter_forward_visible_cursor_positions (GtkTextIter *iter, gint count);
+gboolean       gtk_text_iter_backward_visible_cursor_positions (GtkTextIter *iter, gint count);
+gboolean       gtk_text_iter_forward_visible_word_end (GtkTextIter *iter);
+gboolean       gtk_text_iter_backward_visible_word_start (GtkTextIter *iter);
+gboolean       gtk_text_iter_forward_visible_word_ends (GtkTextIter *iter, gint count);
+gboolean       gtk_text_iter_backward_visible_word_starts (GtkTextIter *iter, gint count);
+gboolean       gtk_text_iter_forward_visible_line (GtkTextIter *iter);
+gboolean       gtk_text_iter_backward_visible_line (GtkTextIter *iter);
+gboolean       gtk_text_iter_forward_visible_lines (GtkTextIter *iter, gint count);
+gboolean       gtk_text_iter_backward_visible_lines (GtkTextIter *iter, gint count);
+gint           gtk_text_iter_get_visible_line_index (const GtkTextIter *iter);
+gint           gtk_text_iter_get_bytes_in_line (const GtkTextIter *iter);
+void           gtk_text_iter_set_line_index (GtkTextIter *iter, gint byte_on_line);
+void           gtk_text_iter_set_visible_line_index (GtkTextIter *iter, gint byte_on_line);
+void           gtk_text_buffer_add_mark (GtkTextBuffer *buffer, GtkTextMark *mark, const GtkTextIter *where);
 GtkTextWindowType gtk_text_view_get_window_type (GtkTextView *text_view, GdkWindow *window);
 void           gtk_text_view_set_border_window_size (GtkTextView *text_view, GtkTextWindowType type, gint size);
 gint           gtk_text_view_get_border_window_size (GtkTextView *text_view, GtkTextWindowType type);

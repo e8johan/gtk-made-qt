@@ -431,6 +431,31 @@ GtkAdjustment *gtk_scrollable_get_vadjustment (GtkScrollable *scrollable);
 void           gtk_scrollable_set_hadjustment (GtkScrollable *scrollable, GtkAdjustment *hadjustment);
 void           gtk_scrollable_set_vadjustment (GtkScrollable *scrollable, GtkAdjustment *vadjustment);
 GtkScrollablePolicy gtk_scrollable_get_hscroll_policy (GtkScrollable *scrollable);
+gboolean   gtk_binding_set_activate (struct _GtkBindingSet *binding_set, guint keyval, GdkModifierType modifiers, GObject *object);
+GtkIconInfo *gtk_icon_theme_lookup_icon_for_scale (GtkIconTheme *icon_theme, const gchar *icon_name, gint size, gint scale,
+                                                   GtkIconLookupFlags flags);
+gboolean   gtk_icon_info_is_symbolic (GtkIconInfo *icon_info);
+GdkPixbuf *gtk_icon_info_load_symbolic_for_context (GtkIconInfo *icon_info, GtkStyleContext *context, gboolean *was_symbolic, GError **error);
+void       gtk_window_set_attached_to (GtkWindow *window, GtkWidget *attach_widget);
+GtkWidget *gtk_window_get_attached_to (GtkWindow *window);
+gboolean   gtk_cairo_should_draw_window (cairo_t *cr, GdkWindow *window);
+void       gtk_cairo_transform_to_window (cairo_t *cr, GtkWidget *widget, GdkWindow *window);
+GdkRGBA   *gdk_rgba_copy (const GdkRGBA *rgba);
+void       gdk_rgba_free (GdkRGBA *rgba);
+gboolean   gdk_rgba_equal (gconstpointer p1, gconstpointer p2);
+guint      gdk_rgba_hash (gconstpointer p);
+gboolean   gdk_cairo_get_clip_rectangle (cairo_t *cr, GdkRectangle *rect);
+cairo_surface_t *gdk_cairo_surface_create_from_pixbuf (const GdkPixbuf *pixbuf, int scale, GdkWindow *for_window);
+gboolean   gdk_event_get_scroll_deltas (const GdkEvent *event, gdouble *delta_x, gdouble *delta_y);
+gboolean   gdk_event_get_scroll_direction (const GdkEvent *event, GdkScrollDirection *direction);
+guint      gdk_threads_add_idle_full (gint priority, GSourceFunc function, gpointer data, GDestroyNotify notify);
+guint      gdk_threads_add_timeout_full (gint priority, guint interval, GSourceFunc function, gpointer data, GDestroyNotify notify);
+guint      gtk_label_get_mnemonic_keyval (GtkLabel *label);
+GtkSizeRequestMode gtk_widget_get_request_mode (GtkWidget *widget);
+void       gtk_widget_get_preferred_width (GtkWidget *widget, gint *minimum_width, gint *natural_width);
+void       gtk_widget_get_preferred_height (GtkWidget *widget, gint *minimum_height, gint *natural_height);
+void       gtk_widget_get_preferred_height_for_width (GtkWidget *widget, gint width, gint *minimum_height, gint *natural_height);
+void       gtk_widget_get_preferred_width_for_height (GtkWidget *widget, gint height, gint *minimum_width, gint *natural_width);
 GtkScrollablePolicy gtk_scrollable_get_vscroll_policy (GtkScrollable *scrollable);
 void           gtk_scrollable_set_hscroll_policy (GtkScrollable *scrollable, GtkScrollablePolicy policy);
 void           gtk_scrollable_set_vscroll_policy (GtkScrollable *scrollable, GtkScrollablePolicy policy);
@@ -453,9 +478,33 @@ void  gtk_key_snooper_remove (guint snooper_handler_id);
 
 /* ---------- GtkBuildable: the id an object had in the builder file ---------- */
 typedef struct _GtkBuildable GtkBuildable;
-#define GTK_BUILDABLE(o) ((GtkBuildable *) (o))
+/* GtkWidget implements it; a program's class may override what GtkBuilder
+ * asks it (children it adds itself, internal children) */
+typedef struct _GtkBuildableIface {
+  GTypeInterface g_iface;
+  void      (*set_name)               (GtkBuildable *buildable, const gchar *name);
+  const gchar *(*get_name)            (GtkBuildable *buildable);
+  void      (*add_child)              (GtkBuildable *buildable, struct _GtkBuilder *builder, GObject *child, const gchar *type);
+  void      (*set_buildable_property) (GtkBuildable *buildable, struct _GtkBuilder *builder, const gchar *name, const GValue *value);
+  GObject  *(*construct_child)        (GtkBuildable *buildable, struct _GtkBuilder *builder, const gchar *name);
+  gboolean  (*custom_tag_start)       (GtkBuildable *buildable, struct _GtkBuilder *builder, GObject *child, const gchar *tagname,
+                                       GMarkupParser *parser, gpointer *data);
+  void      (*custom_tag_end)         (GtkBuildable *buildable, struct _GtkBuilder *builder, GObject *child, const gchar *tagname, gpointer *data);
+  void      (*custom_finished)        (GtkBuildable *buildable, struct _GtkBuilder *builder, GObject *child, const gchar *tagname, gpointer data);
+  void      (*parser_finished)        (GtkBuildable *buildable, struct _GtkBuilder *builder);
+  GObject  *(*get_internal_child)     (GtkBuildable *buildable, struct _GtkBuilder *builder, const gchar *childname);
+} GtkBuildableIface;
+typedef GtkBuildableIface GtkBuildableInterface;
+GType        gtk_buildable_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_BUILDABLE (gtk_buildable_get_type ())
+#define GTK_BUILDABLE(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_BUILDABLE, GtkBuildable))
+#define GTK_IS_BUILDABLE(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_BUILDABLE))
+#define GTK_BUILDABLE_GET_IFACE(o) (G_TYPE_INSTANCE_GET_INTERFACE ((o), GTK_TYPE_BUILDABLE, GtkBuildableIface))
 void         gtk_buildable_set_name (GtkBuildable *buildable, const gchar *name);
 const gchar *gtk_buildable_get_name (GtkBuildable *buildable);
+void         gtk_buildable_add_child (GtkBuildable *buildable, struct _GtkBuilder *builder, GObject *child, const gchar *type);
+GObject     *gtk_buildable_get_internal_child (GtkBuildable *buildable, struct _GtkBuilder *builder, const gchar *childname);
+void         gtk_buildable_set_buildable_property (GtkBuildable *buildable, struct _GtkBuilder *builder, const gchar *name, const GValue *value);
 
 void      gtk_widget_get_pointer (GtkWidget *widget, gint *x, gint *y);
 void      gtk_widget_get_child_requisition (GtkWidget *widget, GtkRequisition *requisition);

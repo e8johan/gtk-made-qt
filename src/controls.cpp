@@ -2817,3 +2817,12 @@ GtkWidget *gtk_scale_button_get_popup (GtkScaleButton *button)
 GtkWidget *gtk_scale_button_get_plus_button (GtkScaleButton *button) { return scale_data (GTK_WIDGET (button))->plus; }
 GtkWidget *gtk_scale_button_get_minus_button (GtkScaleButton *button) { return scale_data (GTK_WIDGET (button))->minus; }
 } /* extern "C" */
+
+extern "C" {
+/* the text's length in bytes (UTF-8) */
+gsize gtk_entry_buffer_get_bytes (GtkEntryBuffer *buffer)
+{
+  const char *t = gtk_entry_buffer_get_text (buffer);
+  return t ? strlen (t) : 0;
+}
+}

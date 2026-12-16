@@ -29,6 +29,7 @@ typedef struct _GtkEventController GtkEventController;
 typedef struct _GtkTooltip GtkTooltip;
 
 typedef GdkRectangle GtkAllocation;
+typedef enum { GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH, GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT, GTK_SIZE_REQUEST_CONSTANT_SIZE } GtkSizeRequestMode;
 typedef struct { gint width, height; } GtkRequisition;
 typedef struct { gint16 left, right, top, bottom; } GtkBorder;
 GType      gtk_border_get_type (void) G_GNUC_CONST;
@@ -121,6 +122,25 @@ struct _GtkWidgetClass {
   gboolean (*focus_out_event)      (GtkWidget *widget, GdkEventFocus *event);
   gboolean (*expose_event)         (GtkWidget *widget, GdkEventExpose *event);
 
+  /* GTK 3: sizes asked of program-defined widgets, and more class closures */
+  GtkSizeRequestMode (*get_request_mode) (GtkWidget *widget);
+  void     (*get_preferred_height) (GtkWidget *widget, gint *minimum_height, gint *natural_height);
+  void     (*get_preferred_width_for_height) (GtkWidget *widget, gint height, gint *minimum_width, gint *natural_width);
+  void     (*get_preferred_width)  (GtkWidget *widget, gint *minimum_width, gint *natural_width);
+  void     (*get_preferred_height_for_width) (GtkWidget *widget, gint width, gint *minimum_height, gint *natural_height);
+  void     (*style_updated)        (GtkWidget *widget);
+  void     (*state_flags_changed)  (GtkWidget *widget, guint previous_state_flags);
+  void     (*grab_focus)           (GtkWidget *widget);
+  gboolean (*popup_menu)           (GtkWidget *widget);
+  gboolean (*query_tooltip)        (GtkWidget *widget, gint x, gint y, gboolean keyboard_tooltip, GtkTooltip *tooltip);
+  void     (*hierarchy_changed)    (GtkWidget *widget, GtkWidget *previous_toplevel);
+  void     (*direction_changed)    (GtkWidget *widget, gint previous_direction);
+  void     (*screen_changed)       (GtkWidget *widget, GdkScreen *previous_screen);
+  gboolean (*focus)                (GtkWidget *widget, gint direction);
+  gboolean (*mnemonic_activate)    (GtkWidget *widget, gboolean group_cycling);
+  void     (*compute_expand)       (GtkWidget *widget, gboolean *hexpand_p, gboolean *vexpand_p);
+  gpointer gtk3_reserved[6];
+
   /*< private >*/
   gpointer gtkqt_create;      /* QObject *(*)(GtkWidget *): builds the Qt side */
   gpointer gtkqt_reserved[8];
@@ -142,6 +162,10 @@ struct _GtkContainerClass {
   void (*add)    (GtkContainer *container, GtkWidget *widget);
   void (*remove) (GtkContainer *container, GtkWidget *widget);
   void (*forall) (GtkContainer *container, gboolean include_internals, GtkCallback callback, gpointer data);
+  void (*check_resize) (GtkContainer *container);
+  void (*set_focus_child) (GtkContainer *container, GtkWidget *child);
+  GType (*child_type) (GtkContainer *container);
+  gpointer gtk3_reserved[4];
   /*< private >*/
   gpointer gtkqt_place;      /* void (*)(GtkContainer *, GtkWidget *child): put child's QWidget in place */
   gpointer gtkqt_unplace;    /* void (*)(GtkContainer *, GtkWidget *child) */
@@ -355,6 +379,43 @@ void       gtk_style_context_remove_provider_for_screen (GdkScreen *screen, gpoi
 void       gtk_style_context_remove_provider_for_display (GdkDisplay *display, gpointer provider);
 void       gtk_style_context_reset_widgets (GdkScreen *screen);
 gboolean   gtk_style_context_lookup_color (GtkStyleContext *context, const gchar *color_name, GdkRGBA *color);
+void       gtk_style_context_save (GtkStyleContext *context);
+void       gtk_style_context_restore (GtkStyleContext *context);
+void       gtk_style_context_set_state (GtkStyleContext *context, GtkStateFlags flags);
+GtkStateFlags gtk_style_context_get_state (GtkStyleContext *context);
+void       gtk_style_context_invalidate (GtkStyleContext *context);
+GtkWidget *gtk_style_context_get_widget (GtkStyleContext *context);
+void       gtk_style_context_set_scale (GtkStyleContext *context, gint scale);
+gint       gtk_style_context_get_scale (GtkStyleContext *context);
+const PangoFontDescription *gtk_style_context_get_font (GtkStyleContext *context, GtkStateFlags state);
+void       gtk_style_context_get_border (GtkStyleContext *context, GtkStateFlags state, GtkBorder *border);
+void       gtk_style_context_get_padding (GtkStyleContext *context, GtkStateFlags state, GtkBorder *padding);
+void       gtk_style_context_get_margin (GtkStyleContext *context, GtkStateFlags state, GtkBorder *margin);
+void       gtk_style_context_get_border_color (GtkStyleContext *context, GtkStateFlags state, GdkRGBA *color);
+void       gtk_style_context_get_property (GtkStyleContext *context, const gchar *property, GtkStateFlags state, GValue *value);
+void       gtk_style_context_get_valist (GtkStyleContext *context, GtkStateFlags state, va_list args);
+void       gtk_style_context_get (GtkStyleContext *context, GtkStateFlags state, ...) G_GNUC_NULL_TERMINATED;
+#define GTK_STYLE_PROPERTY_BACKGROUND_COLOR "background-color"
+#define GTK_STYLE_PROPERTY_COLOR "color"
+#define GTK_STYLE_PROPERTY_FONT "font"
+#define GTK_STYLE_PROPERTY_PADDING "padding"
+#define GTK_STYLE_PROPERTY_BORDER_WIDTH "border-width"
+#define GTK_STYLE_PROPERTY_MARGIN "margin"
+#define GTK_STYLE_PROPERTY_BORDER_RADIUS "border-radius"
+#define GTK_STYLE_PROPERTY_BORDER_STYLE "border-style"
+#define GTK_STYLE_PROPERTY_BORDER_COLOR "border-color"
+#define GTK_STYLE_PROPERTY_BACKGROUND_IMAGE "background-image"
+GtkStateFlags gtk_widget_get_state_flags (GtkWidget *widget);
+void       gtk_test_init (int *argcp, char ***argvp, ...);
+void       gtk_widget_set_state_flags (GtkWidget *widget, GtkStateFlags flags, gboolean clear);
+void       gtk_widget_unset_state_flags (GtkWidget *widget, GtkStateFlags flags);
+void       gtk_render_background (GtkStyleContext *context, cairo_t *cr, gdouble x, gdouble y, gdouble width, gdouble height);
+void       gtk_render_frame (GtkStyleContext *context, cairo_t *cr, gdouble x, gdouble y, gdouble width, gdouble height);
+void       gtk_render_focus (GtkStyleContext *context, cairo_t *cr, gdouble x, gdouble y, gdouble width, gdouble height);
+void       gtk_render_layout (GtkStyleContext *context, cairo_t *cr, gdouble x, gdouble y, PangoLayout *layout);
+void       gtk_render_line (GtkStyleContext *context, cairo_t *cr, gdouble x0, gdouble y0, gdouble x1, gdouble y1);
+void       gtk_render_icon (GtkStyleContext *context, cairo_t *cr, GdkPixbuf *pixbuf, gdouble x, gdouble y);
+void       gtk_render_icon_surface (GtkStyleContext *context, cairo_t *cr, cairo_surface_t *surface, gdouble x, gdouble y);
 void       gtk_css_provider_load_from_resource (GtkCssProvider *provider, const char *resource_path);
 #define GTK_STYLE_PROVIDER(o) ((gpointer) (o))
 #define GTK_STYLE_PROVIDER_PRIORITY_FALLBACK     1

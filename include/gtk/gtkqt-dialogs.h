@@ -39,6 +39,8 @@ GtkWidget *gtk_dialog_get_content_area (GtkDialog *dialog);
 GtkWidget *gtk_dialog_get_action_area (GtkDialog *dialog);
 void       gtk_dialog_set_has_separator (GtkDialog *dialog, gboolean setting);
 
+GMountOperation *gtk_mount_operation_new (GtkWindow *parent);
+
 /* GtkMessageDialog */
 typedef struct _GtkMessageDialog { GtkDialog parent_instance; GtkWidget *image; GtkWidget *label; } GtkMessageDialog;
 typedef struct _GtkMessageDialogClass { GtkDialogClass parent_class; } GtkMessageDialogClass;

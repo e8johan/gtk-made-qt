@@ -262,7 +262,6 @@ typedef enum {
 typedef enum { GTK_CELL_RENDERER_MODE_INERT, GTK_CELL_RENDERER_MODE_ACTIVATABLE, GTK_CELL_RENDERER_MODE_EDITABLE } GtkCellRendererMode;
 #ifndef GTKQT_HAVE_SIZE_REQUEST_MODE
 #define GTKQT_HAVE_SIZE_REQUEST_MODE
-typedef enum { GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH, GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT, GTK_SIZE_REQUEST_CONSTANT_SIZE } GtkSizeRequestMode;
 #endif
 typedef struct _GtkCellEditable GtkCellEditable;
 /* GTK 2's public fields, kept current */
@@ -502,6 +501,9 @@ gboolean           gtk_tree_view_column_get_clickable (GtkTreeViewColumn *tree_c
 gboolean           gtk_tree_view_column_get_expand (GtkTreeViewColumn *tree_column);
 gint               gtk_tree_view_column_get_sort_column_id (GtkTreeViewColumn *tree_column);
 gint               gtk_tree_view_column_get_width (GtkTreeViewColumn *tree_column);
+gint               gtk_tree_view_column_get_x_offset (GtkTreeViewColumn *tree_column);
+gboolean           gtk_tree_view_column_cell_get_position (GtkTreeViewColumn *tree_column, GtkCellRenderer *cell_renderer,
+                                                           gint *x_offset, gint *width);
 gint               gtk_tree_view_column_get_fixed_width (GtkTreeViewColumn *tree_column);
 gint               gtk_tree_view_column_get_min_width (GtkTreeViewColumn *tree_column);
 void               gtk_tree_view_column_set_max_width (GtkTreeViewColumn *tree_column, gint max_width);

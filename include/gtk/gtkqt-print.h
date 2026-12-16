@@ -34,6 +34,7 @@ typedef struct _GtkPaperSize GtkPaperSize;
 #define GTK_PRINT_OPERATION(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_PRINT_OPERATION, GtkPrintOperation))
 #define GTK_IS_PRINT_OPERATION(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_PRINT_OPERATION))
 #define GTK_TYPE_PRINT_CONTEXT    (gtk_print_context_get_type ())
+#define GTK_IS_PRINT_CONTEXT(o)   (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_PRINT_CONTEXT))
 #define GTK_TYPE_PRINT_SETTINGS   (gtk_print_settings_get_type ())
 #define GTK_PRINT_SETTINGS(o)     ((GtkPrintSettings *) (o))
 #define GTK_TYPE_PAGE_SETUP       (gtk_page_setup_get_type ())

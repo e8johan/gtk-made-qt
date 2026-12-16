@@ -254,6 +254,12 @@ static void apply_packing (GtkWidget *parent, GtkWidget *child, Node *packing, N
 
 static void add_child (GtkBuilder *b, GObject *parent, GObject *child, const QString &type, Node *packing, Node *layout, Node *child_node)
 {
+  /* a class of the program's that adds its children itself */
+  if (gtkqt_buildable_overrides (parent, false)) {
+    if (GTK_IS_WIDGET (child)) apply_packing (GTK_IS_WIDGET (parent) ? GTK_WIDGET (parent) : nullptr, GTK_WIDGET (child), packing, layout);
+    gtk_buildable_add_child (GTK_BUILDABLE (parent), b, child, type.isEmpty () ? nullptr : type.toUtf8 ().constData ());
+    return;
+  }
   if (GTK_IS_WIDGET (child)) apply_packing (GTK_IS_WIDGET (parent) ? GTK_WIDGET (parent) : nullptr, GTK_WIDGET (child), packing, layout);
   GtkWidget *cw = GTK_IS_WIDGET (child) ? GTK_WIDGET (child) : nullptr;
 
@@ -450,7 +456,12 @@ static GObject *build_object (GtkBuilder *b, Node *n, GObject *existing, GError 
       for (Node *c : child_obj->kids) if (c->tag == "layout") layout = c;
       QString internal = k->attr ("internal-child");
       if (!internal.isEmpty ()) {
-        GtkWidget *ic = internal_child (obj, internal);
+        GtkWidget *ic = nullptr;
+        if (gtkqt_buildable_overrides (obj, true)) {
+          GObject *o = gtk_buildable_get_internal_child (GTK_BUILDABLE (obj), b, internal.toUtf8 ().constData ());
+          if (o) { build_object (b, child_obj, o, error); continue; }
+        }
+        ic = internal_child (obj, internal);
         if (ic) build_object (b, child_obj, G_OBJECT (ic), error);
         continue;
       }

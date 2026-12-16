@@ -20,21 +20,31 @@
 /* ======================================================================
  * GtkTextMark / GtkTextTag
  * ====================================================================== */
-struct _GtkTextMark { GObject parent_instance; GtkTextBuffer *buffer; gchar *name; gint offset; gboolean left_gravity; };
-typedef struct { GObjectClass parent_class; } GtkTextMarkClass;
+/* a mark's place: GTK keeps its segment pointer in the public struct
+ * (marks are subclassed: GtkSourceMark) */
+struct MarkData { GtkTextBuffer *buffer = nullptr; gchar *name = nullptr; gint offset = 0; gboolean left_gravity = FALSE; };
+static MarkData *mk (GtkTextMark *m) { return static_cast<MarkData *> (m->segment); }
 G_DEFINE_TYPE (GtkTextMark, gtk_text_mark, G_TYPE_OBJECT)
-static void gtk_text_mark_init (GtkTextMark *) {}
+static void gtk_text_mark_init (GtkTextMark *m) { m->segment = new MarkData; }
 static void gtk_text_mark_finalize (GObject *o)
 {
-  g_free (((GtkTextMark *) o)->name);
+  MarkData *d = mk ((GtkTextMark *) o);
+  g_free (d->name);
+  delete d;
   G_OBJECT_CLASS (gtk_text_mark_parent_class)->finalize (o);
 }
-static void gtk_text_mark_class_init (GtkTextMarkClass *klass) { G_OBJECT_CLASS (klass)->finalize = gtk_text_mark_finalize; }
+static void gtk_text_mark_class_init (GtkTextMarkClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = gtk_text_mark_finalize;
+  auto CO = (GParamFlags) (G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY | G_PARAM_STATIC_STRINGS);
+  gtkqt_prop (klass, g_param_spec_string ("name", nullptr, nullptr, nullptr, CO),
+              [] (GObject *o, const GValue *v) { MarkData *d = mk ((GtkTextMark *) o); g_free (d->name); d->name = g_value_dup_string (v); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, mk ((GtkTextMark *) o)->name); });
+  gtkqt_prop (klass, g_param_spec_boolean ("left-gravity", nullptr, nullptr, FALSE, CO),
+              [] (GObject *o, const GValue *v) { mk ((GtkTextMark *) o)->left_gravity = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, mk ((GtkTextMark *) o)->left_gravity); });
+}
 
-typedef struct {
-  GObjectClass parent_class;
-  gboolean (*event) (GtkTextTag *tag, GObject *event_object, GdkEvent *event, const GtkTextIter *iter);
-} GtkTextTagClass;
 G_DEFINE_TYPE (GtkTextTag, gtk_text_tag, G_TYPE_OBJECT)
 
 static QTextCharFormat &tag_fmt (GtkTextTag *t)
@@ -77,7 +87,48 @@ static void gtk_text_tag_finalize (GObject *o)
   G_OBJECT_CLASS (gtk_text_tag_parent_class)->finalize (o);
 }
 
-#define TAG_SET(body) [] (GObject *o, const GValue *v) { QTextCharFormat &f = tag_fmt ((GtkTextTag *) o); body; }
+static void tag_changed (GtkTextTag *tag, bool size_changed);
+/* which Qt properties a GTK "-set" flag stands for */
+static QList<int> flag_properties (const char *flag)
+{
+  QByteArray n (flag);
+  if (n == "foreground-set") return { QTextFormat::ForegroundBrush };
+  if (n == "background-set") return { QTextFormat::BackgroundBrush };
+  if (n == "weight-set") return { QTextFormat::FontWeight };
+  if (n == "style-set") return { QTextFormat::FontItalic };
+  if (n == "underline-set") return { QTextFormat::FontUnderline, QTextFormat::TextUnderlineStyle };
+  if (n == "strikethrough-set") return { QTextFormat::FontStrikeOut };
+  if (n == "size-set" || n == "scale-set") return { QTextFormat::FontPointSize };
+  if (n == "family-set") return { QTextFormat::FontFamilies };
+  if (n == "underline-rgba-set") return { QTextFormat::TextUnderlineColor };
+  return {};
+}
+static void tag_set_flag (GtkTextTag *t, const char *flag, bool on)
+{
+  auto *stash = static_cast<QTextCharFormat *> (g_object_get_data (G_OBJECT (t), "gtkqt-unset"));
+  if (!stash) {
+    stash = new QTextCharFormat;
+    g_object_set_data_full (G_OBJECT (t), "gtkqt-unset", stash, [] (gpointer p) { delete static_cast<QTextCharFormat *> (p); });
+  }
+  QTextCharFormat &f = tag_fmt (t);
+  if (QByteArray (flag) == "paragraph-background-set") {
+    if (!on && t->block) tag_block (t).clearBackground ();
+    tag_changed (t, false);
+    return;
+  }
+  for (int p : flag_properties (flag)) {
+    if (on && !f.hasProperty (p) && stash->hasProperty (p)) f.setProperty (p, stash->property (p));
+    else if (!on && f.hasProperty (p)) { stash->setProperty (p, f.property (p)); f.clearProperty (p); }
+  }
+  tag_changed (t, true);
+}
+static bool tag_get_flag (GtkTextTag *t, const char *flag)
+{
+  if (QByteArray (flag) == "paragraph-background-set") return t->block && tag_block (t).hasProperty (QTextFormat::BackgroundBrush);
+  for (int p : flag_properties (flag)) if (tag_fmt (t).hasProperty (p)) return true;
+  return false;
+}
+#define TAG_SET(body) [] (GObject *o, const GValue *v) { QTextCharFormat &f = tag_fmt ((GtkTextTag *) o); body; tag_changed ((GtkTextTag *) o, true); }
 
 static void gtk_text_tag_class_init (GtkTextTagClass *klass)
 {
@@ -154,12 +205,31 @@ static void gtk_text_tag_class_init (GtkTextTagClass *klass)
               TAG_SET (if (auto *c = (GdkColor *) g_value_get_boxed (v)) f.setForeground (QColor (c->red >> 8, c->green >> 8, c->blue >> 8))), nullptr);
   gtkqt_prop (klass, g_param_spec_boxed ("background-gdk", nullptr, nullptr, GDK_TYPE_COLOR, G_PARAM_WRITABLE),
               TAG_SET (if (auto *c = (GdkColor *) g_value_get_boxed (v)) f.setBackground (QColor (c->red >> 8, c->green >> 8, c->blue >> 8))), nullptr);
-  /* the "-set" flags: a set property is set already */
+  /* the "-set" flags: FALSE takes the property away (kept, to come back
+   * with TRUE); reading tells whether the tag sets it */
   for (const char *name : { "foreground-set", "background-set", "weight-set", "style-set", "underline-set", "strikethrough-set",
-                            "size-set", "scale-set", "family-set", "pixels-above-lines-set", "pixels-below-lines-set",
-                            "left-margin-set", "right-margin-set", "indent-set", "justification-set", "editable-set",
-                            "wrap-mode-set", "invisible-set", "paragraph-background-set" })
+                            "size-set", "scale-set", "family-set", "underline-rgba-set", "paragraph-background-set" })
+    gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, FALSE, G_PARAM_READWRITE),
+                [] (GObject *o, const GValue *v) { tag_set_flag ((GtkTextTag *) o, gtkqt_current_pspec_name (), g_value_get_boolean (v)); },
+                [] (GObject *o, GValue *v) { g_value_set_boolean (v, tag_get_flag ((GtkTextTag *) o, gtkqt_current_pspec_name ())); });
+  for (const char *name : { "pixels-above-lines-set", "pixels-below-lines-set", "left-margin-set", "right-margin-set", "indent-set",
+                            "justification-set", "editable-set", "wrap-mode-set", "invisible-set", "rise-set", "language-set",
+                            "tabs-set", "letter-spacing-set", "variant-set", "stretch-set", "fallback-set", "font-features-set",
+                            "pixels-inside-wrap-set", "accumulative-margin" })
     gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, FALSE, G_PARAM_READWRITE), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("underline-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_READWRITE),
+              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setUnderlineColor (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))),
+              nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("paragraph-background-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) {
+                if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) tag_block ((GtkTextTag *) o).setBackground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha));
+                tag_changed ((GtkTextTag *) o, false);
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_string ("paragraph-background", nullptr, nullptr, nullptr, G_PARAM_WRITABLE),
+              [] (GObject *o, const GValue *v) {
+                tag_block ((GtkTextTag *) o).setBackground (QColor (gtkqt_str (g_value_get_string (v))));
+                tag_changed ((GtkTextTag *) o, false);
+              }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("left-margin", nullptr, nullptr, 0, G_MAXINT, 0, G_PARAM_WRITABLE),
               [] (GObject *o, const GValue *v) { tag_block ((GtkTextTag *) o).setLeftMargin (g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("right-margin", nullptr, nullptr, 0, G_MAXINT, 0, G_PARAM_WRITABLE),
@@ -197,6 +267,7 @@ struct BufferData {
   QList<GtkTextChildAnchor *> anchors;
 };
 
+static QSet<GtkTextBuffer *> live_buffers;   /* where tags are restyled */
 static BufferData *bd (GtkTextBuffer *b) { return static_cast<BufferData *> (b->priv); }
 static QTextDocument *bdoc (GtkTextBuffer *b) { return bd (b)->doc; }
 QTextDocument *gtkqt_text_buffer_document (GtkTextBuffer *b) { return b ? bdoc (b) : nullptr; }
@@ -207,10 +278,10 @@ G_DEFINE_TYPE (GtkTextBuffer, gtk_text_buffer, G_TYPE_OBJECT)
 static GtkTextMark *mark_new (GtkTextBuffer *b, const gchar *name, int offset, gboolean left)
 {
   auto *m = (GtkTextMark *) g_object_new (gtk_text_mark_get_type (), nullptr);
-  m->buffer = b;
-  m->name = g_strdup (name);
-  m->offset = offset;
-  m->left_gravity = left;
+  mk (m)->buffer = b;
+  mk (m)->name = g_strdup (name);
+  mk (m)->offset = offset;
+  mk (m)->left_gravity = left;
   bd (b)->marks = g_list_append (bd (b)->marks, m);
   return m;
 }
@@ -220,6 +291,7 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
   gtkqt_ensure_app ();
   auto *d = new BufferData;
   b->priv = d;
+  live_buffers.insert (b);
   d->doc = new QTextDocument;
   d->doc->setDocumentMargin (gtkqt_api <= 2 ? 1 : 4);   /* GTK 2 text starts at the edge */
   d->doc->setUndoRedoEnabled (gtkqt_api >= 4);
@@ -231,9 +303,10 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
     for (GList *l = bdd->marks; l; l = l->next) {
       auto *m = (GtkTextMark *) l->data;
       if (m == bdd->insert_mark || m == bdd->bound_mark) continue;
-      if (m->offset > pos + removed) m->offset += added - removed;
-      else if (m->offset > pos) m->offset = pos + (m->left_gravity ? 0 : added);
-      else if (m->offset == pos && !m->left_gravity && added && !removed) m->offset += added;
+      MarkData *md = mk (m);
+      if (md->offset > pos + removed) md->offset += added - removed;
+      else if (md->offset > pos) md->offset = pos + (md->left_gravity ? 0 : added);
+      else if (md->offset == pos && !md->left_gravity && added && !removed) md->offset += added;
     }
   });
   QObject::connect (d->doc, &QTextDocument::contentsChanged, d->doc, [self] {
@@ -250,6 +323,7 @@ static void gtk_text_buffer_finalize (GObject *o)
 {
   auto *b = GTK_TEXT_BUFFER (o);
   BufferData *d = bd (b);
+  live_buffers.remove (b);
   g_list_free_full (d->marks, g_object_unref);
   for (GtkTextTag *t : d->tags) g_object_unref (t);
   for (GdkPixbuf *p : d->pixbufs) g_object_unref (p);
@@ -338,8 +412,8 @@ static void buffer_pull_cursor (GtkTextBuffer *b)
     d->bound = c.anchor ();
     break;
   }
-  d->insert_mark->offset = d->insert;
-  d->bound_mark->offset = d->bound;
+  mk (d->insert_mark)->offset = d->insert;
+  mk (d->bound_mark)->offset = d->bound;
 }
 
 static void buffer_push_cursor (GtkTextBuffer *b)
@@ -352,8 +426,8 @@ static void buffer_push_cursor (GtkTextBuffer *b)
     c.setPosition (qBound (0, d->insert, end_offset (b)), QTextCursor::KeepAnchor);
     v->setTextCursor (c);
   }
-  d->insert_mark->offset = d->insert;
-  d->bound_mark->offset = d->bound;
+  mk (d->insert_mark)->offset = d->insert;
+  mk (d->bound_mark)->offset = d->bound;
 }
 
 GtkWidget *gtkqt_text_buffer_any_view (GtkTextBuffer *b)
@@ -535,7 +609,7 @@ void gtk_text_buffer_get_iter_at_mark (GtkTextBuffer *b, GtkTextIter *iter, GtkT
 {
   BufferData *d = bd (b);
   if (mark == d->insert_mark || mark == d->bound_mark) buffer_pull_cursor (b);
-  iter_init (iter, b, mark ? mark->offset : 0);
+  iter_init (iter, b, mark ? mk (mark)->offset : 0);
 }
 
 GtkTextMark *gtk_text_buffer_get_insert (GtkTextBuffer *b) { buffer_pull_cursor (b); return bd (b)->insert_mark; }
@@ -545,13 +619,13 @@ GtkTextMark *gtk_text_buffer_create_mark (GtkTextBuffer *b, const gchar *mark_na
 {
   if (mark_name)
     for (GList *l = bd (b)->marks; l; l = l->next)
-      if (!g_strcmp0 (((GtkTextMark *) l->data)->name, mark_name)) {
-        ((GtkTextMark *) l->data)->offset = iter_off (where);
+      if (!g_strcmp0 (mk ((GtkTextMark *) l->data)->name, mark_name)) {
+        mk ((GtkTextMark *) l->data)->offset = iter_off (where);
         return (GtkTextMark *) l->data;
       }
   GtkTextMark *m = mark_new (b, mark_name, iter_off (where), left_gravity);
   GtkTextIter it;
-  iter_init (&it, b, m->offset);
+  iter_init (&it, b, mk (m)->offset);
   g_signal_emit_by_name (b, "mark-set", &it, m);
   return m;
 }
@@ -562,10 +636,10 @@ void gtk_text_buffer_move_mark (GtkTextBuffer *b, GtkTextMark *mark, const GtkTe
   if (!mark) return;
   if (mark == d->insert_mark) { buffer_pull_cursor (b); d->insert = iter_off (where); buffer_push_cursor (b); }
   else if (mark == d->bound_mark) { buffer_pull_cursor (b); d->bound = iter_off (where); buffer_push_cursor (b); }
-  else mark->offset = iter_off (where);
+  else mk (mark)->offset = iter_off (where);
   if (mark != d->insert_mark) {   /* the insert mark reports through the view's cursor */
     GtkTextIter it;
-    iter_init (&it, b, mark->offset);
+    iter_init (&it, b, mk (mark)->offset);
     g_signal_emit_by_name (b, "mark-set", &it, mark);
   }
 }
@@ -627,20 +701,15 @@ void gtk_text_buffer_apply_tag (GtkTextBuffer *b, GtkTextTag *tag, const GtkText
   if (tag) g_signal_emit_by_name (b, "apply-tag", tag, start, end);
 }
 
+static void restyle (GtkTextBuffer *b, int s, int e, GtkTextTag *add, GtkTextTag *remove);
 static void real_remove_tag (GtkTextBuffer *b, GtkTextTag *tag, const GtkTextIter *start, const GtkTextIter *end)
 {
-  /* Qt formats do not stack like GTK tags: clear the properties the tag sets */
-  QTextCursor c (bdoc (b));
-  c.setPosition (iter_off (start));
-  c.setPosition (iter_off (end), QTextCursor::KeepAnchor);
-  QTextCharFormat f;
-  const QTextCharFormat &tf = tag_fmt (tag);
-  QTextCharFormat clear = c.charFormat ();
-  for (int id : tf.properties ().keys ()) clear.clearProperty (id);
-  c.setCharFormat (clear);
+  int s = iter_off (start), e = iter_off (end);
+  if (e < s) qSwap (s, e);
+  restyle (b, s, e, nullptr, tag);
   if (tag->block) {
-    QTextBlock last = bdoc (b)->findBlock (iter_off (end));
-    for (QTextBlock bl = bdoc (b)->findBlock (iter_off (start)); bl.isValid (); bl = bl.next ()) {
+    QTextBlock last = bdoc (b)->findBlock (e);
+    for (QTextBlock bl = bdoc (b)->findBlock (s); bl.isValid (); bl = bl.next ()) {
       QTextBlockFormat bf = bl.blockFormat ();
       for (int id : tag_block (tag).properties ().keys ()) bf.clearProperty (id);
       QTextCursor (bl).setBlockFormat (bf);
@@ -666,25 +735,12 @@ static void real_apply_tag (GtkTextBuffer *b, GtkTextTag *tag, const GtkTextIter
 {
   int s = iter_off (start), e = iter_off (end);
   if (e < s) qSwap (s, e);
-  QTextCursor c (bdoc (b));
-  c.setPosition (s);
-  c.setPosition (e, QTextCursor::KeepAnchor);
-  c.mergeCharFormat (tag_fmt (tag));
-  if (tag->block) c.mergeBlockFormat (tag_block (tag));
-  /* tags made later have priority, whatever order they are applied in:
-   * merge theirs again where they are */
-  int id = tag->priority;
-  for (int p = s; p < e;) {
-    int q = qMin (next_boundary (b, p), e);
-    if (q <= p) break;
-    for (GtkTextTag *t : tags_at (b, p))
-      if (t->priority > id) {
-        QTextCursor r (bdoc (b));
-        r.setPosition (p);
-        r.setPosition (q, QTextCursor::KeepAnchor);
-        r.mergeCharFormat (tag_fmt (t));
-      }
-    p = q;
+  restyle (b, s, e, tag, nullptr);
+  if (tag->block) {
+    QTextCursor c (bdoc (b));
+    c.setPosition (s);
+    c.setPosition (e, QTextCursor::KeepAnchor);
+    c.mergeBlockFormat (tag_block (tag));
   }
 }
 
@@ -695,10 +751,17 @@ void gtk_text_buffer_apply_tag_by_name (GtkTextBuffer *b, const gchar *name, con
 
 void gtk_text_buffer_remove_all_tags (GtkTextBuffer *b, const GtkTextIter *start, const GtkTextIter *end)
 {
-  QTextCursor c (bdoc (b));
-  c.setPosition (iter_off (start));
-  c.setPosition (iter_off (end), QTextCursor::KeepAnchor);
-  c.setCharFormat (QTextCharFormat ());
+  int s = iter_off (start), e = iter_off (end);
+  if (e < s) qSwap (s, e);
+  /* each tag through remove-tag, as GTK does */
+  QList<GtkTextTag *> all;
+  for (int p = s; p < e;) {
+    int q = qMin (next_boundary (b, p), e);
+    for (GtkTextTag *t : tags_at (b, p)) if (!all.contains (t)) all << t;
+    if (q <= p) break;
+    p = q;
+  }
+  for (GtkTextTag *t : all) gtk_text_buffer_remove_tag (b, t, start, end);
 }
 
 void gtk_text_buffer_begin_user_action (GtkTextBuffer *b)
@@ -771,7 +834,7 @@ GtkTextMark *gtk_text_buffer_get_mark (GtkTextBuffer *b, const gchar *name)
   if (!strcmp (name, "insert")) return gtk_text_buffer_get_insert (b);
   if (!strcmp (name, "selection_bound")) return gtk_text_buffer_get_selection_bound (b);
   for (GList *l = bd (b)->marks; l; l = l->next)
-    if (!g_strcmp0 (((GtkTextMark *) l->data)->name, name)) return (GtkTextMark *) l->data;
+    if (!g_strcmp0 (mk ((GtkTextMark *) l->data)->name, name)) return (GtkTextMark *) l->data;
   return nullptr;
 }
 
@@ -780,9 +843,35 @@ void gtk_text_buffer_delete_mark (GtkTextBuffer *b, GtkTextMark *mark)
   BufferData *d = bd (b);
   if (!mark || mark == d->insert_mark || mark == d->bound_mark || !g_list_find (d->marks, mark)) return;
   d->marks = g_list_remove (d->marks, mark);
-  mark->buffer = nullptr;
+  mk (mark)->buffer = nullptr;
   g_signal_emit_by_name (b, "mark-deleted", mark);
   g_object_unref (mark);
+}
+
+/* a mark made on its own (or a subclass's) put into the buffer */
+GtkTextMark *gtk_text_mark_new (const gchar *name, gboolean left_gravity)
+{
+  return (GtkTextMark *) g_object_new (gtk_text_mark_get_type (), "name", name, "left-gravity", left_gravity, nullptr);
+}
+void gtk_text_buffer_add_mark (GtkTextBuffer *b, GtkTextMark *mark, const GtkTextIter *where)
+{
+  MarkData *md = mk (mark);
+  if (md->buffer) {
+    g_warning ("gtk_text_buffer_add_mark: the mark is already in a buffer");
+    return;
+  }
+  if (md->name)
+    if (GtkTextMark *old = gtk_text_buffer_get_mark (b, md->name)) {
+      g_warning ("gtk_text_buffer_add_mark: a mark named '%s' is already in the buffer", md->name);
+      (void) old;
+      return;
+    }
+  md->buffer = b;
+  md->offset = iter_off (where);
+  bd (b)->marks = g_list_append (bd (b)->marks, g_object_ref (mark));
+  GtkTextIter it;
+  iter_init (&it, b, md->offset);
+  g_signal_emit_by_name (b, "mark-set", &it, mark);
 }
 
 void gtk_text_buffer_delete_mark_by_name (GtkTextBuffer *b, const gchar *name) { gtk_text_buffer_delete_mark (b, gtk_text_buffer_get_mark (b, name)); }
@@ -794,12 +883,12 @@ void gtk_text_buffer_get_iter_at_line_index (GtkTextBuffer *b, GtkTextIter *iter
   iter_init (iter, b, blk.position () + QString::fromUtf8 (u).size ());
 }
 
-const gchar *gtk_text_mark_get_name (GtkTextMark *mark) { return mark ? mark->name : nullptr; }
+const gchar *gtk_text_mark_get_name (GtkTextMark *mark) { return mark ? mk (mark)->name : nullptr; }
 void gtk_text_mark_set_visible (GtkTextMark *mark, gboolean setting) { if (mark) g_object_set_data (G_OBJECT (mark), "gtkqt-visible", GINT_TO_POINTER (setting)); }
 gboolean gtk_text_mark_get_visible (GtkTextMark *mark) { return mark && g_object_get_data (G_OBJECT (mark), "gtkqt-visible"); }
-gboolean gtk_text_mark_get_deleted (GtkTextMark *mark) { return !mark || !mark->buffer; }
-GtkTextBuffer *gtk_text_mark_get_buffer (GtkTextMark *mark) { return mark ? mark->buffer : nullptr; }
-gboolean gtk_text_mark_get_left_gravity (GtkTextMark *mark) { return mark && mark->left_gravity; }
+gboolean gtk_text_mark_get_deleted (GtkTextMark *mark) { return !mark || !mk (mark)->buffer; }
+GtkTextBuffer *gtk_text_mark_get_buffer (GtkTextMark *mark) { return mark ? mk (mark)->buffer : nullptr; }
+gboolean gtk_text_mark_get_left_gravity (GtkTextMark *mark) { return mark && mk (mark)->left_gravity; }
 
 /* ---------- GtkTextIter ---------- */
 GType gtk_text_iter_get_type (void)
@@ -997,9 +1086,81 @@ gboolean gtk_text_iter_backward_lines (GtkTextIter *iter, gint count)
   return moved;
 }
 
-gboolean gtk_text_iter_forward_cursor_position (GtkTextIter *iter) { return gtk_text_iter_forward_char (iter); }
-gboolean gtk_text_iter_backward_cursor_position (GtkTextIter *iter) { return gtk_text_iter_backward_char (iter); }
-gboolean gtk_text_iter_is_cursor_position (const GtkTextIter *) { return TRUE; }
+/* cursor positions are grapheme boundaries (a letter and its combining
+ * marks are one; so is "\r\n", GTK's rule) */
+static bool grapheme_boundary (GtkTextBuffer *b, int off)
+{
+  QTextDocument *doc = bdoc (b);
+  if (off <= 0 || off >= end_offset (b)) return true;
+  QTextBlock bl = doc->findBlock (off);
+  int rel = off - bl.position ();
+  if (rel == 0) {
+    /* between "\r" ending the previous line and the paragraph separator */
+    return true;
+  }
+  QString t = bl.text ();
+  /* "\r" ending a paragraph: the separator after it is its "\n" */
+  if (rel >= t.size ()) return !(t.endsWith ('\r') && bl.next ().isValid ());
+  if (t[rel - 1] == '\r' && t[rel] == '\n') return false;
+  QTextBoundaryFinder f (QTextBoundaryFinder::Grapheme, t);
+  f.setPosition (rel);
+  return f.isAtBoundary ();
+}
+gboolean gtk_text_iter_forward_cursor_position (GtkTextIter *iter)
+{
+  GtkTextBuffer *b = ib (iter);
+  int end = end_offset (b), o = iter->offset;
+  if (o >= end) return FALSE;
+  do o++; while (o < end && !grapheme_boundary (b, o));
+  iter->offset = o;
+  return o < end;
+}
+gboolean gtk_text_iter_backward_cursor_position (GtkTextIter *iter)
+{
+  GtkTextBuffer *b = ib (iter);
+  int o = iter->offset;
+  if (o <= 0) return FALSE;
+  do o--; while (o > 0 && !grapheme_boundary (b, o));
+  iter->offset = o;
+  return TRUE;
+}
+gboolean gtk_text_iter_is_cursor_position (const GtkTextIter *iter) { return grapheme_boundary (ib (iter), iter->offset); }
+
+/* no text is invisible here: the visible moves are the plain ones */
+gboolean gtk_text_iter_forward_visible_cursor_position (GtkTextIter *iter) { return gtk_text_iter_forward_cursor_position (iter); }
+gboolean gtk_text_iter_backward_visible_cursor_position (GtkTextIter *iter) { return gtk_text_iter_backward_cursor_position (iter); }
+gboolean gtk_text_iter_forward_visible_cursor_positions (GtkTextIter *iter, gint count) { return gtk_text_iter_forward_cursor_positions (iter, count); }
+gboolean gtk_text_iter_backward_visible_cursor_positions (GtkTextIter *iter, gint count) { return gtk_text_iter_backward_cursor_positions (iter, count); }
+gboolean gtk_text_iter_forward_visible_word_end (GtkTextIter *iter) { return gtk_text_iter_forward_word_end (iter); }
+gboolean gtk_text_iter_backward_visible_word_start (GtkTextIter *iter) { return gtk_text_iter_backward_word_start (iter); }
+gboolean gtk_text_iter_forward_visible_word_ends (GtkTextIter *iter, gint count) { return gtk_text_iter_forward_word_ends (iter, count); }
+gboolean gtk_text_iter_backward_visible_word_starts (GtkTextIter *iter, gint count) { return gtk_text_iter_backward_word_starts (iter, count); }
+gboolean gtk_text_iter_forward_visible_line (GtkTextIter *iter) { return gtk_text_iter_forward_line (iter); }
+gboolean gtk_text_iter_backward_visible_line (GtkTextIter *iter) { return gtk_text_iter_backward_line (iter); }
+gboolean gtk_text_iter_forward_visible_lines (GtkTextIter *iter, gint count) { return gtk_text_iter_forward_lines (iter, count); }
+gboolean gtk_text_iter_backward_visible_lines (GtkTextIter *iter, gint count) { return gtk_text_iter_backward_lines (iter, count); }
+gint gtk_text_iter_get_visible_line_index (const GtkTextIter *iter) { return gtk_text_iter_get_line_index (iter); }
+
+/* in bytes of UTF-8, as GTK counts them; the line's end included */
+gint gtk_text_iter_get_bytes_in_line (const GtkTextIter *iter)
+{
+  QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
+  int n = blk.text ().toUtf8 ().size ();
+  return blk.next ().isValid () ? n + 1 : n;
+}
+void gtk_text_iter_set_line_index (GtkTextIter *iter, gint byte_on_line)
+{
+  QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
+  QByteArray u = blk.text ().toUtf8 ();
+  if (byte_on_line > u.size ()) {
+    /* the line's end (its newline) */
+    iter->offset = blk.position () + blk.text ().size () + (byte_on_line > u.size () && blk.next ().isValid () ? 1 : 0);
+    if (iter->offset > end_offset (ib (iter))) iter->offset = end_offset (ib (iter));
+    return;
+  }
+  iter->offset = blk.position () + QString::fromUtf8 (u.left (qMax (0, byte_on_line))).size ();
+}
+void gtk_text_iter_set_visible_line_index (GtkTextIter *iter, gint byte_on_line) { gtk_text_iter_set_line_index (iter, byte_on_line); }
 
 gboolean gtk_text_iter_forward_word_ends (GtkTextIter *iter, gint count)
 {
@@ -1116,6 +1277,18 @@ public:
     return QSize ((int) std::ceil (w), (int) std::ceil (doc.height ()));
   }
   QSize sizeHint () const override
+  {
+    QSize h = qt_size_hint (), ch;
+    if (gw && gw->priv && !gw->priv->destroyed && gtkqt_class_size (gw, h, QTextEdit::minimumSizeHint (), &ch, nullptr)) return ch;
+    return h;
+  }
+  QSize minimumSizeHint () const override
+  {
+    QSize m = QTextEdit::minimumSizeHint (), cm;
+    if (gw && gw->priv && !gw->priv->destroyed && gtkqt_class_size (gw, qt_size_hint (), m, nullptr, &cm)) return cm;
+    return m;
+  }
+  QSize qt_size_hint () const
   {
     if (scrolled ()) return QTextEdit::sizeHint ();
     QSize t = text_size ();
@@ -1738,8 +1911,8 @@ void gtk_text_view_set_buffer (GtkTextView *view, GtkTextBuffer *buffer)
       BufferData *d = bd (b);
       d->insert = e->textCursor ().position ();
       d->bound = e->textCursor ().anchor ();
-      d->insert_mark->offset = d->insert;
-      d->bound_mark->offset = d->bound;
+      mk (d->insert_mark)->offset = d->insert;
+      mk (d->bound_mark)->offset = d->bound;
       GtkTextIter it;
       iter_init (&it, b, d->insert);
       g_signal_emit_by_name (b, "mark-set", &it, d->insert_mark);
@@ -1821,6 +1994,97 @@ void gtk_text_view_set_accepts_tab (GtkTextView *view, gboolean accepts_tab)
   view->accepts_tab = accepts_tab;
   if (auto *e = gtkqt_q<QTextEdit> (GTK_WIDGET (view))) e->setTabChangesFocus (!accepts_tab);
 }
+gboolean gtk_text_view_get_accepts_tab (GtkTextView *view) { return view->accepts_tab; }
+
+/* display lines: the lines Qt laid each paragraph out in */
+static bool display_line (GtkTextView *view, int off, int *start, int *end)
+{
+  GtkTextBuffer *b = view_buffer (view);
+  QTextBlock bl = bdoc (b)->findBlock (off);
+  if (!bl.isValid ()) return false;
+  int bend = bl.position () + bl.length () - 1;
+  QTextLayout *lay = bl.layout ();
+  if (auto *e = gtkqt_q<QTextEdit> (GTK_WIDGET (view))) e->document ()->documentLayout ()->blockBoundingRect (bl);   /* laid out */
+  if (!lay || lay->lineCount () <= 1) { *start = bl.position (); *end = bend; return true; }
+  QTextLine l = lay->lineForTextPosition (off - bl.position ());
+  if (!l.isValid ()) l = lay->lineAt (lay->lineCount () - 1);
+  *start = bl.position () + l.textStart ();
+  *end = qMin (bend, *start + l.textLength ());
+  /* a wrapped line ends before the next one starts */
+  if (l.lineNumber () < lay->lineCount () - 1 && *end > *start) {
+    QTextLine next = lay->lineAt (l.lineNumber () + 1);
+    *end = qMin (*end, bl.position () + next.textStart ());
+    if (*end == bl.position () + next.textStart () && *end > *start) (*end)--;
+  }
+  return true;
+}
+gboolean gtk_text_view_starts_display_line (GtkTextView *view, const GtkTextIter *iter)
+{
+  int s, e;
+  return display_line (view, iter->offset, &s, &e) && s == iter->offset;
+}
+gboolean gtk_text_view_forward_display_line (GtkTextView *view, GtkTextIter *iter)
+{
+  int s, e, end = end_offset (view_buffer (view));
+  if (!display_line (view, iter->offset, &s, &e)) return FALSE;
+  /* the next display line's start: after this line (and a separator) */
+  int n = e + 1;
+  QTextBlock bl = bdoc (view_buffer (view))->findBlock (iter->offset);
+  QTextLayout *lay = bl.layout ();
+  if (lay && lay->lineCount () > 1) {
+    QTextLine l = lay->lineForTextPosition (iter->offset - bl.position ());
+    if (l.isValid () && l.lineNumber () < lay->lineCount () - 1) n = bl.position () + lay->lineAt (l.lineNumber () + 1).textStart ();
+  }
+  if (n >= end) { iter->offset = end; return FALSE; }
+  iter->offset = n;
+  return TRUE;
+}
+gboolean gtk_text_view_backward_display_line (GtkTextView *view, GtkTextIter *iter)
+{
+  int s, e;
+  if (!display_line (view, iter->offset, &s, &e)) return FALSE;
+  if (s == 0) { bool moved = iter->offset != 0; iter->offset = 0; return moved; }
+  int ps, pe;
+  display_line (view, s - 1, &ps, &pe);
+  iter->offset = ps;
+  return TRUE;
+}
+gboolean gtk_text_view_forward_display_line_end (GtkTextView *view, GtkTextIter *iter)
+{
+  int s, e;
+  if (!display_line (view, iter->offset, &s, &e)) return FALSE;
+  if (iter->offset >= e) {
+    if (!gtk_text_view_forward_display_line (view, iter)) return FALSE;
+    display_line (view, iter->offset, &s, &e);
+  }
+  iter->offset = e;
+  return !gtk_text_iter_is_end (iter);
+}
+gboolean gtk_text_view_backward_display_line_start (GtkTextView *view, GtkTextIter *iter)
+{
+  int s, e;
+  if (!display_line (view, iter->offset, &s, &e)) return FALSE;
+  if (iter->offset == s) {
+    if (!gtk_text_view_backward_display_line (view, iter)) return FALSE;
+    return TRUE;
+  }
+  iter->offset = s;
+  return TRUE;
+}
+gboolean gtk_text_view_move_visually (GtkTextView *view, GtkTextIter *iter, gint count)
+{
+  gboolean r = FALSE;
+  for (; count > 0; count--) r = gtk_text_iter_forward_cursor_position (iter);
+  for (; count < 0; count++) r = gtk_text_iter_backward_cursor_position (iter);
+  (void) view;
+  return r;
+}
+/* input methods are Qt's: nothing of GTK's to reset or filter */
+void gtk_text_view_reset_im_context (GtkTextView *view)
+{
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (view))) if (QInputMethod *im = QGuiApplication::inputMethod ()) if (qw->hasFocus ()) im->reset ();
+}
+gboolean gtk_text_view_im_context_filter_keypress (GtkTextView *, GdkEventKey *) { return FALSE; }
 
 static void scroll_to_offset (GtkTextView *view, int offset, double margin = 0, bool use_align = false, double yalign = 0.5)
 {
@@ -2064,6 +2328,7 @@ static void gtk_text_tag_table_class_init (GtkTextTagTableClass *klass)
   GType t = G_TYPE_FROM_CLASS (klass);
   g_signal_new ("tag-added", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, GTK_TYPE_TEXT_TAG);
   g_signal_new ("tag-removed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, GTK_TYPE_TEXT_TAG);
+  g_signal_new ("tag-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_TEXT_TAG, G_TYPE_BOOLEAN);
 }
 
 static QMap<QString, GtkTextTag *> *table_tags (GtkTextTagTable *t)
@@ -2213,6 +2478,80 @@ static int next_boundary (GtkTextBuffer *b, int off)
   int sep = bl.position () + bl.length () - 1;
   return sep > off ? sep : sep + 1;
 }
+
+/* ======================================================================
+ * Tags as GTK stacks them: the text keeps which tags it has (a marker
+ * property per tag); what Qt shows is composed from those tags by
+ * priority, again whenever a tag changes
+ * ====================================================================== */
+static QTextCharFormat compose (const QTextCharFormat &old, QList<GtkTextTag *> tags)
+{
+  std::sort (tags.begin (), tags.end (), [] (GtkTextTag *x, GtkTextTag *y) { return x->priority < y->priority; });
+  QTextCharFormat f;
+  /* what is not a tag's: images and child anchors in the text */
+  for (int p : { (int) QTextFormat::ObjectType, (int) QTextFormat::ImageName, (int) QTextFormat::ImageWidth,
+                 (int) QTextFormat::ImageHeight, (int) QTextFormat::ObjectIndex, (int) ANCHOR_PROPERTY })
+    if (old.hasProperty (p)) f.setProperty (p, old.property (p));
+  for (GtkTextTag *t : tags) f.merge (tag_fmt (t));
+  return f;
+}
+
+/* the runs in [s, e) composed again, with add / without remove */
+static void restyle (GtkTextBuffer *b, int s, int e, GtkTextTag *add, GtkTextTag *remove)
+{
+  QTextDocument *doc = bdoc (b);
+  e = qMin (e, end_offset (b));
+  for (int p = s; p < e;) {
+    int q = qMin (next_boundary (b, p), e);
+    if (q <= p) q = e;
+    QTextCharFormat old = char_format_at (b, p);
+    QList<GtkTextTag *> tags = tags_at (b, p);
+    if (add && !tags.contains (add)) tags << add;
+    if (remove) tags.removeAll (remove);
+    QTextCharFormat f = compose (old, tags);
+    if (f != old) {
+      QTextCursor c (doc);
+      c.setPosition (p);
+      c.setPosition (q, QTextCursor::KeepAnchor);
+      c.setCharFormat (f);
+    }
+    p = q;
+  }
+}
+
+/* a tag's look changed: compose its runs again, in every buffer, once the
+ * program is done changing it */
+static QSet<GtkTextTag *> changed_tags;
+static void restyle_changed_tags ()
+{
+  QSet<GtkTextTag *> dirty;
+  dirty.swap (changed_tags);
+  if (dirty.isEmpty ()) return;
+  for (GtkTextBuffer *b : live_buffers) {
+    for (int p = 0, e = end_offset (b); p < e;) {
+      int q = qMin (next_boundary (b, p), e);
+      if (q <= p) q = e;
+      QList<GtkTextTag *> tags = tags_at (b, p);
+      bool hit = false;
+      for (GtkTextTag *t : tags) if (dirty.contains (t)) hit = true;
+      if (hit) restyle (b, p, q, nullptr, nullptr);
+      p = q;
+    }
+  }
+  for (GtkTextTag *t : dirty) g_object_unref (t);
+}
+static void tag_changed (GtkTextTag *tag, bool size_changed)
+{
+  if (!changed_tags.contains (tag)) {
+    bool first = changed_tags.isEmpty ();
+    changed_tags.insert (GTK_TEXT_TAG (g_object_ref (tag)));
+    if (first) QTimer::singleShot (0, qApp, [] { restyle_changed_tags (); });
+  }
+  if (tag->table) g_signal_emit_by_name (tag->table, "tag-changed", tag, (gboolean) size_changed);
+}
+extern "C" void gtk_text_tag_changed (GtkTextTag *tag, gboolean size_changed) { tag_changed (tag, size_changed); }
+/* views about to draw or measure see the tags as they are now */
+void gtkqt_text_restyle_now () { restyle_changed_tags (); }
 
 /* an anchor's widgets, one per view (the view's viewport) */
 struct AnchorData {
@@ -2547,7 +2886,12 @@ GType gtk_text_attributes_get_type (void)
 gint gtk_text_tag_get_priority (GtkTextTag *tag) { return tag->priority; }
 
 /* tags with a higher priority win where they overlap: applied again on top */
-void gtk_text_tag_set_priority (GtkTextTag *tag, gint priority) { tag->priority = priority; }
+void gtk_text_tag_set_priority (GtkTextTag *tag, gint priority)
+{
+  if (tag->priority == priority) return;
+  tag->priority = priority;
+  tag_changed (tag, true);
+}
 
 gboolean gtk_text_tag_event (GtkTextTag *tag, GObject *event_object, GdkEvent *event, const GtkTextIter *iter)
 {

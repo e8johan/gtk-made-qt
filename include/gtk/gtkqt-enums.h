@@ -146,6 +146,13 @@ typedef enum {
 } GtkScrollType;
 GType gtk_scroll_type_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_SCROLL_TYPE (gtk_scroll_type_get_type ())
+/* GtkScrollStep (GTK 3 "scroll-child"-style signals: steps, pages, ends ...) */
+typedef enum {
+  GTK_SCROLL_STEPS, GTK_SCROLL_PAGES, GTK_SCROLL_ENDS, GTK_SCROLL_HORIZONTAL_STEPS,
+  GTK_SCROLL_HORIZONTAL_PAGES, GTK_SCROLL_HORIZONTAL_ENDS
+} GtkScrollStep;
+GType gtk_scroll_step_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_SCROLL_STEP (gtk_scroll_step_get_type ())
 
 /* GtkDeleteType ("delete-from-cursor") */
 typedef enum {
