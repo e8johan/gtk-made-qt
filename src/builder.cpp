@@ -343,9 +343,10 @@ static GObject *build_store (GtkBuilder *b, Node *n, GType t)
   return G_OBJECT (m);
 }
 
-static GMenu *build_menu (Node *n);
+static GMenu *build_menu (GtkBuilder *b, Node *n);
+static void register_object (GtkBuilder *b, const QString &id, GObject *o);
 
-static void menu_item_attrs (GMenuItem *item, Node *n)
+static void menu_item_attrs (GtkBuilder *b, GMenuItem *item, Node *n)
 {
   for (Node *a : n->kids) {
     if (a->tag == "attribute") {
@@ -354,32 +355,34 @@ static void menu_item_attrs (GMenuItem *item, Node *n)
                                     : g_variant_parse (G_VARIANT_TYPE (type.constData ()), a->text.toUtf8 ().constData (), nullptr, nullptr, nullptr);
       if (v) g_menu_item_set_attribute_value (item, name.constData (), v);
     } else if (a->tag == "link") {
-      GMenu *sub = build_menu (a);
+      GMenu *sub = build_menu (b, a);
       g_menu_item_set_link (item, a->attr ("name").toUtf8 ().constData (), G_MENU_MODEL (sub));
       g_object_unref (sub);
     }
   }
 }
 
-static GMenu *build_menu (Node *n)
+/* sections, submenus and links with an id are objects of the builder too */
+static GMenu *build_menu (GtkBuilder *b, Node *n)
 {
   GMenu *menu = g_menu_new ();
   for (Node *k : n->kids) {
     if (k->tag == "item") {
       GMenuItem *item = g_menu_item_new (nullptr, nullptr);
-      menu_item_attrs (item, k);
+      menu_item_attrs (b, item, k);
       g_menu_append_item (menu, item);
       g_object_unref (item);
     } else if (k->tag == "section" || k->tag == "submenu") {
-      GMenu *sub = build_menu (k);
+      GMenu *sub = build_menu (b, k);
       GMenuItem *item = k->tag == "section" ? g_menu_item_new_section (nullptr, G_MENU_MODEL (sub))
                                             : g_menu_item_new_submenu (nullptr, G_MENU_MODEL (sub));
-      menu_item_attrs (item, k);   /* label etc. are attributes of the section/submenu node */
+      menu_item_attrs (b, item, k);   /* label etc. are attributes of the section/submenu node */
       g_menu_append_item (menu, item);
       g_object_unref (item);
       g_object_unref (sub);
     }
   }
+  if (n->tag != "menu" && !n->attr ("id").isEmpty ()) register_object (b, n->attr ("id"), G_OBJECT (g_object_ref (menu)));
   return menu;
 }
 
@@ -534,7 +537,7 @@ guint gtk_builder_add_from_string (GtkBuilder *b, const gchar *buffer, gsize len
     if (k->tag == "object" || k->tag == "template") {
       if (!build_object (b, k, nullptr, error)) { ok = false; break; }
     } else if (k->tag == "menu") {
-      GMenu *m = build_menu (k);
+      GMenu *m = build_menu (b, k);
       register_object (b, k->attr ("id"), G_OBJECT (m));   /* keeps the creation reference */
     }
   }

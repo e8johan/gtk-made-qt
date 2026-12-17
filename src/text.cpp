@@ -1901,7 +1901,7 @@ static void view_move_cursor (GtkTextView *v, gint step, gint count, gboolean ex
 }
 
 /* "delete-from-cursor", as GTK's text view does it */
-static void view_delete_from_cursor (GtkTextView *v, gint type, gint count)
+static void view_delete_from_cursor (GtkTextView *v, GtkDeleteType type, gint count)
 {
   auto *e = text_edit (v);
   if (!e || !count || !gtk_text_view_get_editable (v)) return;
@@ -2456,6 +2456,23 @@ void gtk_text_view_get_iter_location (GtkTextView *view, const GtkTextIter *iter
     if (ch != QChar::ParagraphSeparator) w = QFontMetrics (e->font ()).horizontalAdvance (ch);
   }
   *location = { r.x (), r.y (), w, r.height () };
+}
+
+/* the cursor's place (the insert mark's if iter is NULL): a zero-width
+ * rectangle, in buffer coordinates; one direction only, so weak = strong */
+void gtk_text_view_get_cursor_locations (GtkTextView *view, const GtkTextIter *iter, GdkRectangle *strong, GdkRectangle *weak)
+{
+  GtkTextIter it;
+  if (iter) it = *iter;
+  else {
+    GtkTextBuffer *b = view_buffer (view);
+    gtk_text_buffer_get_iter_at_mark (b, &it, gtk_text_buffer_get_insert (b));
+  }
+  GdkRectangle r = { 0, 0, 0, 0 };
+  gtk_text_view_get_iter_location (view, &it, &r);
+  r.width = 0;
+  if (strong) *strong = r;
+  if (weak) *weak = r;
 }
 
 void gtk_text_view_get_iter_at_location (GtkTextView *view, GtkTextIter *iter, gint x, gint y)
@@ -3175,3 +3192,90 @@ gboolean gtk_text_iter_backward_cursor_positions (GtkTextIter *iter, gint count)
 
 } /* extern "C" */
 
+
+/* ---------- gtk_text_buffer_insert_range: text with its tags ---------- */
+extern "C" {
+void gtk_text_buffer_insert_range (GtkTextBuffer *b, GtkTextIter *iter, const GtkTextIter *start, const GtkTextIter *end)
+{
+  GtkTextBuffer *src = gtk_text_iter_get_buffer (start);
+  GtkTextIter s = *start, e = *end;
+  gtk_text_iter_order (&s, &e);
+  /* the pieces between tag toggles, read before anything changes (the
+   * range may be in this very buffer) */
+  struct Piece { gchar *text; GSList *tags; };
+  QList<Piece> pieces;
+  GtkTextIter a = s;
+  while (gtk_text_iter_compare (&a, &e) < 0) {
+    GtkTextIter z = a;
+    if (!gtk_text_iter_forward_to_tag_toggle (&z, nullptr) || gtk_text_iter_compare (&z, &e) > 0) z = e;
+    pieces << Piece { gtk_text_buffer_get_slice (src, &a, &z, TRUE), gtk_text_iter_get_tags (&a) };
+    a = z;
+  }
+  GtkTextTagTable *src_table = gtk_text_buffer_get_tag_table (src), *table = gtk_text_buffer_get_tag_table (b);
+  GtkTextMark *at = gtk_text_buffer_create_mark (b, nullptr, iter, FALSE);
+  for (Piece &p : pieces) {
+    GtkTextIter it;
+    gtk_text_buffer_get_iter_at_mark (b, &it, at);
+    int from = gtk_text_iter_get_offset (&it);
+    gtk_text_buffer_insert (b, &it, p.text, -1);
+    GtkTextIter ps;
+    gtk_text_buffer_get_iter_at_offset (b, &ps, from);
+    for (GSList *l = p.tags; l; l = l->next) {
+      auto *tag = (GtkTextTag *) l->data;
+      if (src_table != table) {
+        gchar *name = nullptr;
+        g_object_get (tag, "name", &name, nullptr);
+        tag = name ? gtk_text_tag_table_lookup (table, name) : nullptr;
+        g_free (name);
+      }
+      if (tag) gtk_text_buffer_apply_tag (b, tag, &ps, &it);
+    }
+    g_free (p.text);
+    g_slist_free (p.tags);
+  }
+  gtk_text_buffer_get_iter_at_mark (b, iter, at);
+  gtk_text_buffer_delete_mark (b, at);
+}
+
+gboolean gtk_text_buffer_insert_range_interactive (GtkTextBuffer *b, GtkTextIter *iter, const GtkTextIter *start, const GtkTextIter *end,
+                                                   gboolean default_editable)
+{
+  if (!gtk_text_iter_can_insert (iter, default_editable)) return FALSE;
+  gtk_text_buffer_insert_range (b, iter, start, end);
+  return TRUE;
+}
+
+/* GTK hands events to their widgets; a key event goes where Qt would send
+ * it, and Alt+mnemonic opens the window's menu (as when it came from the
+ * window system) */
+void gtk_main_do_event (GdkEvent *event)
+{
+  GtkWidget *w = gtk_get_event_widget (event);
+  if (!w) return;
+  if (event->type != GDK_KEY_PRESS && event->type != GDK_KEY_RELEASE) { gtk_widget_event (w, event); return; }
+  QWidget *top = gtkqt_qw (gtk_widget_get_toplevel (w));
+  if (!top) return;
+  const GdkEventKey *k = &event->key;
+  if (event->type == GDK_KEY_PRESS && (k->state & GDK_MOD1_MASK)) {
+    gunichar c = g_unichar_tolower (gdk_keyval_to_unicode (k->keyval));
+    for (QMenuBar *bar : top->findChildren<QMenuBar *> ())
+      if (bar->isVisible ())
+        for (QAction *a : bar->actions ()) {
+          QKeySequence m = QKeySequence::mnemonic (a->text ());
+          if (c && !m.isEmpty () && (m[0].key () == (Qt::Key) QChar (c).toUpper ().unicode ())) {
+            bar->setActiveAction (a);
+            return;
+          }
+        }
+  }
+  QWidget *target = top->focusWidget () ? top->focusWidget () : top;
+  Qt::KeyboardModifiers mods;
+  if (k->state & GDK_SHIFT_MASK) mods |= Qt::ShiftModifier;
+  if (k->state & GDK_CONTROL_MASK) mods |= Qt::ControlModifier;
+  if (k->state & GDK_MOD1_MASK) mods |= Qt::AltModifier;
+  gunichar uc = gdk_keyval_to_unicode (k->keyval);
+  QKeyEvent ev (event->type == GDK_KEY_PRESS ? QEvent::KeyPress : QEvent::KeyRelease, gtkqt_keyval_to_qt_key (k->keyval), mods,
+                uc ? QString (QChar (uc)) : QString ());
+  QApplication::sendEvent (target, &ev);
+}
+}

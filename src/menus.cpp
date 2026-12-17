@@ -336,7 +336,13 @@ void gtk_menu_popup_at_widget (GtkMenu *menu, GtkWidget *widget, int, int, const
 {
   auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu));
   QWidget *w = gtkqt_qw (widget);
-  if (m) m->popup (w ? w->mapToGlobal (QPoint (0, w->height ())) : QCursor::pos ());
+  if (!m) return;
+  m->popup (w ? w->mapToGlobal (QPoint (0, w->height ())) : QCursor::pos ());
+  if (g_object_get_data (G_OBJECT (menu), "gtkqt-select-first")) {
+    g_object_set_data (G_OBJECT (menu), "gtkqt-select-first", nullptr);
+    for (QAction *a : m->actions ())
+      if (!a->isSeparator () && a->isVisible () && a->isEnabled ()) { m->setActiveAction (a); break; }
+  }
 }
 
 void gtk_menu_popdown (GtkMenu *menu) { if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu))) m->hide (); }
@@ -1424,3 +1430,100 @@ static void image_menu_item_use_stock (GtkImageMenuItem *item, gboolean use_stoc
     gtkqt_accel_group_add_action (group, a);
   }
 }
+
+/* ---------- GTK 3 menu odds ---------- */
+static void menu_select_first_now (QMenu *m)
+{
+  for (QAction *a : m->actions ())
+    if (!a->isSeparator () && a->isVisible () && a->isEnabled ()) { m->setActiveAction (a); return; }
+}
+extern "C" {
+/* GDK gravities: where on the rectangle, and which corner of the menu */
+void gtk_menu_popup_at_rect (GtkMenu *menu, GdkWindow *rect_window, const GdkRectangle *rect, GdkGravity rect_anchor,
+                             GdkGravity menu_anchor, const GdkEvent *)
+{
+  auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu));
+  if (!m) return;
+  GtkWidget *w = nullptr;
+  gdk_window_get_user_data (rect_window, (gpointer *) &w);
+  QWidget *qw = w ? gtkqt_qw (w) : nullptr;
+  QRect r = rect ? QRect (rect->x, rect->y, rect->width, rect->height) : QRect ();
+  auto point = [] (const QRect &rc, GdkGravity g) -> QPoint {
+    int x = rc.left (), y = rc.top ();
+    switch (g) {
+    case GDK_GRAVITY_NORTH: case GDK_GRAVITY_CENTER: case GDK_GRAVITY_SOUTH: x = rc.left () + rc.width () / 2; break;
+    case GDK_GRAVITY_NORTH_EAST: case GDK_GRAVITY_EAST: case GDK_GRAVITY_SOUTH_EAST: x = rc.left () + rc.width (); break;
+    default: break;
+    }
+    switch (g) {
+    case GDK_GRAVITY_WEST: case GDK_GRAVITY_CENTER: case GDK_GRAVITY_EAST: y = rc.top () + rc.height () / 2; break;
+    case GDK_GRAVITY_SOUTH_WEST: case GDK_GRAVITY_SOUTH: case GDK_GRAVITY_SOUTH_EAST: y = rc.top () + rc.height (); break;
+    default: break;
+    }
+    return QPoint (x, y);
+  };
+  QPoint at = qw ? qw->mapToGlobal (point (r, rect_anchor)) : QCursor::pos ();
+  QSize sz = m->sizeHint ();
+  at -= point (QRect (QPoint (0, 0), sz), menu_anchor);
+  m->popup (at);
+  if (g_object_get_data (G_OBJECT (menu), "gtkqt-select-first")) {
+    g_object_set_data (G_OBJECT (menu), "gtkqt-select-first", nullptr);
+    menu_select_first_now (m);
+  }
+}
+void gtk_menu_set_reserve_toggle_size (GtkMenu *menu, gboolean reserve)
+{
+  g_object_set_data (G_OBJECT (menu), "gtkqt-no-toggle-size", GINT_TO_POINTER (!reserve));
+}
+gboolean gtk_menu_get_reserve_toggle_size (GtkMenu *menu) { return !g_object_get_data (G_OBJECT (menu), "gtkqt-no-toggle-size"); }
+void gtk_menu_set_screen (GtkMenu *, GdkScreen *) {}
+/* a shown menu selects now; one about to pop up, when it does */
+void gtk_menu_shell_select_first (GtkMenuShell *shell, gboolean)
+{
+  auto *m = gtkqt_q<QMenu> (GTK_WIDGET (shell));
+  if (m && m->isVisible ()) menu_select_first_now (m);
+  else g_object_set_data (G_OBJECT (shell), "gtkqt-select-first", GINT_TO_POINTER (1));
+}
+void gtk_menu_shell_deselect (GtkMenuShell *shell)
+{
+  if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (shell))) m->setActiveAction (nullptr);
+}
+
+void gtk_tool_button_set_use_underline (GtkToolButton *button, gboolean use_underline)
+{
+  g_object_set_data (G_OBJECT (button), "gtkqt-use-underline", GINT_TO_POINTER (use_underline ? 1 : 0));
+  if (auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button))) {
+    /* without underlines, a "_" is a character of the label */
+    QString t = b->text ();
+    if (!use_underline && t.contains ('&')) b->setText (t.replace ('&', QStringLiteral ("&&")));
+  }
+}
+gboolean gtk_tool_button_get_use_underline (GtkToolButton *button)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "gtkqt-use-underline")) != 0;
+}
+/* the menu item standing for the tool item in the toolbar's overflow menu */
+void gtk_tool_item_set_proxy_menu_item (GtkToolItem *item, const gchar *id, GtkWidget *menu_item)
+{
+  if (menu_item) g_object_ref_sink (menu_item);
+  g_object_set_data_full (G_OBJECT (item), "gtkqt-proxy-menu-item", menu_item, menu_item ? g_object_unref : nullptr);
+  g_object_set_data_full (G_OBJECT (item), "gtkqt-proxy-menu-id", g_strdup (id), g_free);
+}
+GtkWidget *gtk_tool_item_get_proxy_menu_item (GtkToolItem *item, const gchar *id)
+{
+  if (g_strcmp0 ((const char *) g_object_get_data (G_OBJECT (item), "gtkqt-proxy-menu-id"), id)) return nullptr;
+  return (GtkWidget *) g_object_get_data (G_OBJECT (item), "gtkqt-proxy-menu-item");
+}
+GtkWidget *gtk_tool_item_retrieve_proxy_menu_item (GtkToolItem *item)
+{
+  return (GtkWidget *) g_object_get_data (G_OBJECT (item), "gtkqt-proxy-menu-item");
+}
+/* without a line it takes no room, unless expanded: a spacer */
+void gtk_separator_tool_item_set_draw (GtkSeparatorToolItem *item, gboolean draw)
+{
+  g_object_set_data (G_OBJECT (item), "gtkqt-no-draw", GINT_TO_POINTER (!draw));
+  if (auto *f = gtkqt_q<QFrame> (GTK_WIDGET (item))) f->setFrameShape (draw ? QFrame::VLine : QFrame::NoFrame);
+}
+gboolean gtk_separator_tool_item_get_draw (GtkSeparatorToolItem *item) { return !g_object_get_data (G_OBJECT (item), "gtkqt-no-draw"); }
+}
+

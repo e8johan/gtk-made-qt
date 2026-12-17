@@ -139,6 +139,41 @@ gdouble gtk_page_setup_get_paper_width (GtkPageSetup *setup, GtkUnit unit);
 gdouble gtk_page_setup_get_paper_height (GtkPageSetup *setup, GtkUnit unit);
 gdouble gtk_page_setup_get_page_width (GtkPageSetup *setup, GtkUnit unit);
 gdouble gtk_page_setup_get_page_height (GtkPageSetup *setup, GtkUnit unit);
+/* paper sizes by GTK's (PWG) names */
+#define GTK_PAPER_NAME_A3 "iso_a3"
+#define GTK_PAPER_NAME_A4 "iso_a4"
+#define GTK_PAPER_NAME_A5 "iso_a5"
+#define GTK_PAPER_NAME_B5 "iso_b5"
+#define GTK_PAPER_NAME_LETTER "na_letter"
+#define GTK_PAPER_NAME_EXECUTIVE "na_executive"
+#define GTK_PAPER_NAME_LEGAL "na_legal"
+#define GTK_TYPE_PAPER_SIZE (gtk_paper_size_get_type ())
+GType         gtk_paper_size_get_type (void) G_GNUC_CONST;
+GtkPaperSize *gtk_paper_size_new (const gchar *name);
+GtkPaperSize *gtk_paper_size_new_custom (const gchar *name, const gchar *display_name, gdouble width, gdouble height, GtkUnit unit);
+GtkPaperSize *gtk_paper_size_copy (GtkPaperSize *other);
+void          gtk_paper_size_free (GtkPaperSize *size);
+gboolean      gtk_paper_size_is_equal (GtkPaperSize *size1, GtkPaperSize *size2);
+gboolean      gtk_paper_size_is_custom (GtkPaperSize *size);
+const gchar  *gtk_paper_size_get_name (GtkPaperSize *size);
+const gchar  *gtk_paper_size_get_display_name (GtkPaperSize *size);
+const gchar  *gtk_paper_size_get_ppd_name (GtkPaperSize *size);
+gdouble       gtk_paper_size_get_width (GtkPaperSize *size, GtkUnit unit);
+gdouble       gtk_paper_size_get_height (GtkPaperSize *size, GtkUnit unit);
+void          gtk_paper_size_set_size (GtkPaperSize *size, gdouble width, gdouble height, GtkUnit unit);
+const gchar  *gtk_paper_size_get_default (void);
+gdouble       gtk_paper_size_get_default_top_margin (GtkPaperSize *size, GtkUnit unit);
+gdouble       gtk_paper_size_get_default_bottom_margin (GtkPaperSize *size, GtkUnit unit);
+gdouble       gtk_paper_size_get_default_left_margin (GtkPaperSize *size, GtkUnit unit);
+gdouble       gtk_paper_size_get_default_right_margin (GtkPaperSize *size, GtkUnit unit);
+GList        *gtk_paper_size_get_paper_sizes (gboolean include_custom);
+void          gtk_page_setup_set_paper_size (GtkPageSetup *setup, GtkPaperSize *size);
+void          gtk_page_setup_set_paper_size_and_default_margins (GtkPageSetup *setup, GtkPaperSize *size);
+GtkPaperSize *gtk_page_setup_get_paper_size (GtkPageSetup *setup);
+GtkPageOrientation gtk_print_settings_get_orientation (GtkPrintSettings *settings);
+void          gtk_print_settings_set_orientation (GtkPrintSettings *settings, GtkPageOrientation orientation);
+GtkPaperSize *gtk_print_settings_get_paper_size (GtkPrintSettings *settings);
+void          gtk_print_settings_set_paper_size (GtkPrintSettings *settings, GtkPaperSize *paper_size);
 GtkPageSetup *gtk_print_run_page_setup_dialog (GtkWindow *parent, GtkPageSetup *page_setup, GtkPrintSettings *settings);
 
 G_END_DECLS

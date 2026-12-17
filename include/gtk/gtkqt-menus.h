@@ -56,6 +56,13 @@ void       gtk_menu_popup (GtkMenu *menu, GtkWidget *parent_menu_shell, GtkWidge
                            GtkMenuPositionFunc func, gpointer data, guint button, guint32 activate_time);
 void       gtk_menu_popup_at_pointer (GtkMenu *menu, const GdkEvent *trigger_event);
 void       gtk_menu_popup_at_widget (GtkMenu *menu, GtkWidget *widget, int widget_anchor, int menu_anchor, const GdkEvent *trigger_event);
+void       gtk_menu_popup_at_rect (GtkMenu *menu, GdkWindow *rect_window, const GdkRectangle *rect, GdkGravity rect_anchor,
+                                   GdkGravity menu_anchor, const GdkEvent *trigger_event);
+void       gtk_menu_set_reserve_toggle_size (GtkMenu *menu, gboolean reserve_toggle_size);
+gboolean   gtk_menu_get_reserve_toggle_size (GtkMenu *menu);
+void       gtk_menu_set_screen (GtkMenu *menu, GdkScreen *screen);
+void       gtk_menu_shell_select_first (GtkMenuShell *menu_shell, gboolean search_sensitive);
+void       gtk_menu_shell_deselect (GtkMenuShell *menu_shell);
 void       gtk_menu_popdown (GtkMenu *menu);
 void       gtk_menu_attach_to_widget (GtkMenu *menu, GtkWidget *attach_widget, gpointer detacher);
 void       gtk_menu_detach (GtkMenu *menu);
@@ -196,6 +203,10 @@ GTKQT_SIMPLE_TYPE (GtkRadioToolButton, GtkToggleToolButton)
 #define GTK_TOGGLE_TOOL_BUTTON(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TOGGLE_TOOL_BUTTON, GtkToggleToolButton))
 #define GTK_IS_TOGGLE_TOOL_BUTTON(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TOGGLE_TOOL_BUTTON))
 #define GTK_TYPE_SEPARATOR_TOOL_ITEM (gtk_separator_tool_item_get_type ())
+#define GTK_SEPARATOR_TOOL_ITEM(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SEPARATOR_TOOL_ITEM, GtkSeparatorToolItem))
+#define GTK_IS_SEPARATOR_TOOL_ITEM(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_SEPARATOR_TOOL_ITEM))
+void     gtk_separator_tool_item_set_draw (GtkSeparatorToolItem *item, gboolean draw);
+gboolean gtk_separator_tool_item_get_draw (GtkSeparatorToolItem *item);
 GType        gtk_toolbar_get_type (void) G_GNUC_CONST;
 GType        gtk_tool_item_get_type (void) G_GNUC_CONST;
 GType        gtk_tool_button_get_type (void) G_GNUC_CONST;
@@ -236,6 +247,11 @@ GtkToolItem *gtk_tool_button_new (GtkWidget *icon_widget, const gchar *label);
 GtkToolItem *gtk_tool_button_new_from_stock (const gchar *stock_id);
 void         gtk_tool_button_set_icon_name (GtkToolButton *button, const gchar *icon_name);
 void         gtk_tool_button_set_label (GtkToolButton *button, const gchar *label);
+void         gtk_tool_button_set_use_underline (GtkToolButton *button, gboolean use_underline);
+gboolean     gtk_tool_button_get_use_underline (GtkToolButton *button);
+void         gtk_tool_item_set_proxy_menu_item (GtkToolItem *tool_item, const gchar *menu_item_id, GtkWidget *menu_item);
+GtkWidget   *gtk_tool_item_get_proxy_menu_item (GtkToolItem *tool_item, const gchar *menu_item_id);
+GtkWidget   *gtk_tool_item_retrieve_proxy_menu_item (GtkToolItem *tool_item);
 GtkToolItem *gtk_toggle_tool_button_new (void);
 GtkToolItem *gtk_toggle_tool_button_new_from_stock (const gchar *stock_id);
 void         gtk_toggle_tool_button_set_active (GtkToggleToolButton *button, gboolean is_active);

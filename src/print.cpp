@@ -36,11 +36,18 @@ static double from_mm (double mm, GtkUnit unit)
 }
 
 /* ---------- GtkPageSetup ---------- */
+static const char *default_paper_name ()
+{
+  return QLocale::system ().measurementSystem () == QLocale::ImperialUSSystem ? "na_letter" : "iso_a4";
+}
+
 struct _GtkPageSetup {
   GObject parent_instance;
   double top, bottom, left, right;     /* mm */
   double paper_w, paper_h;             /* mm, portrait */
   GtkPageOrientation orientation;
+  gchar *paper_name;                   /* PWG name ("iso_a4"), or null: custom */
+  GtkPaperSize *paper;                 /* gtk_page_setup_get_paper_size's, made on demand */
 };
 typedef struct { GObjectClass parent_class; } GtkPageSetupClass;
 G_DEFINE_TYPE (GtkPageSetup, gtk_page_setup, G_TYPE_OBJECT)
@@ -51,8 +58,38 @@ static void gtk_page_setup_init (GtkPageSetup *s)
   s->paper_w = mm.width ();
   s->paper_h = mm.height ();
   s->top = s->bottom = s->left = s->right = 6.35;   /* GTK's default (1/4 inch) */
+  s->paper_name = g_strdup (default_paper_name ());
 }
-static void gtk_page_setup_class_init (GtkPageSetupClass *) {}
+/* ---------- GtkPaperSize: GTK's (PWG) names and sizes ---------- */
+struct _GtkPaperSize { gchar *name, *display_name, *ppd_name; double width, height; gboolean custom; };
+static const struct { const char *name, *display; double w, h; } paper_names[] = {
+  { "iso_a0", "A0", 841, 1189 }, { "iso_a1", "A1", 594, 841 }, { "iso_a2", "A2", 420, 594 }, { "iso_a3", "A3", 297, 420 },
+  { "iso_a4", "A4", 210, 297 }, { "iso_a5", "A5", 148, 210 }, { "iso_a6", "A6", 105, 148 }, { "iso_b4", "B4", 250, 353 },
+  { "iso_b5", "B5", 176, 250 }, { "jis_b4", "JB4", 257, 364 }, { "jis_b5", "JB5", 182, 257 },
+  { "na_letter", "US Letter", 215.9, 279.4 }, { "na_legal", "US Legal", 215.9, 355.6 },
+  { "na_executive", "Executive", 184.15, 266.7 }, { "na_ledger", "Tabloid", 279.4, 431.8 },
+  { "iso_c5", "C5", 162, 229 }, { "iso_dl", "DL Envelope", 110, 220 }, { "na_number-10", "#10 Envelope", 104.775, 241.3 },
+};
+static GtkPaperSize *paper_new (const char *name, const char *display, double w, double h, bool custom)
+{
+  auto *p = g_new0 (GtkPaperSize, 1);
+  p->name = g_strdup (name);
+  p->display_name = g_strdup (display ? display : name);
+  p->width = w;
+  p->height = h;
+  p->custom = custom;
+  return p;
+}
+
+static void gtk_page_setup_class_init (GtkPageSetupClass *k)
+{
+  G_OBJECT_CLASS (k)->finalize = [] (GObject *o) {
+    auto *s = (GtkPageSetup *) o;
+    g_free (s->paper_name);
+    if (s->paper) gtk_paper_size_free (s->paper);
+    G_OBJECT_CLASS (gtk_page_setup_parent_class)->finalize (o);
+  };
+}
 
 /* ---------- GtkPrintSettings ---------- */
 struct _GtkPrintSettings { GObject parent_instance; QHash<QByteArray, QByteArray> *values; };
@@ -244,6 +281,8 @@ GtkPageSetup *gtk_page_setup_copy (GtkPageSetup *o)
   GtkPageSetup *s = gtk_page_setup_new ();
   s->top = o->top; s->bottom = o->bottom; s->left = o->left; s->right = o->right;
   s->paper_w = o->paper_w; s->paper_h = o->paper_h; s->orientation = o->orientation;
+  g_free (s->paper_name);
+  s->paper_name = g_strdup (o->paper_name);
   return s;
 }
 void gtk_page_setup_set_orientation (GtkPageSetup *s, GtkPageOrientation o) { s->orientation = o; }
@@ -268,6 +307,125 @@ gdouble gtk_page_setup_get_page_height (GtkPageSetup *s, GtkUnit u)
   return from_mm ((setup_landscape (s) ? s->paper_w : s->paper_h) - s->top - s->bottom, u);
 }
 
+/* ---------- paper sizes ---------- */
+GtkPaperSize *gtk_paper_size_new (const gchar *name)
+{
+  if (!name) name = default_paper_name ();
+  for (const auto &n : paper_names)
+    if (!strcmp (n.name, name)) return paper_new (n.name, n.display, n.w, n.h, false);
+  /* "custom_WxHmm" / "WxHin" style names */
+  double w = 0, h = 0;
+  char unit[4] = "";
+  const char *dims = strrchr (name, '_');
+  if (sscanf (dims ? dims + 1 : name, "%lfx%lf%3s", &w, &h, unit) >= 2 && w > 0 && h > 0) {
+    if (!strcmp (unit, "in")) { w *= 25.4; h *= 25.4; }
+    return paper_new (name, name, w, h, true);
+  }
+  return gtk_paper_size_new (default_paper_name ());
+}
+GtkPaperSize *gtk_paper_size_new_custom (const gchar *name, const gchar *display_name, gdouble width, gdouble height, GtkUnit unit)
+{
+  return paper_new (name, display_name, to_mm (width, unit), to_mm (height, unit), true);
+}
+GtkPaperSize *gtk_paper_size_copy (GtkPaperSize *o)
+{
+  GtkPaperSize *p = paper_new (o->name, o->display_name, o->width, o->height, o->custom);
+  p->ppd_name = g_strdup (o->ppd_name);
+  return p;
+}
+void gtk_paper_size_free (GtkPaperSize *p)
+{
+  if (!p) return;
+  g_free (p->name);
+  g_free (p->display_name);
+  g_free (p->ppd_name);
+  g_free (p);
+}
+G_DEFINE_BOXED_TYPE (GtkPaperSize, gtk_paper_size, gtk_paper_size_copy, gtk_paper_size_free)
+gboolean gtk_paper_size_is_equal (GtkPaperSize *a, GtkPaperSize *b) { return !g_strcmp0 (a->name, b->name); }
+gboolean gtk_paper_size_is_custom (GtkPaperSize *p) { return p->custom; }
+const gchar *gtk_paper_size_get_name (GtkPaperSize *p) { return p->name; }
+const gchar *gtk_paper_size_get_display_name (GtkPaperSize *p) { return p->display_name; }
+const gchar *gtk_paper_size_get_ppd_name (GtkPaperSize *p) { return p->ppd_name; }
+gdouble gtk_paper_size_get_width (GtkPaperSize *p, GtkUnit u) { return from_mm (p->width, u); }
+gdouble gtk_paper_size_get_height (GtkPaperSize *p, GtkUnit u) { return from_mm (p->height, u); }
+void gtk_paper_size_set_size (GtkPaperSize *p, gdouble w, gdouble h, GtkUnit u) { p->width = to_mm (w, u); p->height = to_mm (h, u); }
+const gchar *gtk_paper_size_get_default (void) { return default_paper_name (); }
+gdouble gtk_paper_size_get_default_top_margin (GtkPaperSize *, GtkUnit u) { return from_mm (6.35, u); }
+gdouble gtk_paper_size_get_default_bottom_margin (GtkPaperSize *, GtkUnit u) { return from_mm (14.2, u); }
+gdouble gtk_paper_size_get_default_left_margin (GtkPaperSize *, GtkUnit u) { return from_mm (6.35, u); }
+gdouble gtk_paper_size_get_default_right_margin (GtkPaperSize *, GtkUnit u) { return from_mm (6.35, u); }
+GList *gtk_paper_size_get_paper_sizes (gboolean)
+{
+  GList *l = nullptr;
+  for (const auto &n : paper_names) l = g_list_prepend (l, paper_new (n.name, n.display, n.w, n.h, false));
+  return g_list_reverse (l);
+}
+
+/* the setup keeps the size; the margins stay as they are, as in GTK */
+void gtk_page_setup_set_paper_size (GtkPageSetup *s, GtkPaperSize *p)
+{
+  s->paper_w = p->width;
+  s->paper_h = p->height;
+  g_free (s->paper_name);
+  s->paper_name = p->custom ? nullptr : g_strdup (p->name);
+  if (s->paper) { gtk_paper_size_free (s->paper); s->paper = nullptr; }
+}
+void gtk_page_setup_set_paper_size_and_default_margins (GtkPageSetup *s, GtkPaperSize *p)
+{
+  gtk_page_setup_set_paper_size (s, p);
+  s->top = s->left = s->right = 6.35;
+  s->bottom = 14.2;
+}
+GtkPaperSize *gtk_page_setup_get_paper_size (GtkPageSetup *s)
+{
+  if (s->paper) gtk_paper_size_free (s->paper);
+  if (s->paper_name) {
+    s->paper = gtk_paper_size_new (s->paper_name);
+    s->paper->width = s->paper_w;
+    s->paper->height = s->paper_h;
+  } else {
+    gchar *name = g_strdup_printf ("custom_%gx%gmm", s->paper_w, s->paper_h);
+    s->paper = paper_new (name, name, s->paper_w, s->paper_h, true);
+    g_free (name);
+  }
+  return s->paper;
+}
+
+/* print settings carry them as GTK's keys do */
+static const char *orientation_names[] = { "portrait", "landscape", "reverse_portrait", "reverse_landscape" };
+GtkPageOrientation gtk_print_settings_get_orientation (GtkPrintSettings *s)
+{
+  const gchar *v = gtk_print_settings_get (s, "orientation");
+  for (int i = 0; v && i < 4; i++)
+    if (!strcmp (v, orientation_names[i])) return (GtkPageOrientation) i;
+  return GTK_PAGE_ORIENTATION_PORTRAIT;
+}
+void gtk_print_settings_set_orientation (GtkPrintSettings *s, GtkPageOrientation o) { gtk_print_settings_set (s, "orientation", orientation_names[o & 3]); }
+GtkPaperSize *gtk_print_settings_get_paper_size (GtkPrintSettings *s)
+{
+  const gchar *name = gtk_print_settings_get (s, "paper-format");
+  if (!name) return nullptr;
+  GtkPaperSize *p = gtk_paper_size_new (name);
+  if (gtk_print_settings_has_key (s, "paper-width") && gtk_print_settings_has_key (s, "paper-height")) {
+    p->width = gtk_print_settings_get_double (s, "paper-width");
+    p->height = gtk_print_settings_get_double (s, "paper-height");
+  }
+  return p;
+}
+void gtk_print_settings_set_paper_size (GtkPrintSettings *s, GtkPaperSize *p)
+{
+  if (!p) {
+    gtk_print_settings_unset (s, "paper-format");
+    gtk_print_settings_unset (s, "paper-width");
+    gtk_print_settings_unset (s, "paper-height");
+    return;
+  }
+  gtk_print_settings_set (s, "paper-format", p->name);
+  gtk_print_settings_set_double (s, "paper-width", p->width);
+  gtk_print_settings_set_double (s, "paper-height", p->height);
+}
+
 GtkPageSetup *gtk_print_run_page_setup_dialog (GtkWindow *parent, GtkPageSetup *page_setup, GtkPrintSettings *)
 {
   gtkqt_ensure_app ();
@@ -281,6 +439,10 @@ GtkPageSetup *gtk_print_run_page_setup_dialog (GtkWindow *parent, GtkPageSetup *
     QPageLayout l = printer.pageLayout ();
     QSizeF mm = l.pageSize ().size (QPageSize::Millimeter);
     s->paper_w = mm.width (); s->paper_h = mm.height ();
+    g_free (s->paper_name);
+    s->paper_name = nullptr;
+    for (const auto &n : paper_names)
+      if (qAbs (n.w - s->paper_w) < 1 && qAbs (n.h - s->paper_h) < 1) s->paper_name = g_strdup (n.name);
     s->orientation = l.orientation () == QPageLayout::Landscape ? GTK_PAGE_ORIENTATION_LANDSCAPE : GTK_PAGE_ORIENTATION_PORTRAIT;
     QMarginsF m = l.margins (QPageLayout::Millimeter);
     s->left = m.left (); s->top = m.top (); s->right = m.right (); s->bottom = m.bottom ();
@@ -569,6 +731,11 @@ GtkPageSetup *gtk_page_setup_new_from_file (const gchar *file_name, GError **err
   num ("Page Setup", "MarginRight", s->right);
   num ("Paper Size", "Width", s->paper_w);
   num ("Paper Size", "Height", s->paper_h);
+  if (gchar *name = g_key_file_get_string (k, "Paper Size", "Name", nullptr)) {
+    g_free (s->paper_name);
+    s->paper_name = g_str_has_prefix (name, "custom") ? nullptr : name;
+    if (!s->paper_name) g_free (name);
+  }
   gchar *o = g_key_file_get_string (k, "Page Setup", "Orientation", nullptr);
   if (o) {
     s->orientation = !strcmp (o, "landscape") ? GTK_PAGE_ORIENTATION_LANDSCAPE : !strcmp (o, "reverse_portrait") ? GTK_PAGE_ORIENTATION_REVERSE_PORTRAIT
@@ -585,6 +752,11 @@ gboolean gtk_page_setup_to_file (GtkPageSetup *s, const gchar *file_name, GError
   g_key_file_load_from_file (k, file_name, G_KEY_FILE_KEEP_COMMENTS, nullptr);
   g_key_file_set_double (k, "Paper Size", "Width", s->paper_w);
   g_key_file_set_double (k, "Paper Size", "Height", s->paper_h);
+  {
+    GtkPaperSize *p = gtk_page_setup_get_paper_size (s);
+    g_key_file_set_string (k, "Paper Size", "Name", p->name);
+    g_key_file_set_string (k, "Paper Size", "DisplayName", p->display_name);
+  }
   g_key_file_set_double (k, "Page Setup", "MarginTop", s->top);
   g_key_file_set_double (k, "Page Setup", "MarginBottom", s->bottom);
   g_key_file_set_double (k, "Page Setup", "MarginLeft", s->left);

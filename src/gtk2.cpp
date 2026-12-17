@@ -3653,6 +3653,26 @@ gboolean gtk_font_selection_dialog_set_font_name (GtkFontSelectionDialog *d, con
 }
 
 void gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *, const gchar *) {}
+} /* extern "C" */
+
+/* GtkFontChooserDialog: the same Qt font dialog */
+typedef struct { GtkFontSelectionDialog parent_instance; } GtkFontChooserDialog;
+typedef struct { GtkFontSelectionDialogClass parent_class; } GtkFontChooserDialogClass;
+G_DEFINE_TYPE (GtkFontChooserDialog, gtk_font_chooser_dialog, GTK_TYPE_FONT_SELECTION_DIALOG)
+static void gtk_font_chooser_dialog_init (GtkFontChooserDialog *) {}
+static void gtk_font_chooser_dialog_class_init (GtkFontChooserDialogClass *) {}
+
+extern "C" {
+GtkWidget *gtk_font_chooser_dialog_new (const gchar *title, GtkWindow *parent)
+{
+  GtkWidget *w = (GtkWidget *) g_object_new (gtk_font_chooser_dialog_get_type (), nullptr);
+  if (title) gtk_window_set_title (GTK_WINDOW (w), title);
+  if (parent) gtk_window_set_transient_for (GTK_WINDOW (w), parent);
+  auto *d = GTK_FONT_SELECTION_DIALOG (w);
+  d->main_vbox = GTK_DIALOG (w)->vbox;
+  d->action_area = GTK_DIALOG (w)->action_area;
+  return w;
+}
 
 /* ======================================================================
  * Misc
@@ -3714,6 +3734,17 @@ static GtkAdjustment *scroll_adjustment (GtkScrolledWindow *sw, bool vertical)
 extern "C" {
 GtkAdjustment *gtk_scrolled_window_get_hadjustment (GtkScrolledWindow *sw) { return scroll_adjustment (sw, false); }
 GtkAdjustment *gtk_scrolled_window_get_vadjustment (GtkScrolledWindow *sw) { return scroll_adjustment (sw, true); }
+/* a given adjustment: a child that scrolls itself takes it; NULL keeps
+ * the window's own (GTK would make a fresh one) */
+static void set_scroll_adjustment (GtkScrolledWindow *sw, GtkAdjustment *adj, bool vertical)
+{
+  if (!adj) return;
+  GtkWidget *child = GTK_BIN (sw)->child;
+  const char *prop = vertical ? "vadjustment" : "hadjustment";
+  if (child && g_object_class_find_property (G_OBJECT_GET_CLASS (child), prop)) g_object_set (child, prop, adj, nullptr);
+}
+void gtk_scrolled_window_set_hadjustment (GtkScrolledWindow *sw, GtkAdjustment *adj) { set_scroll_adjustment (sw, adj, false); }
+void gtk_scrolled_window_set_vadjustment (GtkScrolledWindow *sw, GtkAdjustment *adj) { set_scroll_adjustment (sw, adj, true); }
 }
 
 /* ---------- GtkScrollable: the widgets that scroll themselves ---------- */

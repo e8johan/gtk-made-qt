@@ -29,7 +29,10 @@ GtkWindow      *gtk_application_get_window_by_id (GtkApplication *application, g
 void            gtk_application_set_menubar (GtkApplication *application, GMenuModel *menubar);
 GMenuModel     *gtk_application_get_menubar (GtkApplication *application);
 void            gtk_application_set_app_menu (GtkApplication *application, GMenuModel *app_menu);
-GMenuModel     *gtk_application_get_menu_by_id (GtkApplication *application, const gchar *id);
+GMenu          *gtk_application_get_menu_by_id (GtkApplication *application, const gchar *id);   /* from gtk/menus.ui */
+gchar         **gtk_application_get_accels_for_action (GtkApplication *application, const gchar *detailed_action_name);
+gchar         **gtk_application_get_actions_for_accel (GtkApplication *application, const gchar *accel);
+gchar         **gtk_application_list_action_descriptions (GtkApplication *application);
 void            gtk_application_set_accels_for_action (GtkApplication *application, const gchar *detailed_action_name,
                                                        const gchar * const *accels);
 void            gtk_application_add_accelerator (GtkApplication *application, const gchar *accelerator,

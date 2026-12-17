@@ -18,6 +18,7 @@
 class GtkQtLabel : public QLabel {
 public:
   Qt::TextElideMode elide = Qt::ElideNone;
+  QString accel;        /* GtkAccelLabel: the accelerator, drawn at the right */
   double angle = 0;     /* degrees, counter-clockwise (gtk_label_set_angle) */
   /* the size of the text turned by angle */
   QSize rotated (QSize s) const
@@ -27,10 +28,12 @@ public:
     t.rotate (-angle);
     return t.mapRect (QRectF (0, 0, s.width (), s.height ())).toAlignedRect ().size ();
   }
+  int accel_width () const { return accel.isEmpty () ? 0 : fontMetrics ().horizontalAdvance (accel) + fontMetrics ().averageCharWidth () * 3; }
   QSize sizeHint () const override
   {
     if (angle == 0 && wordWrap ()) return wrap_natural ();
-    return rotated (QLabel::sizeHint ());
+    QSize s = rotated (QLabel::sizeHint ());
+    return QSize (s.width () + accel_width (), s.height ());
   }
   /* GTK 3: a wrapping label would like its text on one line (per
    * paragraph) and wraps only when it gets less room */
@@ -67,6 +70,16 @@ protected:
   void paintEvent (QPaintEvent *e) override
   {
     if (angle != 0) { paint_rotated (); return; }
+    if (!accel.isEmpty ()) {
+      QPainter p (this);
+      QRect r = contentsRect ();
+      QRect tr = r.adjusted (0, 0, -accel_width (), 0);
+      style ()->drawItemText (&p, tr, (alignment () & ~Qt::AlignHorizontal_Mask) | Qt::AlignLeft, palette (), isEnabled (), text (), foregroundRole ());
+      QPalette pal = palette ();
+      pal.setColor (QPalette::WindowText, pal.color (QPalette::Disabled, QPalette::WindowText));
+      style ()->drawItemText (&p, r, Qt::AlignRight | Qt::AlignVCenter, pal, isEnabled (), accel, QPalette::WindowText);
+      return;
+    }
     if (elide == Qt::ElideNone || textFormat () == Qt::RichText || wordWrap ()) { QLabel::paintEvent (e); return; }
     QPainter p (this);
     QRect r = contentsRect ();
@@ -2824,5 +2837,80 @@ gsize gtk_entry_buffer_get_bytes (GtkEntryBuffer *buffer)
 {
   const char *t = gtk_entry_buffer_get_text (buffer);
   return t ? strlen (t) : 0;
+}
+}
+
+/* ======================================================================
+ * GtkAccelLabel: a label showing an accelerator at its right, dimmed
+ * ====================================================================== */
+struct _GtkAccelLabel { GtkLabel parent_instance; guint key; GdkModifierType mods; GClosure *closure; GtkWidget *accel_widget; };
+G_DEFINE_TYPE (GtkAccelLabel, gtk_accel_label, GTK_TYPE_LABEL)
+static void gtk_accel_label_init (GtkAccelLabel *) {}
+static void accel_label_show (GtkAccelLabel *l)
+{
+  if (auto *ql = dynamic_cast<GtkQtLabel *> (gtkqt_qw (GTK_WIDGET (l)))) {
+    QString a;
+    if (l->key) {
+      gchar *s = gtk_accelerator_get_label (l->key, l->mods);
+      a = gtkqt_str (s);
+      g_free (s);
+    } else if (l->accel_widget && GTK_IS_MENU_ITEM (l->accel_widget)) {
+      if (auto *act = gtkqt_q<QAction> (l->accel_widget)) a = act->shortcut ().toString (QKeySequence::NativeText);
+    }
+    ql->accel = a;
+    ql->updateGeometry ();
+    ql->update ();
+  }
+}
+static void gtk_accel_label_class_init (GtkAccelLabelClass *klass)
+{
+  gtkqt_prop (klass, g_param_spec_object ("accel-widget", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
+              [] (GObject *o, const GValue *v) { gtk_accel_label_set_accel_widget (GTK_ACCEL_LABEL (o), (GtkWidget *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, GTK_ACCEL_LABEL (o)->accel_widget); });
+}
+extern "C" {
+GtkWidget *gtk_accel_label_new (const gchar *string)
+{
+  GtkWidget *w = (GtkWidget *) g_object_new (GTK_TYPE_ACCEL_LABEL, nullptr);
+  gtk_label_set_text (GTK_LABEL (w), string);
+  gtk_label_set_xalign (GTK_LABEL (w), 0.0);
+  return w;
+}
+void gtk_accel_label_set_accel (GtkAccelLabel *l, guint key, GdkModifierType mods)
+{
+  l->key = key;
+  l->mods = mods;
+  accel_label_show (l);
+}
+void gtk_accel_label_get_accel (GtkAccelLabel *l, guint *key, GdkModifierType *mods)
+{
+  if (key) *key = l->key;
+  if (mods) *mods = l->mods;
+}
+void gtk_accel_label_set_accel_widget (GtkAccelLabel *l, GtkWidget *w)
+{
+  l->accel_widget = w;
+  accel_label_show (l);
+}
+GtkWidget *gtk_accel_label_get_accel_widget (GtkAccelLabel *l) { return l->accel_widget; }
+void gtk_accel_label_set_accel_closure (GtkAccelLabel *l, GClosure *closure) { l->closure = closure; accel_label_show (l); }
+guint gtk_accel_label_get_accel_width (GtkAccelLabel *l)
+{
+  auto *ql = dynamic_cast<GtkQtLabel *> (gtkqt_qw (GTK_WIDGET (l)));
+  return ql ? ql->accel_width () : 0;
+}
+gboolean gtk_accel_label_refetch (GtkAccelLabel *l) { accel_label_show (l); return FALSE; }
+
+GtkWidget *gtk_button_get_image (GtkButton *button) { return (GtkWidget *) g_object_get_data (G_OBJECT (button), "gtkqt-image"); }
+
+/* the cursor goes where it was; the text is not selected */
+void gtk_entry_grab_focus_without_selecting (GtkEntry *entry)
+{
+  auto *le = gtkqt_inner<QLineEdit> (GTK_WIDGET (entry));
+  if (!le) { gtk_widget_grab_focus (GTK_WIDGET (entry)); return; }
+  int pos = le->cursorPosition ();
+  le->setFocus (Qt::OtherFocusReason);
+  le->deselect ();
+  le->setCursorPosition (pos);
 }
 }

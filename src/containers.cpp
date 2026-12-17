@@ -577,6 +577,9 @@ void gtk_window_set_child (GtkWindow *window, GtkWidget *child)
 
 GtkWidget *gtk_window_get_child (GtkWindow *window) { return GTK_BIN (window)->child; }
 
+GtkWidget *gtk_window_get_titlebar (GtkWindow *window) { return window_data (window)->titlebar; }
+GdkScreen *gtk_window_get_screen (GtkWindow *) { return gdk_screen_get_default (); }
+void gtk_window_set_screen (GtkWindow *, GdkScreen *) {}
 void gtk_window_set_titlebar (GtkWindow *window, GtkWidget *titlebar)
 {
   WindowData *d = window_data (window);
@@ -1865,6 +1868,25 @@ gboolean gtk_notebook_get_tab_reorderable (GtkNotebook *, GtkWidget *child)
 {
   return child && g_object_get_data (G_OBJECT (child), "gtkqt-reorderable");
 }
+/* notebooks of one group take each other's detachable tabs */
+void gtk_notebook_set_group_name (GtkNotebook *notebook, const gchar *group_name)
+{
+  g_object_set_data_full (G_OBJECT (notebook), "gtkqt-group-name", g_strdup (group_name), g_free);
+}
+const gchar *gtk_notebook_get_group_name (GtkNotebook *notebook) { return (const gchar *) g_object_get_data (G_OBJECT (notebook), "gtkqt-group-name"); }
+void gtk_notebook_set_tab_detachable (GtkNotebook *, GtkWidget *child, gboolean detachable)
+{
+  if (child) g_object_set_data (G_OBJECT (child), "gtkqt-detachable", GINT_TO_POINTER (detachable ? 1 : 0));
+}
+gboolean gtk_notebook_get_tab_detachable (GtkNotebook *, GtkWidget *child)
+{
+  return child && g_object_get_data (G_OBJECT (child), "gtkqt-detachable");
+}
+/* removes the page (as a drag out of the notebook does): "page-removed" */
+void gtk_notebook_detach_tab (GtkNotebook *notebook, GtkWidget *child)
+{
+  gtk_container_remove (GTK_CONTAINER (notebook), child);
+}
 gboolean gtk_notebook_get_show_tabs (GtkNotebook *notebook) { return notebook->show_tabs; }
 gboolean gtk_notebook_get_show_border (GtkNotebook *notebook) { return notebook->show_border; }
 gboolean gtk_notebook_get_scrollable (GtkNotebook *notebook) { return notebook->scrollable; }
@@ -2438,7 +2460,28 @@ void gtk_header_bar_set_title_widget (GtkHeaderBar *bar, GtkWidget *title_widget
   title_widget->priv->stack_name = "title";
   gtkqt_container_adopt (GTK_CONTAINER (bar), title_widget);
 }
-void gtk_header_bar_set_show_close_button (GtkHeaderBar *, gboolean) {}
+/* the window's own frame has the buttons; the settings are kept for programs */
+void gtk_header_bar_set_show_close_button (GtkHeaderBar *bar, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (bar), "gtkqt-show-close", GINT_TO_POINTER (setting ? 1 : 0));
+}
+gboolean gtk_header_bar_get_show_close_button (GtkHeaderBar *bar)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (bar), "gtkqt-show-close")) != 0;
+}
+void gtk_header_bar_set_decoration_layout (GtkHeaderBar *bar, const gchar *layout)
+{
+  g_object_set_data_full (G_OBJECT (bar), "gtkqt-decoration-layout", g_strdup (layout), g_free);
+}
+const gchar *gtk_header_bar_get_decoration_layout (GtkHeaderBar *bar)
+{
+  return (const gchar *) g_object_get_data (G_OBJECT (bar), "gtkqt-decoration-layout");
+}
+void gtk_header_bar_set_has_subtitle (GtkHeaderBar *bar, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (bar), "gtkqt-no-subtitle", GINT_TO_POINTER (!setting));
+}
+gboolean gtk_header_bar_get_has_subtitle (GtkHeaderBar *bar) { return !g_object_get_data (G_OBJECT (bar), "gtkqt-no-subtitle"); }
 void gtk_header_bar_set_show_title_buttons (GtkHeaderBar *, gboolean) {}
 }
 

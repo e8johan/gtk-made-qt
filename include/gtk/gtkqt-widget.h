@@ -546,6 +546,10 @@ void       gtk_window_set_default_widget (GtkWindow *window, GtkWidget *default_
 void       gtk_window_set_child (GtkWindow *window, GtkWidget *child);
 GtkWidget *gtk_window_get_child (GtkWindow *window);
 void       gtk_window_set_titlebar (GtkWindow *window, GtkWidget *titlebar);
+GtkWidget *gtk_window_get_titlebar (GtkWindow *window);
+GdkScreen *gtk_window_get_screen (GtkWindow *window);
+void       gtk_window_set_screen (GtkWindow *window, GdkScreen *screen);
+void       gtk_main_do_event (GdkEvent *event);
 void       gtk_window_set_hide_on_close (GtkWindow *window, gboolean setting);
 gboolean   gtk_window_get_hide_on_close (GtkWindow *window);
 void       gtk_window_set_application (GtkWindow *window, GtkApplication *application);
