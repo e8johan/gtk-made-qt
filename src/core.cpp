@@ -862,6 +862,14 @@ GtkQtBridge *gtkqt_bridge (GtkWidget *w)
   return w->priv->bridge;
 }
 
+/* GTK's "Monospace": the fixed-width family at the interface font's size */
+QFont gtkqt_monospace_font ()
+{
+  QFont f = QFontDatabase::systemFont (QFontDatabase::FixedFont);
+  if (QApplication::font ().pointSizeF () > 0) f.setPointSizeF (QApplication::font ().pointSizeF ());
+  return f;
+}
+
 void gtkqt_set_create (GtkWidgetClass *klass, GtkQtCreateFunc create)
 {
   klass->gtkqt_create = (gpointer) create;
@@ -2289,7 +2297,7 @@ static void apply_css_class (QWidget *qw, const QString &cls, bool on)
     if (cls.startsWith ("title")) f.setPointSizeF (on ? f.pointSizeF () * 1.4 : QApplication::font ().pointSizeF ());
     qw->setFont (f);
   } else if (cls == "monospace") {
-    qw->setFont (on ? QFontDatabase::systemFont (QFontDatabase::FixedFont) : QApplication::font ());
+    qw->setFont (on ? gtkqt_monospace_font () : QApplication::font ());
   } else if (cls == "dim-label" || cls == "dim") {
     QPalette pal = qw->palette ();
     pal.setColor (QPalette::WindowText, on ? QApplication::palette ().color (QPalette::Disabled, QPalette::WindowText)

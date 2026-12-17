@@ -1088,6 +1088,13 @@ PangoContext *gtk_widget_get_pango_context (GtkWidget *widget)
     ctx = gtk_widget_create_pango_context (widget);
     g_object_set_data_full (G_OBJECT (widget), "gtkqt-pango-context", ctx, g_object_unref);
   }
+  /* the font the widget shows now (a text view's monospace, CSS fonts) */
+  if (QWidget *qw = gtkqt_qw (widget)) {
+    PangoFontDescription *d = gtkqt_pango_from_font (qw->font ());
+    const PangoFontDescription *cur = pango_context_get_font_description (ctx);
+    if (!cur || !pango_font_description_equal (cur, d)) pango_context_set_font_description (ctx, d);
+    pango_font_description_free (d);
+  }
   return ctx;
 }
 

@@ -252,6 +252,7 @@ GtkWidget *gtkqt_scrollbar_wrap (QScrollBar *sb, GtkAdjustment *adjustment, GtkW
 GtkStyle  *gtkqt_default_style_ref (void);
 QFont      gtkqt_font_from_pango (const PangoFontDescription *desc);
 PangoFontDescription *gtkqt_pango_from_font (const QFont &font);
+QFont gtkqt_monospace_font ();
 extern QHash<QString, QByteArray> gtkqt_user_stock_labels;
 extern QHash<QString, QIcon> gtkqt_user_icons;
 void       gtkqt_accel_group_detach (GtkAccelGroup *group, QWidget *window);
