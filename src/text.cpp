@@ -62,7 +62,13 @@ static QTextBlockFormat &tag_block (GtkTextTag *t)
 
 /* Each tag marks the text it is applied to with a property of its own, so
  * the tags at a position can be found again (has_tag, get_tags, toggles) */
-enum { TAG_PROPERTY_BASE = QTextFormat::UserProperty + 0x1000, ANCHOR_PROPERTY = QTextFormat::UserProperty + 1 };
+enum { TAG_PROPERTY_BASE = QTextFormat::UserProperty + 0x1000, ANCHOR_PROPERTY = QTextFormat::UserProperty + 1,
+       /* GTK keeps "\r\n" and a lone "\r" as they are; Qt would make
+        * both a plain paragraph break. "\r\n" is a marked zero-width
+        * character before the break, a lone "\r" a break whose paragraph
+        * is marked: offsets stay GTK's */
+       CR_PROPERTY = QTextFormat::UserProperty + 2, TERM_CR_PROPERTY = QTextFormat::UserProperty + 3 };
+static const QChar CR_CHAR (0x200B);
 static QHash<int, GtkTextTag *> tags_by_id;
 static int tag_id (GtkTextTag *t) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (t), "gtkqt-tag-id")); }
 static void gtk_text_tag_init (GtkTextTag *t)
@@ -272,6 +278,42 @@ static BufferData *bd (GtkTextBuffer *b) { return static_cast<BufferData *> (b->
 static QTextDocument *bdoc (GtkTextBuffer *b) { return bd (b)->doc; }
 QTextDocument *gtkqt_text_buffer_document (GtkTextBuffer *b) { return b ? bdoc (b) : nullptr; }
 static int end_offset (GtkTextBuffer *b) { return qMax (0, bdoc (b)->characterCount () - 1); }
+static QTextCharFormat char_format_at (GtkTextBuffer *b, int off);
+/* the text as GTK has it: line ends as they were inserted ("\r\n", "\r",
+ * "\n"), no-break spaces kept */
+QString gtkqt_text_range (GtkTextBuffer *b, int s, int e)
+{
+  QTextDocument *doc = bdoc (b);
+  QString raw = doc->toRawText ().mid (s, e - s);
+  for (int i = raw.indexOf (CR_CHAR); i >= 0; i = raw.indexOf (CR_CHAR, i + 1))
+    if (char_format_at (b, s + i).boolProperty (CR_PROPERTY)) raw[i] = '\r';
+  for (QTextBlock bl = doc->findBlock (s); bl.isValid () && bl.position () <= e; bl = bl.next ()) {
+    int sep = bl.position () + bl.length () - 1 - s;
+    if (sep >= 0 && sep < raw.size () && raw[sep] == QChar::ParagraphSeparator)
+      raw[sep] = bl.blockFormat ().boolProperty (TERM_CR_PROPERTY) ? QChar ('\r') : QChar ('\n');
+  }
+  raw.replace (QChar::ParagraphSeparator, '\n');
+  raw.replace (QChar::LineSeparator, '\n');
+  return raw;
+}
+/* a paragraph's text with its "\r" back */
+static QString block_text (GtkTextBuffer *b, const QTextBlock &bl)
+{
+  QString t = bl.text ();
+  for (int i = t.indexOf (CR_CHAR); i >= 0; i = t.indexOf (CR_CHAR, i + 1))
+    if (char_format_at (b, bl.position () + i).boolProperty (CR_PROPERTY)) t[i] = '\r';
+  return t;
+}
+/* the character at off, as GTK has it */
+static gunichar char_at (GtkTextBuffer *b, int off)
+{
+  QTextDocument *doc = bdoc (b);
+  if (off < 0 || off >= end_offset (b)) return 0;
+  QChar c = doc->characterAt (off);
+  if (c == QChar::ParagraphSeparator) return doc->findBlock (off).blockFormat ().boolProperty (TERM_CR_PROPERTY) ? '\r' : '\n';
+  if (c == CR_CHAR && char_format_at (b, off).boolProperty (CR_PROPERTY)) return '\r';
+  return c.unicode ();
+}
 
 G_DEFINE_TYPE (GtkTextBuffer, gtk_text_buffer, G_TYPE_OBJECT)
 
@@ -476,7 +518,7 @@ gchar *gtk_text_buffer_get_text (GtkTextBuffer *b, const GtkTextIter *start, con
   int s = iter_off (start), e = end ? iter_off (end) : end_offset (b);
   if (e < s) qSwap (s, e);
   /* images and child anchors are left out, as in GTK */
-  return g_strdup (bdoc (b)->toPlainText ().mid (s, e - s).remove (QChar::ObjectReplacementCharacter).toUtf8 ().constData ());
+  return g_strdup (gtkqt_text_range (b, s, e).remove (QChar::ObjectReplacementCharacter).toUtf8 ().constData ());
 }
 
 /* with U+FFFC for images and child anchors */
@@ -484,16 +526,59 @@ gchar *gtk_text_buffer_get_slice (GtkTextBuffer *b, const GtkTextIter *start, co
 {
   int s = iter_off (start), e = end ? iter_off (end) : end_offset (b);
   if (e < s) qSwap (s, e);
-  return g_strdup (bdoc (b)->toPlainText ().mid (s, e - s).toUtf8 ().constData ());
+  return g_strdup (gtkqt_text_range (b, s, e).toUtf8 ().constData ());
 }
 
 static void real_insert_text (GtkTextBuffer *b, GtkTextIter *iter, const gchar *text, gint len)
 {
   QString s = len < 0 ? gtkqt_str (text) : QString::fromUtf8 (text, len);
   int pos = qBound (0, iter_off (iter), end_offset (b));
-  QTextCursor c (bdoc (b));
+  QTextDocument *doc = bdoc (b);
+  QTextCursor c (doc);
   c.setPosition (pos);
-  c.insertText (s, QTextCharFormat ());
+  if (!s.contains ('\r') && !doc->findBlock (pos).blockFormat ().hasProperty (TERM_CR_PROPERTY)) {
+    c.insertText (s, QTextCharFormat ());
+  } else {
+    /* line ends kept as GTK has them: each break inserted, its kind noted;
+     * the paragraph inserted into keeps its own end on its last part */
+    bool last_cr = doc->findBlock (pos).blockFormat ().boolProperty (TERM_CR_PROPERTY);
+    QList<bool> ends_cr;
+    QString run;
+    auto flush = [&] { if (!run.isEmpty ()) { c.insertText (run, QTextCharFormat ()); run.clear (); } };
+    for (int k = 0; k < s.size (); k++) {
+      QChar ch = s[k];
+      if (ch == '\r' && k + 1 < s.size () && s[k + 1] == '\n') {
+        flush ();
+        QTextCharFormat f;
+        f.setProperty (CR_PROPERTY, true);
+        c.insertText (QString (CR_CHAR), f);
+        c.insertBlock ();
+        ends_cr << false;
+        k++;
+      } else if (ch == '\r') {
+        flush ();
+        c.insertBlock ();
+        ends_cr << true;
+      } else if (ch == '\n' || ch == QChar::ParagraphSeparator) {
+        flush ();
+        c.insertBlock ();
+        ends_cr << false;
+      } else run += ch;
+    }
+    flush ();
+    QTextBlock bl = c.block ();
+    auto mark = [] (QTextBlock blk, bool cr) {
+      QTextBlockFormat bf = blk.blockFormat ();
+      if (bf.boolProperty (TERM_CR_PROPERTY) == cr) return;
+      if (cr) bf.setProperty (TERM_CR_PROPERTY, true); else bf.clearProperty (TERM_CR_PROPERTY);
+      QTextCursor (blk).setBlockFormat (bf);
+    };
+    mark (bl, last_cr);
+    for (int k = ends_cr.size () - 1; k >= 0 && bl.isValid (); k--) {
+      bl = bl.previous ();
+      mark (bl, ends_cr[k]);
+    }
+  }
   buffer_pull_cursor (b);
   iter_init (iter, b, pos + s.size ());
 }
@@ -503,9 +588,17 @@ static void real_delete_range (GtkTextBuffer *b, GtkTextIter *start, GtkTextIter
   int s = iter_off (start), e = iter_off (end);
   if (e < s) qSwap (s, e);
   QTextCursor c (bdoc (b));
+  bool end_cr = bdoc (b)->findBlock (e).blockFormat ().boolProperty (TERM_CR_PROPERTY);
   c.setPosition (s);
   c.setPosition (e, QTextCursor::KeepAnchor);
   c.removeSelectedText ();
+  /* lines joined: the paragraph ends as the last one did */
+  QTextBlock bl = bdoc (b)->findBlock (s);
+  if (bl.blockFormat ().boolProperty (TERM_CR_PROPERTY) != end_cr) {
+    QTextBlockFormat bf = bl.blockFormat ();
+    if (end_cr) bf.setProperty (TERM_CR_PROPERTY, true); else bf.clearProperty (TERM_CR_PROPERTY);
+    QTextCursor (bl).setBlockFormat (bf);
+  }
   buffer_pull_cursor (b);
   iter_init (start, b, s);
   iter_init (end, b, s);
@@ -890,7 +983,7 @@ void gtk_text_buffer_delete_mark_by_name (GtkTextBuffer *b, const gchar *name) {
 void gtk_text_buffer_get_iter_at_line_index (GtkTextBuffer *b, GtkTextIter *iter, gint line, gint byte_index)
 {
   QTextBlock blk = bdoc (b)->findBlockByNumber (qBound (0, line, bdoc (b)->blockCount () - 1));
-  QByteArray u = blk.text ().toUtf8 ().left (qMax (0, byte_index));
+  QByteArray u = block_text (b, blk).toUtf8 ().left (qMax (0, byte_index));
   iter_init (iter, b, blk.position () + QString::fromUtf8 (u).size ());
 }
 
@@ -925,9 +1018,7 @@ gint gtk_text_iter_get_line_offset (const GtkTextIter *iter)
 
 gunichar gtk_text_iter_get_char (const GtkTextIter *iter)
 {
-  if (iter->offset >= end_offset (ib (iter))) return 0;
-  QChar c = bdoc (ib (iter))->characterAt (iter->offset);
-  return c == QChar::ParagraphSeparator ? '\n' : c.unicode ();
+  return char_at (ib (iter), iter->offset);
 }
 
 gchar *gtk_text_iter_get_text (const GtkTextIter *start, const GtkTextIter *end)
@@ -968,13 +1059,18 @@ gboolean gtk_text_iter_backward_line (GtkTextIter *iter)
 
 gboolean gtk_text_iter_forward_to_line_end (GtkTextIter *iter)
 {
-  QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
+  GtkTextBuffer *b = ib (iter);
+  auto line_end = [b] (const QTextBlock &blk) {
+    int e = blk.position () + blk.length () - 1;
+    return e > blk.position () && char_at (b, e - 1) == '\r' && bdoc (b)->characterAt (e - 1) == CR_CHAR ? e - 1 : e;
+  };
+  QTextBlock blk = bdoc (b)->findBlock (iter->offset);
   int o = iter->offset;
-  iter->offset = blk.position () + blk.length () - 1;
-  if (iter->offset == o) {
+  iter->offset = line_end (blk);
+  if (iter->offset <= o) {
     if (!gtk_text_iter_forward_line (iter)) return FALSE;
-    blk = bdoc (ib (iter))->findBlock (iter->offset);
-    iter->offset = blk.position () + blk.length () - 1;
+    blk = bdoc (b)->findBlock (iter->offset);
+    iter->offset = line_end (blk);
   }
   return iter->offset != end_offset (ib (iter));
 }
@@ -1009,7 +1105,11 @@ gboolean gtk_text_iter_starts_line (const GtkTextIter *iter) { return gtk_text_i
 gboolean gtk_text_iter_ends_line (const GtkTextIter *iter)
 {
   gunichar c = gtk_text_iter_get_char (iter);
-  return c == '\n' || c == 0;
+  /* between the "\r" and "\n" of a line end is not at the end */
+  if (c == '\n' && iter->offset > 0 && char_at (ib (iter), iter->offset - 1) == '\r' &&
+      bdoc (ib (iter))->characterAt (iter->offset - 1) == CR_CHAR)
+    return FALSE;
+  return c == '\n' || c == '\r' || c == 0 || c == 0x2029;
 }
 
 gboolean gtk_text_iter_equal (const GtkTextIter *lhs, const GtkTextIter *rhs) { return lhs->offset == rhs->offset; }
@@ -1018,7 +1118,7 @@ gint gtk_text_iter_compare (const GtkTextIter *lhs, const GtkTextIter *rhs) { re
 gboolean gtk_text_iter_forward_search (const GtkTextIter *iter, const gchar *str, GtkTextSearchFlags flags,
                                        GtkTextIter *match_start, GtkTextIter *match_end, const GtkTextIter *limit)
 {
-  QString text = bdoc (ib (iter))->toPlainText (), needle = gtkqt_str (str);
+  QString text = gtkqt_text_range (ib (iter), 0, end_offset (ib (iter))), needle = gtkqt_str (str);
   int i = text.indexOf (needle, iter->offset, flags & GTK_TEXT_SEARCH_CASE_INSENSITIVE ? Qt::CaseInsensitive : Qt::CaseSensitive);
   if (i < 0 || (limit && i + needle.size () > limit->offset)) return FALSE;
   if (match_start) iter_init (match_start, ib (iter), i);
@@ -1029,7 +1129,7 @@ gboolean gtk_text_iter_forward_search (const GtkTextIter *iter, const gchar *str
 gboolean gtk_text_iter_backward_search (const GtkTextIter *iter, const gchar *str, GtkTextSearchFlags flags,
                                         GtkTextIter *match_start, GtkTextIter *match_end, const GtkTextIter *limit)
 {
-  QString text = bdoc (ib (iter))->toPlainText (), needle = gtkqt_str (str);
+  QString text = gtkqt_text_range (ib (iter), 0, end_offset (ib (iter))), needle = gtkqt_str (str);
   int from = iter->offset - needle.size ();
   if (from < 0) return FALSE;
   int i = text.lastIndexOf (needle, from, flags & GTK_TEXT_SEARCH_CASE_INSENSITIVE ? Qt::CaseInsensitive : Qt::CaseSensitive);
@@ -1078,7 +1178,7 @@ gint gtk_text_iter_get_chars_in_line (const GtkTextIter *iter)
 gint gtk_text_iter_get_line_index (const GtkTextIter *iter)
 {
   QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
-  return blk.text ().left (iter->offset - blk.position ()).toUtf8 ().size ();
+  return block_text (ib (iter), blk).left (iter->offset - blk.position ()).toUtf8 ().size ();
 }
 
 gboolean gtk_text_iter_forward_lines (GtkTextIter *iter, gint count)
@@ -1109,7 +1209,7 @@ static bool grapheme_boundary (GtkTextBuffer *b, int off)
     /* between "\r" ending the previous line and the paragraph separator */
     return true;
   }
-  QString t = bl.text ();
+  QString t = block_text (b, bl);
   /* "\r" ending a paragraph: the separator after it is its "\n" */
   if (rel >= t.size ()) return !(t.endsWith ('\r') && bl.next ().isValid ());
   if (t[rel - 1] == '\r' && t[rel] == '\n') return false;
@@ -1156,13 +1256,13 @@ gint gtk_text_iter_get_visible_line_index (const GtkTextIter *iter) { return gtk
 gint gtk_text_iter_get_bytes_in_line (const GtkTextIter *iter)
 {
   QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
-  int n = blk.text ().toUtf8 ().size ();
+  int n = block_text (ib (iter), blk).toUtf8 ().size ();
   return blk.next ().isValid () ? n + 1 : n;
 }
 void gtk_text_iter_set_line_index (GtkTextIter *iter, gint byte_on_line)
 {
   QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
-  QByteArray u = blk.text ().toUtf8 ();
+  QByteArray u = block_text (ib (iter), blk).toUtf8 ();
   if (byte_on_line > u.size ()) {
     /* the line's end (its newline) */
     iter->offset = blk.position () + blk.text ().size () + (byte_on_line > u.size () && blk.next ().isValid () ? 1 : 0);
@@ -2522,7 +2622,7 @@ static QTextCharFormat compose (const QTextCharFormat &old, QList<GtkTextTag *> 
   QTextCharFormat f;
   /* what is not a tag's: images and child anchors in the text */
   for (int p : { (int) QTextFormat::ObjectType, (int) QTextFormat::ImageName, (int) QTextFormat::ImageWidth,
-                 (int) QTextFormat::ImageHeight, (int) QTextFormat::ObjectIndex, (int) ANCHOR_PROPERTY })
+                 (int) QTextFormat::ImageHeight, (int) QTextFormat::ObjectIndex, (int) ANCHOR_PROPERTY, (int) CR_PROPERTY })
     if (old.hasProperty (p)) f.setProperty (p, old.property (p));
   for (GtkTextTag *t : tags) f.merge (tag_fmt (t));
   return f;

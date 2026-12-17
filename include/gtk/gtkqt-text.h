@@ -60,6 +60,7 @@ void               gtk_text_attributes_copy_values (GtkTextAttributes *src, GtkT
 void               gtk_text_attributes_unref (GtkTextAttributes *values);
 GtkTextAttributes *gtk_text_attributes_ref (GtkTextAttributes *values);
 
+struct _GtkTextIter;
 typedef struct _GtkTextTagClass {
   GObjectClass parent_class;
   gboolean (*event) (GtkTextTag *tag, GObject *event_object, GdkEvent *event, const struct _GtkTextIter *iter);

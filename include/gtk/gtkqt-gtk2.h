@@ -431,6 +431,7 @@ GtkAdjustment *gtk_scrollable_get_vadjustment (GtkScrollable *scrollable);
 void           gtk_scrollable_set_hadjustment (GtkScrollable *scrollable, GtkAdjustment *hadjustment);
 void           gtk_scrollable_set_vadjustment (GtkScrollable *scrollable, GtkAdjustment *vadjustment);
 GtkScrollablePolicy gtk_scrollable_get_hscroll_policy (GtkScrollable *scrollable);
+struct _GtkBindingSet;
 gboolean   gtk_binding_set_activate (struct _GtkBindingSet *binding_set, guint keyval, GdkModifierType modifiers, GObject *object);
 GtkIconInfo *gtk_icon_theme_lookup_icon_for_scale (GtkIconTheme *icon_theme, const gchar *icon_name, gint size, gint scale,
                                                    GtkIconLookupFlags flags);
