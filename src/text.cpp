@@ -372,6 +372,11 @@ static void gtk_text_buffer_class_init (GtkTextBufferClass *klass)
                 G_TYPE_NONE, 2, GTK_TYPE_TEXT_ITER | G_SIGNAL_TYPE_STATIC_SCOPE, G_TYPE_OBJECT);
   g_signal_new ("insert-child-anchor", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkTextBufferClass, insert_child_anchor), nullptr,
                 nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_TEXT_ITER | G_SIGNAL_TYPE_STATIC_SCOPE, G_TYPE_OBJECT);
+  /* what subclasses (GtkSourceBuffer) chain up to */
+  klass->changed = [] (GtkTextBuffer *) {};
+  klass->modified_changed = [] (GtkTextBuffer *) {};
+  klass->mark_set = [] (GtkTextBuffer *, const GtkTextIter *, GtkTextMark *) {};
+  klass->mark_deleted = [] (GtkTextBuffer *, GtkTextMark *) {};
   klass->insert_pixbuf = real_insert_pixbuf;
   klass->insert_child_anchor = real_insert_child_anchor;
   klass->insert_text = real_insert_text;
