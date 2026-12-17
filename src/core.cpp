@@ -2112,6 +2112,23 @@ void gtk_widget_set_hexpand (GtkWidget *widget, gboolean expand)
   widget->priv->hexpand = expand; widget->priv->hexpand_set = true; expand_changed (widget);
 }
 gboolean gtk_widget_get_hexpand (GtkWidget *widget) { return widget->priv->hexpand; }
+/* expand set on the widget, or else on any visible child (GTK's propagation) */
+gboolean gtk_widget_compute_expand (GtkWidget *widget, GtkOrientation orientation)
+{
+  g_return_val_if_fail (GTK_IS_WIDGET (widget), FALSE);
+  auto *p = widget->priv;
+  bool h = orientation == GTK_ORIENTATION_HORIZONTAL;
+  if (h ? p->hexpand_set : p->vexpand_set) return h ? p->hexpand : p->vexpand;
+  if (h ? p->hexpand : p->vexpand) return TRUE;
+  gboolean found = FALSE;
+  if (GTK_IS_CONTAINER (widget)) {
+    GList *kids = gtk_container_get_children (GTK_CONTAINER (widget));
+    for (GList *l = kids; l && !found; l = l->next)
+      if (gtk_widget_get_visible (GTK_WIDGET (l->data)) && gtk_widget_compute_expand (GTK_WIDGET (l->data), orientation)) found = TRUE;
+    g_list_free (kids);
+  }
+  return found;
+}
 void gtk_widget_set_vexpand (GtkWidget *widget, gboolean expand)
 {
   widget->priv->vexpand = expand; widget->priv->vexpand_set = true; expand_changed (widget);
@@ -2656,7 +2673,10 @@ static void child_set_valist (GtkContainer *container, GtkWidget *child, const g
     else if (n == "tab-label") p->tab_label = gtkqt_str (va_arg (ap, const gchar *));
     else if (n == "title") p->tab_label = gtkqt_str (va_arg (ap, const gchar *));
     else if (n == "name") p->stack_name = gtkqt_str (va_arg (ap, const gchar *));
-    else if (n == "resize" || n == "shrink" || n == "tab-expand" || n == "tab-fill" || n == "reorderable")
+    else if (n == "tab-expand") {
+      g_object_set_data (G_OBJECT (child), "gtkqt-tab-expand", GINT_TO_POINTER (va_arg (ap, gboolean) ? 1 : 0));
+      if (QWidget *cq = gtkqt_qw (GTK_WIDGET (container))) cq->updateGeometry ();
+    } else if (n == "resize" || n == "shrink" || n == "tab-fill" || n == "reorderable")
       (void) va_arg (ap, gboolean);
     else {
       g_warning ("gtk_container_child_set: unsupported child property '%s'", name);

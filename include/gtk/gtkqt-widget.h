@@ -350,6 +350,7 @@ void       gtk_widget_set_has_window (GtkWidget *widget, gboolean has_window);
 gboolean   gtk_widget_get_has_window (GtkWidget *widget);
 void       gtk_widget_set_hexpand (GtkWidget *widget, gboolean expand);
 gboolean   gtk_widget_get_hexpand (GtkWidget *widget);
+gboolean   gtk_widget_compute_expand (GtkWidget *widget, GtkOrientation orientation);
 void       gtk_widget_set_vexpand (GtkWidget *widget, gboolean expand);
 gboolean   gtk_widget_get_vexpand (GtkWidget *widget);
 void       gtk_widget_set_hexpand_set (GtkWidget *widget, gboolean set);

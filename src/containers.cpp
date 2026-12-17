@@ -1635,9 +1635,71 @@ gint gtk_paned_get_position (GtkPaned *paned)
 /* ======================================================================
  * GtkNotebook
  * ====================================================================== */
+/* GTK spreads the tabs over the whole width when a page asks for
+ * tab-expand or its tab label wants to expand */
+class GtkQtTabBar : public QTabBar {
+public:
+  GtkWidget *nb;
+  explicit GtkQtTabBar (GtkWidget *n) : nb (n) { setExpanding (true); }
+  bool fill () const
+  {
+    if (!nb || !nb->priv || nb->priv->destroyed) return false;
+    GtkNotebook *n = GTK_NOTEBOOK (nb);
+    for (int i = 0, k = gtk_notebook_get_n_pages (n); i < k; i++) {
+      GtkWidget *page = gtk_notebook_get_nth_page (n, i);
+      if (g_object_get_data (G_OBJECT (page), "gtkqt-tab-expand")) return true;
+      auto *tab = (GtkWidget *) g_object_get_data (G_OBJECT (page), "gtkqt-tab-widget");
+      if (tab && gtk_widget_compute_expand (tab, GTK_ORIENTATION_HORIZONTAL)) return true;
+    }
+    return false;
+  }
+  bool last_fill = false;
+  /* expanded tabs: a tab label widget fills its tab, as in GTK */
+  void stretch_buttons ()
+  {
+    if (!last_fill) return;
+    for (int i = 0; i < count (); i++) {
+      QWidget *b = tabButton (i, LeftSide);
+      if (!b || !tabText (i).isEmpty ()) continue;
+      QRect r = tabRect (i).adjusted (6, 0, -6, 0);
+      int h = b->height ();
+      b->setGeometry (r.x (), r.y () + (r.height () - h) / 2, r.width (), h);
+    }
+  }
+  void tabLayoutChange () override { QTabBar::tabLayoutChange (); stretch_buttons (); }
+  void resizeEvent (QResizeEvent *e) override { QTabBar::resizeEvent (e); stretch_buttons (); }
+  /* tab labels shown or set to expand after the page was added: lay out again */
+  void paintEvent (QPaintEvent *e) override
+  {
+    bool f = fill ();
+    if (f != last_fill) {
+      last_fill = f;
+      QPointer<QWidget> tw = parentWidget ();
+      QTimer::singleShot (0, tw, [tw] {
+        if (!tw) return;
+        QResizeEvent ev (tw->size (), tw->size ());
+        QApplication::sendEvent (tw, &ev);
+      });
+    }
+    QTabBar::paintEvent (e);
+    if (f) stretch_buttons ();
+  }
+  QSize sizeHint () const override
+  {
+    QSize s = QTabBar::sizeHint ();
+    bool horiz = shape () == RoundedNorth || shape () == RoundedSouth || shape () == TriangularNorth || shape () == TriangularSouth;
+    if (horiz && parentWidget () && fill ()) s.setWidth (qMax (s.width (), parentWidget ()->width ()));
+    return s;
+  }
+};
+class GtkQtNotebook : public QTabWidget {
+public:
+  explicit GtkQtNotebook (GtkWidget *w) { setTabBar (new GtkQtTabBar (w)); }
+};
+
 static QObject *notebook_create (GtkWidget *w)
 {
-  auto *t = new QTabWidget;
+  auto *t = new GtkQtNotebook (w);
   t->setUsesScrollButtons (false);   /* GTK: a notebook asks for room for all its tabs unless scrollable */
   gtkqt_connect (w, t, &QTabWidget::currentChanged, [] (GtkWidget *nb, int index) {
     if (index < 0) return;
@@ -1825,7 +1887,7 @@ void gtk_notebook_set_show_tabs (GtkNotebook *notebook, gboolean show_tabs)
 void gtk_notebook_set_show_border (GtkNotebook *notebook, gboolean show_border)
 {
   notebook->show_border = show_border;
-  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) t->setDocumentMode (!show_border);
+  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) { t->setDocumentMode (!show_border); t->tabBar ()->setExpanding (true); }   /* document mode turns it off */
 }
 
 void gtk_notebook_set_scrollable (GtkNotebook *notebook, gboolean scrollable)
