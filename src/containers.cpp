@@ -592,8 +592,11 @@ static BoxData *box_data (GtkWidget *w)
 static QObject *box_create (GtkWidget *w)
 {
   auto *qw = new QWidget;
-  Qt::Orientation o = GTK_IS_VBOX (w) ? Qt::Vertical : Qt::Horizontal;
-  box_data (w)->orientation = o;
+  /* an orientation set before the Qt side existed (a template, a
+   * construct property) is kept; GtkVBox/GtkHBox fix theirs */
+  if (GTK_IS_VBOX (w)) box_data (w)->orientation = Qt::Vertical;
+  else if (GTK_IS_HBOX (w)) box_data (w)->orientation = Qt::Horizontal;
+  Qt::Orientation o = box_data (w)->orientation;
   auto *l = new QBoxLayout (o == Qt::Horizontal ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom, qw);
   l->setContentsMargins (0, 0, 0, 0);
   l->setSpacing (0);

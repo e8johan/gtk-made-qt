@@ -172,8 +172,8 @@ int main (int argc, char **argv)
   gtk_text_buffer_set_text (buf, "it's a_b, x.y", -1);
   gtk_text_buffer_get_start_iter (buf, &i);
   CHECK (gtk_text_iter_starts_word (&i));
-  CHECK (gtk_text_iter_forward_word_end (&i) && gtk_text_iter_get_offset (&i) == 4);   /* "it's" */
-  gtk_text_buffer_get_iter_at_offset (buf, &i, 2);
+  CHECK (gtk_text_iter_forward_word_end (&i) && gtk_text_iter_get_offset (&i) == 2);   /* "it", as Pango (and real GTK) has it */
+  gtk_text_buffer_get_iter_at_offset (buf, &i, 1);
   CHECK (gtk_text_iter_inside_word (&i));
 
   /* ---------- GtkListBox ---------- */
