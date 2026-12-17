@@ -277,6 +277,7 @@ GtkEntryBuffer *gtk_entry_get_buffer (GtkEntry *entry);
 const char  *gtk_entry_buffer_get_text (GtkEntryBuffer *buffer);
 void         gtk_entry_buffer_set_text (GtkEntryBuffer *buffer, const char *chars, int n_chars);
 guint        gtk_entry_buffer_get_length (GtkEntryBuffer *buffer);
+gsize        gtk_entry_buffer_get_bytes (GtkEntryBuffer *buffer);
 
 /* GtkComboBox / GtkComboBoxText (+ GTK 2 text-combo functions) */
 GTKQT_SIMPLE_TYPE (GtkComboBox, GtkBin)

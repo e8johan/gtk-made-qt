@@ -8,6 +8,7 @@
  * Licensed under the LGPL 2.1 or later; see COPYING.
  */
 #include "gtkqt-private.h"
+#include <gobject/gvaluecollector.h>
 
 #include <QtWidgets>
 #include <QDesktopServices>
@@ -2236,7 +2237,27 @@ static void gdk_drag_context_class_init (GdkDragContextClass *klass) { G_OBJECT_
  * gtk_drag_finish. x and y are the widget's coordinates.
  * ====================================================================== */
 struct DropTarget { QByteArray name; guint flags, info; };
-struct DropData { QList<DropTarget> targets; GtkDestDefaults flags; GdkDragAction actions; bool track_motion = false; };
+/* the destination's targets are a GtkTargetList, the one programs get
+ * and add to (gtk_drag_dest_get_target_list) */
+struct DropData {
+  GtkTargetList *list = gtk_target_list_new (nullptr, 0);
+  GtkDestDefaults flags = (GtkDestDefaults) 0;
+  GdkDragAction actions = (GdkDragAction) 0;
+  bool track_motion = false;
+  ~DropData () { gtk_target_list_unref (list); }
+  QList<DropTarget> targets () const
+  {
+    QList<DropTarget> l;
+    for (GList *i = list->list; i; i = i->next) {
+      auto *p = (GtkTargetPair *) i->data;
+      gchar *n = gdk_atom_name (p->target);
+      l << DropTarget { QByteArray (n), p->flags, p->info };
+      g_free (n);
+    }
+    return l;
+  }
+  void add (const char *name, guint flags, guint info) { gtk_target_list_add (list, gdk_atom_intern (name, FALSE), flags, info); }
+};
 
 /* what a GdkDragContext carries here */
 struct DragState {
@@ -2482,11 +2503,11 @@ public:
     g_object_unref (ctx);
     ctx = nullptr;
   }
-  const DropTarget *match (DropData *dd, const QList<QByteArray> &offered)
+  bool match (DropData *dd, const QList<QByteArray> &offered, DropTarget *out)
   {
-    for (const DropTarget &t : dd->targets)
-      if (offered.contains (t.name)) return &t;
-    return nullptr;
+    for (const DropTarget &t : dd->targets ())
+      if (offered.contains (t.name)) { *out = t; return true; }
+    return false;
   }
   /* GTK takes the action the destination chose (a list moving its own
    * rows answers MOVE to a COPY source); Qt only one the source offers */
@@ -2514,7 +2535,8 @@ public:
     auto *de = static_cast<QDropEvent *> (e);
     const QMimeData *m = de->mimeData ();
     QList<QByteArray> offered = drop_targets (m);
-    const DropTarget *found = match (dd, offered);
+    DropTarget hit;
+    const DropTarget *found = match (dd, offered, &hit) ? &hit : nullptr;
     /* plain text into a text view: Qt's own drop handling does it */
     if (GTK_IS_TEXT_VIEW (widget) && (!found || found->name != "text/uri-list")) return false;
     if (!ctx) {
@@ -2583,10 +2605,24 @@ void gtk_drag_dest_set (GtkWidget *widget, GtkDestDefaults flags, const GtkTarge
   auto *dd = new DropData;
   dd->flags = flags;
   dd->actions = actions;
-  for (int i = 0; i < n; i++) dd->targets << DropTarget { QByteArray (targets[i].target), targets[i].flags, targets[i].info };
+  for (int i = 0; i < n; i++) dd->add (targets[i].target, targets[i].flags, targets[i].info);
   g_object_set_data_full (G_OBJECT (widget), "gtkqt-drop", dd, [] (gpointer p) { delete static_cast<DropData *> (p); });
-  QWidget *qw = gtkqt_qw (widget);
+  /* a widget still being made (an instance init) gets it with its Qt side */
+  if (widget->priv->obj) gtkqt_dnd_attach (widget);
+}
+
+/* the Qt side of a widget's drag destination and source */
+void gtkqt_dnd_attach (GtkWidget *widget)
+{
+  QWidget *qw = qobject_cast<QWidget *> (widget->priv->obj.data ());
   if (!qw) return;
+  if (g_object_get_data (G_OBJECT (widget), "gtkqt-drag-source")) {
+    QWidget *target = dnd_target_widget (widget);
+    bool have = false;
+    for (QObject *c : target->children ()) if (dynamic_cast<GtkQtDragSourceFilter *> (c)) have = true;
+    if (!have) target->installEventFilter (new GtkQtDragSourceFilter (widget, target));
+  }
+  if (!g_object_get_data (G_OBJECT (widget), "gtkqt-drop")) return;
   QWidget *target = dnd_target_widget (widget);
   target->setAcceptDrops (true);
   qw->setAcceptDrops (true);
@@ -2602,23 +2638,14 @@ void gtk_drag_dest_set_target_list (GtkWidget *widget, GtkTargetList *list)
 {
   auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
   if (!dd) return;
-  dd->targets.clear ();
-  for (GList *i = list ? list->list : nullptr; i; i = i->next) {
-    auto *p = (GtkTargetPair *) i->data;
-    gchar *n = gdk_atom_name (p->target);
-    dd->targets << DropTarget { QByteArray (n), p->flags, p->info };
-    g_free (n);
-  }
+  GtkTargetList *l = list ? gtk_target_list_ref (list) : gtk_target_list_new (nullptr, 0);
+  gtk_target_list_unref (dd->list);
+  dd->list = l;
 }
 GtkTargetList *gtk_drag_dest_get_target_list (GtkWidget *widget)
 {
   auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
-  if (!dd) return nullptr;
-  /* a list the widget keeps, as GTK's */
-  GtkTargetList *l = gtk_target_list_new (nullptr, 0);
-  for (const DropTarget &t : dd->targets) gtk_target_list_add (l, gdk_atom_intern (t.name.constData (), FALSE), t.flags, t.info);
-  g_object_set_data_full (G_OBJECT (widget), "gtkqt-drop-list", l, (GDestroyNotify) gtk_target_list_unref);
-  return l;
+  return dd ? dd->list : nullptr;
 }
 GdkAtom gtk_drag_dest_find_target (GtkWidget *widget, GdkDragContext *context, GtkTargetList *list)
 {
@@ -2626,7 +2653,7 @@ GdkAtom gtk_drag_dest_find_target (GtkWidget *widget, GdkDragContext *context, G
   for (GList *i = list ? list->list : nullptr; i; i = i->next)
     if (g_list_find (context->targets, ((GtkTargetPair *) i->data)->target)) return ((GtkTargetPair *) i->data)->target;
   if (!list && dd)
-    for (const DropTarget &t : dd->targets) {
+    for (const DropTarget &t : dd->targets ()) {
       GdkAtom a = gdk_atom_intern (t.name.constData (), FALSE);
       if (g_list_find (context->targets, a)) return a;
     }
@@ -2653,8 +2680,8 @@ static void drop_add (GtkWidget *widget, std::initializer_list<const char *> nam
   if (!dd) return;
   for (const char *n : names) {
     bool have = false;
-    for (const DropTarget &t : dd->targets) if (t.name == n) have = true;
-    if (!have) dd->targets << DropTarget { QByteArray (n), 0, 0 };
+    for (const DropTarget &t : dd->targets ()) if (t.name == n) have = true;
+    if (!have) dd->add (n, 0, 0);
   }
 }
 void gtk_drag_dest_add_uri_targets (GtkWidget *widget) { drop_add (widget, { "text/uri-list" }); }
@@ -2671,7 +2698,7 @@ void gtk_drag_get_data (GtkWidget *widget, GdkDragContext *context, GdkAtom targ
   g_free (name);
   guint info = 0;
   if (auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop")))
-    for (const DropTarget &t : dd->targets) if (t.name == n) { info = t.info; break; }
+    for (const DropTarget &t : dd->targets ()) if (t.name == n) { info = t.info; break; }
   QByteArray bytes = mime_bytes (st->mime, n);
   GtkSelectionData sel = {};
   sel.selection = gdk_atom_intern ("XdndSelection", FALSE);
@@ -2749,11 +2776,7 @@ void gtk_drag_source_set (GtkWidget *widget, GdkModifierType start_button_mask, 
   sd->targets = gtk_target_list_new (targets, n);
   sd->actions = actions;
   g_object_set_data_full (G_OBJECT (widget), "gtkqt-drag-source", sd, [] (gpointer p) { delete static_cast<SourceData *> (p); });
-  QWidget *target = dnd_target_widget (widget);
-  if (!target) return;
-  for (QObject *c : target->children ())
-    if (dynamic_cast<GtkQtDragSourceFilter *> (c)) return;
-  target->installEventFilter (new GtkQtDragSourceFilter (widget, target));
+  if (widget->priv->obj) gtkqt_dnd_attach (widget);
 }
 void gtk_drag_source_unset (GtkWidget *widget) { g_object_set_data (G_OBJECT (widget), "gtkqt-drag-source", nullptr); }
 void gtk_drag_source_set_target_list (GtkWidget *widget, GtkTargetList *list)
@@ -4690,4 +4713,381 @@ void gtk_style_context_get_background_color (GtkStyleContext *context, GtkStateF
 
 GtkClipboard *gtk_clipboard_get_for_display (GdkDisplay *, GdkAtom selection) { return gtk_clipboard_get (selection); }
 
+/* ---------- GtkStateFlags of a widget: from Qt's state, plus what the
+ * program set ---------- */
+GtkStateFlags gtk_widget_get_state_flags (GtkWidget *w)
+{
+  guint f = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (w), "gtkqt-state-flags"));
+  QWidget *qw = gtkqt_qw (w);
+  if (qw) {
+    if (!qw->isEnabled ()) f |= GTK_STATE_FLAG_INSENSITIVE;
+    if (qw->underMouse ()) f |= GTK_STATE_FLAG_PRELIGHT;
+    if (qw->hasFocus ()) {
+      f |= GTK_STATE_FLAG_FOCUSED;
+      if (qw->window ()->testAttribute (Qt::WA_KeyboardFocusChange)) f |= GTK_STATE_FLAG_FOCUS_VISIBLE;
+    }
+    if (!qw->isActiveWindow ()) f |= GTK_STATE_FLAG_BACKDROP;
+    if (auto *b = qobject_cast<QAbstractButton *> (qw)) {
+      if (b->isDown ()) f |= GTK_STATE_FLAG_ACTIVE;
+      if (b->isCheckable () && b->isChecked ()) f |= GTK_STATE_FLAG_CHECKED;
+    }
+    f |= qw->layoutDirection () == Qt::RightToLeft ? GTK_STATE_FLAG_DIR_RTL : GTK_STATE_FLAG_DIR_LTR;
+  }
+  return (GtkStateFlags) f;
+}
+void gtk_widget_set_state_flags (GtkWidget *w, GtkStateFlags flags, gboolean clear)
+{
+  guint old = gtk_widget_get_state_flags (w);
+  guint own = clear ? 0 : GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (w), "gtkqt-state-flags"));
+  own |= flags;
+  g_object_set_data (G_OBJECT (w), "gtkqt-state-flags", GUINT_TO_POINTER (own));
+  if (flags & GTK_STATE_FLAG_INSENSITIVE) gtk_widget_set_sensitive (w, FALSE);
+  if (gtk_widget_get_state_flags (w) != old) g_signal_emit_by_name (w, "state-flags-changed", old);
+}
+void gtk_widget_unset_state_flags (GtkWidget *w, GtkStateFlags flags)
+{
+  guint old = gtk_widget_get_state_flags (w);
+  guint own = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (w), "gtkqt-state-flags")) & ~(guint) flags;
+  g_object_set_data (G_OBJECT (w), "gtkqt-state-flags", GUINT_TO_POINTER (own));
+  if (flags & GTK_STATE_FLAG_INSENSITIVE) gtk_widget_set_sensitive (w, TRUE);
+  if (gtk_widget_get_state_flags (w) != old) g_signal_emit_by_name (w, "state-flags-changed", old);
+}
+
+/* ---------- GtkStyleContext (the widget): saved states, properties ---------- */
+struct CtxFrame { QStringList classes; int state; };
+static QList<CtxFrame> *ctx_stack (GtkStyleContext *c, bool make)
+{
+  auto *l = static_cast<QList<CtxFrame> *> (g_object_get_data (G_OBJECT (c), "gtkqt-style-stack"));
+  if (!l && make) {
+    l = new QList<CtxFrame>;
+    g_object_set_data_full (G_OBJECT (c), "gtkqt-style-stack", l, [] (gpointer p) { delete static_cast<QList<CtxFrame> *> (p); });
+  }
+  return l;
+}
+bool gtkqt_style_context_saved (GtkStyleContext *c)
+{
+  QList<CtxFrame> *l = ctx_stack (c, false);
+  return l && !l->isEmpty ();
+}
+void gtk_style_context_save (GtkStyleContext *c)
+{
+  GtkWidget *w = (GtkWidget *) c;
+  ctx_stack (c, true)->append ({ w->priv->css_classes, (int) gtk_style_context_get_state (c) });
+}
+void gtk_style_context_restore (GtkStyleContext *c)
+{
+  QList<CtxFrame> *l = ctx_stack (c, false);
+  if (!l || l->isEmpty ()) { g_warning ("gtk_style_context_restore: no saved state"); return; }
+  CtxFrame f = l->takeLast ();
+  ((GtkWidget *) c)->priv->css_classes = f.classes;
+  if (l->isEmpty ()) g_object_set_data (G_OBJECT (c), "gtkqt-style-state", nullptr);
+  else g_object_set_data (G_OBJECT (c), "gtkqt-style-state", GINT_TO_POINTER (f.state | 0x40000000));
+}
+void gtk_style_context_set_state (GtkStyleContext *c, GtkStateFlags flags)
+{
+  g_object_set_data (G_OBJECT (c), "gtkqt-style-state", GINT_TO_POINTER ((int) flags | 0x40000000));
+}
+GtkStateFlags gtk_style_context_get_state (GtkStyleContext *c)
+{
+  int v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (c), "gtkqt-style-state"));
+  if (v & 0x40000000) return (GtkStateFlags) (v & ~0x40000000);
+  return gtk_widget_get_state_flags ((GtkWidget *) c);
+}
+void gtk_style_context_invalidate (GtkStyleContext *c)
+{
+  if (gtkqt_style_context_saved (c)) return;
+  gtkqt_rc_style_widget ((GtkWidget *) c, true);
+}
+GtkWidget *gtk_style_context_get_widget (GtkStyleContext *c) { return (GtkWidget *) c; }
+void gtk_style_context_set_scale (GtkStyleContext *, gint) {}
+gint gtk_style_context_get_scale (GtkStyleContext *c)
+{
+  QWidget *qw = gtkqt_qw ((GtkWidget *) c);
+  return qw ? qMax (1, qCeil (qw->devicePixelRatioF ())) : 1;
+}
+
+static QFont ctx_font (GtkStyleContext *c)
+{
+  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  return qw ? qw->font () : QApplication::font ();
+}
+const PangoFontDescription *gtk_style_context_get_font (GtkStyleContext *c, GtkStateFlags)
+{
+  /* kept with the context, as GTK does */
+  PangoFontDescription *d = gtkqt_pango_from_font (ctx_font (c));
+  g_object_set_data_full (G_OBJECT (c), "gtkqt-style-font", d, (GDestroyNotify) pango_font_description_free);
+  return d;
+}
+static void border_of (GtkStyleContext *c, const char *what, GtkBorder *b)
+{
+  *b = GtkBorder {};
+  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  if (!qw) return;
+  if (!strcmp (what, "border-width")) {
+    if (auto *f = qobject_cast<QFrame *> (qw)) { gint16 v = (gint16) f->frameWidth (); *b = GtkBorder { v, v, v, v }; }
+  } else if (!strcmp (what, "padding")) {
+    QMargins m = qw->contentsMargins ();
+    *b = GtkBorder { (gint16) m.left (), (gint16) m.right (), (gint16) m.top (), (gint16) m.bottom () };
+  }
+}
+void gtk_style_context_get_border (GtkStyleContext *c, GtkStateFlags, GtkBorder *b) { border_of (c, "border-width", b); }
+void gtk_style_context_get_padding (GtkStyleContext *c, GtkStateFlags, GtkBorder *b) { border_of (c, "padding", b); }
+void gtk_style_context_get_margin (GtkStyleContext *c, GtkStateFlags, GtkBorder *b) { border_of (c, "margin", b); }
+void gtk_style_context_get_border_color (GtkStyleContext *c, GtkStateFlags state, GdkRGBA *color)
+{
+  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  QColor q = (qw ? qw->palette () : QApplication::palette ()).color ((state & GTK_STATE_FLAG_INSENSITIVE) ? QPalette::Disabled : QPalette::Active, QPalette::Mid);
+  if (color) *color = GdkRGBA { q.redF (), q.greenF (), q.blueF (), q.alphaF () };
+}
+/* one CSS property's value: the types GTK gives them */
+void gtk_style_context_get_property (GtkStyleContext *c, const gchar *property, GtkStateFlags state, GValue *value)
+{
+  QByteArray p (property ? property : "");
+  if (p == "font") {
+    g_value_init (value, PANGO_TYPE_FONT_DESCRIPTION);
+    g_value_take_boxed (value, gtkqt_pango_from_font (ctx_font (c)));
+  } else if (p == "color" || p == "background-color" || p == "border-color" || p.endsWith ("-color")) {
+    GdkRGBA rgba;
+    if (p == "color") gtk_style_context_get_color (c, state, &rgba);
+    else if (p == "background-color") gtk_style_context_get_background_color (c, state, &rgba);
+    else gtk_style_context_get_border_color (c, state, &rgba);
+    g_value_init (value, GDK_TYPE_RGBA);
+    g_value_set_boxed (value, &rgba);
+  } else if (p == "border-width" || p == "padding" || p == "margin") {
+    GtkBorder b;
+    border_of (c, p.constData (), &b);
+    g_value_init (value, GTK_TYPE_BORDER);
+    g_value_set_boxed (value, &b);
+  } else if (p == "border-radius" || p == "outline-width" || p == "outline-offset") {
+    g_value_init (value, G_TYPE_INT);
+    g_value_set_int (value, 0);
+  } else if (p == "opacity") {
+    g_value_init (value, G_TYPE_DOUBLE);
+    g_value_set_double (value, 1.0);
+  } else {
+    g_warning ("gtk_style_context_get: no style property named '%s'", property);
+  }
+}
+void gtk_style_context_get_valist (GtkStyleContext *c, GtkStateFlags state, va_list args)
+{
+  for (const char *name = va_arg (args, const char *); name; name = va_arg (args, const char *)) {
+    GValue v = G_VALUE_INIT;
+    gtk_style_context_get_property (c, name, state, &v);
+    if (!G_IS_VALUE (&v)) break;
+    gchar *error = nullptr;
+    G_VALUE_LCOPY (&v, args, 0, &error);
+    g_value_unset (&v);
+    if (error) { g_warning ("%s", error); g_free (error); break; }
+  }
+}
+void gtk_style_context_get (GtkStyleContext *c, GtkStateFlags state, ...)
+{
+  va_list args;
+  va_start (args, state);
+  gtk_style_context_get_valist (c, state, args);
+  va_end (args);
+}
+
+/* ---------- gtk_render_*: Qt's colours for the context ---------- */
+static void ctx_source (GtkStyleContext *c, cairo_t *cr, bool background)
+{
+  GdkRGBA rgba;
+  GtkStateFlags st = gtk_style_context_get_state (c);
+  if (background) gtk_style_context_get_background_color (c, st, &rgba); else gtk_style_context_get_color (c, st, &rgba);
+  gdk_cairo_set_source_rgba (cr, &rgba);
+}
+void gtk_render_background (GtkStyleContext *c, cairo_t *cr, gdouble x, gdouble y, gdouble width, gdouble height)
+{
+  cairo_save (cr);
+  ctx_source (c, cr, true);
+  cairo_rectangle (cr, x, y, width, height);
+  cairo_fill (cr);
+  cairo_restore (cr);
+}
+/* GTK's themes draw frames only where CSS gives a border: the Qt
+ * widgets draw their own, so nothing here */
+void gtk_render_frame (GtkStyleContext *, cairo_t *, gdouble, gdouble, gdouble, gdouble) {}
+void gtk_render_focus (GtkStyleContext *c, cairo_t *cr, gdouble x, gdouble y, gdouble width, gdouble height)
+{
+  if (!(gtk_style_context_get_state (c) & GTK_STATE_FLAG_FOCUS_VISIBLE)) return;
+  cairo_save (cr);
+  ctx_source (c, cr, false);
+  cairo_set_line_width (cr, 1);
+  static const double dash[] = { 1, 1 };
+  cairo_set_dash (cr, dash, 2, 0);
+  cairo_rectangle (cr, x + 0.5, y + 0.5, width - 1, height - 1);
+  cairo_stroke (cr);
+  cairo_restore (cr);
+}
+void gtk_render_layout (GtkStyleContext *c, cairo_t *cr, gdouble x, gdouble y, PangoLayout *layout)
+{
+  cairo_save (cr);
+  ctx_source (c, cr, false);
+  cairo_move_to (cr, x, y);
+  pango_cairo_show_layout (cr, layout);
+  cairo_restore (cr);
+}
+void gtk_render_line (GtkStyleContext *c, cairo_t *cr, gdouble x0, gdouble y0, gdouble x1, gdouble y1)
+{
+  cairo_save (cr);
+  ctx_source (c, cr, false);
+  cairo_set_line_width (cr, 1);
+  cairo_move_to (cr, x0 + 0.5, y0 + 0.5);
+  cairo_line_to (cr, x1 + 0.5, y1 + 0.5);
+  cairo_stroke (cr);
+  cairo_restore (cr);
+}
+void gtk_render_icon (GtkStyleContext *, cairo_t *cr, GdkPixbuf *pixbuf, gdouble x, gdouble y)
+{
+  gdk_cairo_set_source_pixbuf (cr, pixbuf, x, y);
+  cairo_paint (cr);
+}
+void gtk_render_icon_surface (GtkStyleContext *, cairo_t *cr, cairo_surface_t *surface, gdouble x, gdouble y)
+{
+  cairo_set_source_surface (cr, surface, x, y);
+  cairo_paint (cr);
+}
+
+} /* extern "C" */
+
+/* ======================================================================
+ * GTK 3 odds: bindings, icons for a scale, attached windows, cairo
+ * contexts of a window, column positions, events
+ * ====================================================================== */
+extern "C" {
+gboolean gtk_binding_set_activate (GtkBindingSet *binding_set, guint keyval, GdkModifierType modifiers, GObject *object)
+{
+  return binding_set_activate (binding_set, object, gdk_keyval_to_lower (keyval), (guint) modifiers & binding_mods) == 1;
+}
+
+/* Qt's icons scale themselves: the size is the size in pixels */
+GtkIconInfo *gtk_icon_theme_lookup_icon_for_scale (GtkIconTheme *theme, const gchar *icon_name, gint size, gint scale, GtkIconLookupFlags flags)
+{
+  return gtk_icon_theme_lookup_icon (theme, icon_name, size * qMax (1, scale), flags);
+}
+gboolean gtk_icon_info_is_symbolic (GtkIconInfo *i) { return i && i->name && g_str_has_suffix (i->name, "-symbolic"); }
+GdkPixbuf *gtk_icon_info_load_symbolic_for_context (GtkIconInfo *i, GtkStyleContext *, gboolean *was_symbolic, GError **error)
+{
+  return gtk_icon_info_load_symbolic (i, nullptr, nullptr, nullptr, nullptr, was_symbolic, error);
+}
+
+/* a popup's place relative to the window it belongs to (completion
+ * popups): kept; Qt places the popup itself */
+void gtk_window_set_attached_to (GtkWindow *window, GtkWidget *attach_widget)
+{
+  g_object_set_data (G_OBJECT (window), "gtkqt-attached-to", attach_widget);
+  g_object_notify (G_OBJECT (window), "attached-to");
+}
+GtkWidget *gtk_window_get_attached_to (GtkWindow *window) { return (GtkWidget *) g_object_get_data (G_OBJECT (window), "gtkqt-attached-to"); }
+void gdk_window_move_to_rect (GdkWindow *window, const GdkRectangle *rect, GdkGravity, GdkGravity window_anchor, GdkAnchorHints, gint dx, gint dy)
+{
+  QWidget *qw = window && window->widget ? gtkqt_qw (window->widget) : nullptr;
+  if (!qw || !rect) return;
+  QWidget *parent = qw->parentWidget () ? qw->parentWidget () : nullptr;
+  QPoint at (rect->x + dx, rect->y + rect->height + dy);
+  if (window_anchor == GDK_GRAVITY_SOUTH_WEST || window_anchor == GDK_GRAVITY_SOUTH) at.setY (rect->y - qw->height () + dy);
+  if (parent) at = parent->mapToGlobal (at);
+  qw->move (at);
+}
+
+/* ---------- which window a draw handler's cairo context is for ---------- */
+static cairo_user_data_key_t window_key;
+void gtkqt_cairo_set_window (cairo_t *cr, GdkWindow *window) { cairo_set_user_data (cr, &window_key, window, nullptr); }
+gboolean gtk_cairo_should_draw_window (cairo_t *cr, GdkWindow *window)
+{
+  auto *w = (GdkWindow *) cairo_get_user_data (cr, &window_key);
+  /* a widget drawing on its one window */
+  return !w || w == window;
+}
+/* the context is in the widget's coordinates; the window's are offset */
+void gtk_cairo_transform_to_window (cairo_t *cr, GtkWidget *widget, GdkWindow *window)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  QWidget *win = window ? (window->qw ? window->qw : (window->widget ? gtkqt_qw (window->widget) : nullptr)) : nullptr;
+  if (!qw || !win || qw == win) return;
+  QPoint o = win->mapTo (qw->window (), QPoint (0, 0)) - qw->mapTo (qw->window (), QPoint (0, 0));
+  cairo_translate (cr, o.x () - window->origin_x, o.y () - window->origin_y);
+}
+
+GdkRGBA *gdk_rgba_copy (const GdkRGBA *rgba) { return rgba ? (GdkRGBA *) g_memdup2 (rgba, sizeof (GdkRGBA)) : nullptr; }
+void gdk_rgba_free (GdkRGBA *rgba) { g_free (rgba); }
+gboolean gdk_rgba_equal (gconstpointer a, gconstpointer b)
+{
+  auto *x = (const GdkRGBA *) a, *y = (const GdkRGBA *) b;
+  return x->red == y->red && x->green == y->green && x->blue == y->blue && x->alpha == y->alpha;
+}
+guint gdk_rgba_hash (gconstpointer p)
+{
+  auto *c = (const GdkRGBA *) p;
+  return ((guint) (c->red * 255) << 24) ^ ((guint) (c->green * 255) << 16) ^ ((guint) (c->blue * 255) << 8) ^ (guint) (c->alpha * 255);
+}
+gboolean gdk_cairo_get_clip_rectangle (cairo_t *cr, GdkRectangle *rect)
+{
+  double x1, y1, x2, y2;
+  cairo_clip_extents (cr, &x1, &y1, &x2, &y2);
+  bool empty = x1 >= x2 || y1 >= y2;
+  if (rect) {
+    rect->x = (int) std::floor (x1);
+    rect->y = (int) std::floor (y1);
+    rect->width = (int) std::ceil (x2) - rect->x;
+    rect->height = (int) std::ceil (y2) - rect->y;
+  }
+  return !empty;
+}
+cairo_surface_t *gdk_cairo_surface_create_from_pixbuf (const GdkPixbuf *pixbuf, int scale, GdkWindow *)
+{
+  QImage img = gtkqt_pixbuf_image (const_cast<GdkPixbuf *> (pixbuf)).convertToFormat (QImage::Format_ARGB32_Premultiplied);
+  cairo_surface_t *s = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, img.width (), img.height ());
+  cairo_surface_flush (s);
+  unsigned char *d = cairo_image_surface_get_data (s);
+  int stride = cairo_image_surface_get_stride (s);
+  for (int y = 0; y < img.height (); y++) memcpy (d + y * stride, img.constScanLine (y), img.width () * 4);
+  cairo_surface_mark_dirty (s);
+  if (scale > 1) cairo_surface_set_device_scale (s, scale, scale);
+  return s;
+}
+gboolean gdk_event_get_scroll_deltas (const GdkEvent *event, gdouble *dx, gdouble *dy)
+{
+  if (!event || event->type != GDK_SCROLL || event->scroll.direction != GDK_SCROLL_SMOOTH) return FALSE;
+  if (dx) *dx = event->scroll.delta_x;
+  if (dy) *dy = event->scroll.delta_y;
+  return TRUE;
+}
+gboolean gdk_event_get_scroll_direction (const GdkEvent *event, GdkScrollDirection *direction)
+{
+  if (!event || event->type != GDK_SCROLL || event->scroll.direction == GDK_SCROLL_SMOOTH) return FALSE;
+  if (direction) *direction = event->scroll.direction;
+  return TRUE;
+}
+guint gdk_threads_add_idle_full (gint priority, GSourceFunc function, gpointer data, GDestroyNotify notify)
+{
+  return g_idle_add_full (priority, function, data, notify);
+}
+guint gdk_threads_add_timeout_full (gint priority, guint interval, GSourceFunc function, gpointer data, GDestroyNotify notify)
+{
+  return g_timeout_add_full (priority, interval, function, data, notify);
+}
+
+/* the mnemonic's key: the letter after the underline */
+guint gtk_label_get_mnemonic_keyval (GtkLabel *label)
+{
+  const gchar *l = gtk_label_get_label (label);
+  for (const gchar *p = l; p && *p; p = g_utf8_next_char (p))
+    if (*p == '_' && p[1] && p[1] != '_') return gdk_keyval_to_lower (gdk_unicode_to_keyval (g_utf8_get_char (p + 1)));
+    else if (*p == '_' && p[1] == '_') p++;
+  return GDK_KEY_VoidSymbol;
+}
+
+/* sizes asked of any widget: its class's (a program's) or Qt's */
+GtkSizeRequestMode gtk_widget_get_request_mode (GtkWidget *w) { return GTK_WIDGET_GET_CLASS (w)->get_request_mode (w); }
+void gtk_widget_get_preferred_width (GtkWidget *w, gint *minimum, gint *natural) { GTK_WIDGET_GET_CLASS (w)->get_preferred_width (w, minimum, natural); }
+void gtk_widget_get_preferred_height (GtkWidget *w, gint *minimum, gint *natural) { GTK_WIDGET_GET_CLASS (w)->get_preferred_height (w, minimum, natural); }
+void gtk_widget_get_preferred_height_for_width (GtkWidget *w, gint width, gint *minimum, gint *natural)
+{
+  GTK_WIDGET_GET_CLASS (w)->get_preferred_height_for_width (w, width, minimum, natural);
+}
+void gtk_widget_get_preferred_width_for_height (GtkWidget *w, gint height, gint *minimum, gint *natural)
+{
+  GTK_WIDGET_GET_CLASS (w)->get_preferred_width_for_height (w, height, minimum, natural);
+}
 } /* extern "C" */

@@ -212,6 +212,62 @@ GtkWidget *gtk_alignment_new (gfloat xalign, gfloat yalign, gfloat xscale, gfloa
 void       gtk_alignment_set (GtkAlignment *alignment, gfloat xalign, gfloat yalign, gfloat xscale, gfloat yscale);
 void       gtk_alignment_set_padding (GtkAlignment *alignment, guint top, guint bottom, guint left, guint right);
 
+/* GtkListBox (GTK 3): rows of any widgets, selection, sorting, filtering */
+GTKQT_SIMPLE_TYPE (GtkListBoxRow, GtkBin)
+GTKQT_SIMPLE_TYPE (GtkListBox, GtkContainer)
+#define GTK_TYPE_LIST_BOX       (gtk_list_box_get_type ())
+#define GTK_LIST_BOX(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_LIST_BOX, GtkListBox))
+#define GTK_IS_LIST_BOX(o)      (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_LIST_BOX))
+#define GTK_TYPE_LIST_BOX_ROW   (gtk_list_box_row_get_type ())
+#define GTK_LIST_BOX_ROW(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_LIST_BOX_ROW, GtkListBoxRow))
+#define GTK_IS_LIST_BOX_ROW(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_LIST_BOX_ROW))
+typedef gboolean (*GtkListBoxFilterFunc) (GtkListBoxRow *row, gpointer user_data);
+typedef gint (*GtkListBoxSortFunc) (GtkListBoxRow *row1, GtkListBoxRow *row2, gpointer user_data);
+typedef void (*GtkListBoxUpdateHeaderFunc) (GtkListBoxRow *row, GtkListBoxRow *before, gpointer user_data);
+typedef void (*GtkListBoxForeachFunc) (GtkListBox *box, GtkListBoxRow *row, gpointer user_data);
+typedef GtkWidget *(*GtkListBoxCreateWidgetFunc) (gpointer item, gpointer user_data);
+GType      gtk_list_box_get_type (void) G_GNUC_CONST;
+GType      gtk_list_box_row_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_list_box_new (void);
+void       gtk_list_box_insert (GtkListBox *box, GtkWidget *child, gint position);
+void       gtk_list_box_prepend (GtkListBox *box, GtkWidget *child);
+void       gtk_list_box_select_row (GtkListBox *box, GtkListBoxRow *row);
+void       gtk_list_box_unselect_row (GtkListBox *box, GtkListBoxRow *row);
+void       gtk_list_box_select_all (GtkListBox *box);
+void       gtk_list_box_unselect_all (GtkListBox *box);
+GtkListBoxRow *gtk_list_box_get_selected_row (GtkListBox *box);
+GList     *gtk_list_box_get_selected_rows (GtkListBox *box);
+void       gtk_list_box_selected_foreach (GtkListBox *box, GtkListBoxForeachFunc func, gpointer data);
+void       gtk_list_box_set_selection_mode (GtkListBox *box, GtkSelectionMode mode);
+GtkSelectionMode gtk_list_box_get_selection_mode (GtkListBox *box);
+void       gtk_list_box_set_activate_on_single_click (GtkListBox *box, gboolean single);
+gboolean   gtk_list_box_get_activate_on_single_click (GtkListBox *box);
+GtkListBoxRow *gtk_list_box_get_row_at_index (GtkListBox *box, gint index_);
+GtkListBoxRow *gtk_list_box_get_row_at_y (GtkListBox *box, gint y);
+void       gtk_list_box_set_sort_func (GtkListBox *box, GtkListBoxSortFunc sort_func, gpointer user_data, GDestroyNotify destroy);
+void       gtk_list_box_set_filter_func (GtkListBox *box, GtkListBoxFilterFunc filter_func, gpointer user_data, GDestroyNotify destroy);
+void       gtk_list_box_set_header_func (GtkListBox *box, GtkListBoxUpdateHeaderFunc update_header, gpointer user_data, GDestroyNotify destroy);
+void       gtk_list_box_invalidate_sort (GtkListBox *box);
+void       gtk_list_box_invalidate_filter (GtkListBox *box);
+void       gtk_list_box_invalidate_headers (GtkListBox *box);
+void       gtk_list_box_set_placeholder (GtkListBox *box, GtkWidget *placeholder);
+void       gtk_list_box_set_adjustment (GtkListBox *box, GtkAdjustment *adjustment);
+GtkAdjustment *gtk_list_box_get_adjustment (GtkListBox *box);
+void       gtk_list_box_drag_highlight_row (GtkListBox *box, GtkListBoxRow *row);
+void       gtk_list_box_drag_unhighlight_row (GtkListBox *box);
+void       gtk_list_box_bind_model (GtkListBox *box, GListModel *model, GtkListBoxCreateWidgetFunc create_widget_func, gpointer user_data,
+                                    GDestroyNotify user_data_free_func);
+GtkWidget *gtk_list_box_row_new (void);
+gint       gtk_list_box_row_get_index (GtkListBoxRow *row);
+void       gtk_list_box_row_changed (GtkListBoxRow *row);
+gboolean   gtk_list_box_row_is_selected (GtkListBoxRow *row);
+void       gtk_list_box_row_set_activatable (GtkListBoxRow *row, gboolean activatable);
+gboolean   gtk_list_box_row_get_activatable (GtkListBoxRow *row);
+void       gtk_list_box_row_set_selectable (GtkListBoxRow *row, gboolean selectable);
+gboolean   gtk_list_box_row_get_selectable (GtkListBoxRow *row);
+void       gtk_list_box_row_set_header (GtkListBoxRow *row, GtkWidget *header);
+GtkWidget *gtk_list_box_row_get_header (GtkListBoxRow *row);
+
 /* GtkEventBox (GTK 2/3) - just a bin */
 GTKQT_SIMPLE_TYPE (GtkEventBox, GtkBin)
 #define GTK_TYPE_EVENT_BOX (gtk_event_box_get_type ())

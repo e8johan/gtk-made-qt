@@ -30,6 +30,7 @@ set(GTKQT_SOURCES
     src/drawing.cpp
     src/pixbuf.cpp
     src/layout.cpp
+    src/listbox.cpp
     src/textlayout.cpp
     src/devices.cpp
     src/treemodel.cpp

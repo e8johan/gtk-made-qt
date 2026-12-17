@@ -2944,6 +2944,34 @@ void gtk_tree_view_expand_to_path (GtkTreeView *view, GtkTreePath *path)
  * viewport, where row events come from) and tree (the whole list) ---------- */
 static QTreeView *qtv (GtkTreeView *view) { return gtkqt_q<QTreeView> (GTK_WIDGET (view)); }
 
+extern "C" {
+/* where the column starts in the rows' (bin window) coordinates */
+gint gtk_tree_view_column_get_x_offset (GtkTreeViewColumn *c)
+{
+  GtkWidget *v = cd (c)->view;
+  QTreeView *tv = v ? qtv (GTK_TREE_VIEW (v)) : nullptr;
+  ViewData *d = v ? vd (v) : nullptr;
+  int i = d ? d->columns.indexOf (c) : -1;
+  return tv && i >= 0 ? tv->header ()->sectionViewportPosition (i) : 0;
+}
+/* a cell's place in its column: the cells before it at their natural width */
+gboolean gtk_tree_view_column_cell_get_position (GtkTreeViewColumn *c, GtkCellRenderer *cell, gint *x_offset, gint *width)
+{
+  int x = 0;
+  for (const Cell &k : cd (c)->cells) {
+    gint mn = 0, nat = 0;
+    if (k.renderer->visible) gtk_cell_renderer_get_preferred_width (k.renderer, cd (c)->view, &mn, &nat);
+    if (k.renderer == cell) {
+      if (x_offset) *x_offset = x;
+      if (width) *width = k.renderer->visible ? nat : 0;
+      return TRUE;
+    }
+    if (k.renderer->visible) x += nat;
+  }
+  return FALSE;
+}
+}
+
 gboolean gtk_tree_view_get_path_at_pos (GtkTreeView *view, gint x, gint y, GtkTreePath **path, GtkTreeViewColumn **column,
                                         gint *cell_x, gint *cell_y)
 {

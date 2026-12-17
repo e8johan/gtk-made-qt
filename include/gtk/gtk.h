@@ -41,6 +41,9 @@
 #include <gtk/gtkqt-gtk1.h>
 #include <gtk/gtkqt-accessible.h>
 #include <gtk/gtkqt-compat.h>
+#if !defined (GTKQT_API_VERSION) || GTKQT_API_VERSION >= 3
+#include <gtk/gtkqt-autocleanups.h>
+#endif
 #ifdef GTKQT_VISIBILITY_PUSHED_GTK
 #pragma GCC visibility pop
 #endif
