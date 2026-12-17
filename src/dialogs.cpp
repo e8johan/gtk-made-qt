@@ -18,24 +18,30 @@
  * ====================================================================== */
 G_DEFINE_TYPE (GtkDialog, gtk_dialog, GTK_TYPE_WINDOW)
 
-static void gtk_dialog_init (GtkDialog *) {}
-
-static void dialog_constructed (GObject *o)
+/* GTK layout: the content vbox fills the window; the action area is packed
+ * at its end. GTK 2 code reaches both through the public fields. They exist
+ * from instance init on, as in GTK: subclasses pack into them in theirs. */
+static void gtk_dialog_init (GtkDialog *d)
 {
-  G_OBJECT_CLASS (gtk_dialog_parent_class)->constructed (o);
-  GtkDialog *d = GTK_DIALOG (o);
-  /* GTK layout: the content vbox fills the window; the action area is packed
-   * at its end. GTK 2 code reaches both through the public fields. */
   d->vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  g_object_ref_sink (d->vbox);
   d->action_area = gtk_button_box_new (GTK_ORIENTATION_HORIZONTAL);
   gtk_container_set_border_width (GTK_CONTAINER (d->vbox), 8);
   gtk_box_pack_end (GTK_BOX (d->vbox), d->action_area, FALSE, TRUE, 0);
   gtk_widget_show (d->action_area);
   gtk_widget_show (d->vbox);
-  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (d)); qw && !qw->property ("gtkqt-self-drawn").toBool ())
+}
+
+/* the Qt window exists now (the class's own create hook): put the box in */
+static void dialog_constructed (GObject *o)
+{
+  G_OBJECT_CLASS (gtk_dialog_parent_class)->constructed (o);
+  GtkDialog *d = GTK_DIALOG (o);
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (d)); qw && !qw->property ("gtkqt-self-drawn").toBool ()) {
     gtk_container_add (GTK_CONTAINER (d), d->vbox);
-  else
-    g_object_ref_sink (d->vbox);   /* file chooser: Qt draws everything itself */
+    g_object_unref (d->vbox);   /* the window holds it now */
+  }
+  /* file chooser: Qt draws everything itself; the box stays ours */
 }
 
 static void dialog_dispose (GObject *o)

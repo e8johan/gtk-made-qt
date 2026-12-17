@@ -273,6 +273,7 @@ static void add_child (GtkBuilder *b, GObject *parent, GObject *child, const QSt
     return;
   }
   if (!cw) return;
+  if (GTK_IS_FRAME (parent) && type == "label") { gtk_frame_set_label_widget (GTK_FRAME (parent), cw); return; }
   if (GTK_IS_WINDOW (parent) && type == "titlebar") { gtk_window_set_titlebar (GTK_WINDOW (parent), cw); return; }
   if (GTK_IS_HEADER_BAR (parent)) {
     if (type == "title") gtk_header_bar_set_title_widget (GTK_HEADER_BAR (parent), cw);

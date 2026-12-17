@@ -531,6 +531,8 @@ static void text_class_init (GtkCellRendererClass *klass)
   /* accepted; Qt's item painting decides */
   gtkqt_prop (klass, g_param_spec_enum ("alignment", nullptr, nullptr, PANGO_TYPE_ALIGNMENT, PANGO_ALIGN_LEFT, RW),
               [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_enum ("wrap-mode", nullptr, nullptr, PANGO_TYPE_WRAP_MODE, PANGO_WRAP_CHAR, RW),
+              [] (GObject *, const GValue *) {}, nullptr);
   for (const char *name : { "wrap-width", "width-chars", "max-width-chars", "rise", "stretch", "style", "variant" })
     gtkqt_prop (klass, g_param_spec_int (name, nullptr, nullptr, -G_MAXINT, G_MAXINT, 0, RW), [] (GObject *, const GValue *) {}, nullptr);
   for (const char *name : { "foreground-set", "background-set", "weight-set", "ellipsize-set", "strikethrough", "underline-set",
