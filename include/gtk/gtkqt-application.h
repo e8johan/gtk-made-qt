@@ -34,6 +34,8 @@ void            gtk_application_set_accels_for_action (GtkApplication *applicati
                                                        const gchar * const *accels);
 void            gtk_application_add_accelerator (GtkApplication *application, const gchar *accelerator,
                                                  const gchar *action_name, GVariant *parameter);
+typedef enum { GTK_APPLICATION_INHIBIT_LOGOUT = 1 << 0, GTK_APPLICATION_INHIBIT_SWITCH = 1 << 1,
+               GTK_APPLICATION_INHIBIT_SUSPEND = 1 << 2, GTK_APPLICATION_INHIBIT_IDLE = 1 << 3 } GtkApplicationInhibitFlags;
 guint           gtk_application_inhibit (GtkApplication *application, GtkWindow *window, int flags, const gchar *reason);
 void            gtk_application_uninhibit (GtkApplication *application, guint cookie);
 

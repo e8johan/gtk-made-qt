@@ -36,6 +36,7 @@ struct WindowData {
   bool user_ref = true;
   GtkApplication *application = nullptr;
   GtkWidget *titlebar = nullptr;
+  GtkWindowGroup *group = nullptr;
 };
 
 static WindowData *window_data (GtkWindow *w)
@@ -186,13 +187,102 @@ static void gtk_window_class_init (GtkWindowClass *klass)
               [] (GObject *o, const GValue *v) { gtk_window_set_titlebar (GTK_WINDOW (o), (GtkWidget *) g_value_get_object (v)); }, nullptr);
 }
 
+/* ---------- GtkWindowGroup ----------
+ * GTK's grabs (modal windows) act within a group. Windows not put in one
+ * share the default group, so a modal window blocks the whole application,
+ * as Qt::ApplicationModal does; a modal window whose transient parent is in
+ * a group of its own blocks just that parent (Qt::WindowModal). */
+struct _GtkWindowGroup { GObject parent_instance; QList<GtkWindow *> *windows; };
+typedef struct { GObjectClass parent_class; } GtkWindowGroupClass;
+G_DEFINE_TYPE (GtkWindowGroup, gtk_window_group, G_TYPE_OBJECT)
+static void gtk_window_group_init (GtkWindowGroup *g) { g->windows = new QList<GtkWindow *>; }
+static void window_group_dispose (GObject *o)
+{
+  auto *g = (GtkWindowGroup *) o;
+  while (!g->windows->isEmpty ()) gtk_window_group_remove_window (g, g->windows->first ());
+  G_OBJECT_CLASS (gtk_window_group_parent_class)->dispose (o);
+}
+static void window_group_finalize (GObject *o)
+{
+  delete ((GtkWindowGroup *) o)->windows;
+  G_OBJECT_CLASS (gtk_window_group_parent_class)->finalize (o);
+}
+static void gtk_window_group_class_init (GtkWindowGroupClass *k)
+{
+  G_OBJECT_CLASS (k)->dispose = window_group_dispose;
+  G_OBJECT_CLASS (k)->finalize = window_group_finalize;
+}
+
+static GtkWindowGroup *default_group ()
+{
+  static GtkWindowGroup *g = (GtkWindowGroup *) g_object_new (gtk_window_group_get_type (), nullptr);
+  return g;
+}
+
+Qt::WindowModality gtkqt_window_modality (GtkWindow *w)
+{
+  WindowData *d = window_data (w);
+  GtkWindow *t = d->transient_for;
+  if (d->group || (t && window_data (t)->group)) return t ? Qt::WindowModal : Qt::ApplicationModal;
+  return Qt::ApplicationModal;
+}
+
+extern "C" {
+GtkWindowGroup *gtk_window_group_new (void) { return (GtkWindowGroup *) g_object_new (gtk_window_group_get_type (), nullptr); }
+void gtk_window_group_add_window (GtkWindowGroup *g, GtkWindow *w)
+{
+  WindowData *d = window_data (w);
+  if (d->group == g) return;
+  g_object_ref (g);
+  if (d->group) gtk_window_group_remove_window (d->group, w);
+  d->group = g;
+  g->windows->append (w);
+  g_object_weak_ref (G_OBJECT (w), [] (gpointer data, GObject *o) {
+    auto *grp = (GtkWindowGroup *) data;
+    grp->windows->removeAll ((GtkWindow *) o);
+    g_object_unref (grp);
+  }, g);
+}
+void gtk_window_group_remove_window (GtkWindowGroup *g, GtkWindow *w)
+{
+  WindowData *d = window_data (w);
+  if (d->group != g) return;
+  d->group = nullptr;
+  g->windows->removeAll (w);
+  g_object_weak_unref (G_OBJECT (w), [] (gpointer data, GObject *o) {
+    auto *grp = (GtkWindowGroup *) data;
+    grp->windows->removeAll ((GtkWindow *) o);
+    g_object_unref (grp);
+  }, g);
+  g_object_unref (g);
+}
+GList *gtk_window_group_list_windows (GtkWindowGroup *g)
+{
+  GList *l = nullptr;
+  for (GtkWindow *w : *g->windows) l = g_list_prepend (l, w);
+  return g_list_reverse (l);
+}
+GtkWidget *gtk_window_group_get_current_grab (GtkWindowGroup *g)
+{
+  for (GtkWindow *w : *g->windows)
+    if (window_data (w)->modal && gtk_widget_get_visible (GTK_WIDGET (w))) return GTK_WIDGET (w);
+  return nullptr;
+}
+GtkWindowGroup *gtk_window_get_group (GtkWindow *w)
+{
+  if (w && window_data (w)->group) return window_data (w)->group;
+  return default_group ();
+}
+gboolean gtk_window_has_group (GtkWindow *w) { return window_data (w)->group != nullptr; }
+}
+
 void gtkqt_window_before_show (GtkWidget *w)
 {
   WindowData *d = window_data (GTK_WINDOW (w));
   QWidget *qw = gtkqt_qw (w);
   if (!qw || d->shown_once) return;
   d->shown_once = true;
-  if (d->modal) qw->setWindowModality (Qt::ApplicationModal);
+  if (d->modal) qw->setWindowModality (gtkqt_window_modality (GTK_WINDOW (w)));
   /* GTK focuses the first focusable widget in geometric order (top to
    * bottom, then left to right), Qt the first one created: for dialogs
    * built with their buttons first, that would be a button. */
@@ -361,7 +451,7 @@ void gtk_window_set_modal (GtkWindow *window, gboolean modal)
   if (!qw) return;
   bool was_visible = qw->isVisible ();
   if (was_visible) qw->hide ();   /* Qt can't change modality of a visible window */
-  qw->setWindowModality (modal ? Qt::ApplicationModal : Qt::NonModal);
+  qw->setWindowModality (modal ? gtkqt_window_modality (window) : Qt::NonModal);
   if (was_visible) qw->show ();
 }
 

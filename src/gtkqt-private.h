@@ -170,6 +170,7 @@ void gtkqt_bin_place_simple (GtkContainer *container, GtkWidget *child);
 void gtkqt_bin_unplace_simple (GtkContainer *container, GtkWidget *child);
 QWidget *gtkqt_content (GtkWidget *container);   /* where children go (defaults to the QWidget) */
 void gtkqt_window_before_show (GtkWidget *window);
+Qt::WindowModality gtkqt_window_modality (GtkWindow *window);   /* by its window group */
 void gtkqt_window_set_menubar_widget (GtkWindow *window, QWidget *menubar);
 void gtkqt_window_set_application_internal (GtkWindow *window, GtkApplication *app);
 

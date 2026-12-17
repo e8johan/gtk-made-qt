@@ -93,6 +93,7 @@ struct _GtkWidget {
   GtkWidgetPrivate *priv;
 };
 
+struct _GtkSelectionData;
 struct _GtkWidgetClass {
   GInitiallyUnownedClass parent_class;
 
@@ -139,6 +140,25 @@ struct _GtkWidgetClass {
   gboolean (*focus)                (GtkWidget *widget, gint direction);
   gboolean (*mnemonic_activate)    (GtkWidget *widget, gboolean group_cycling);
   void     (*compute_expand)       (GtkWidget *widget, gboolean *hexpand_p, gboolean *vexpand_p);
+  /* GTK 2/3 class closures of the window, selection and drag signals */
+  gboolean (*map_event)            (GtkWidget *widget, GdkEventAny *event);
+  gboolean (*unmap_event)          (GtkWidget *widget, GdkEventAny *event);
+  gboolean (*window_state_event)   (GtkWidget *widget, GdkEventWindowState *event);
+  gboolean (*visibility_notify_event) (GtkWidget *widget, GdkEventVisibility *event);
+  gboolean (*selection_clear_event) (GtkWidget *widget, GdkEventSelection *event);
+  void     (*selection_get)        (GtkWidget *widget, struct _GtkSelectionData *selection_data, guint info, guint time_);
+  void     (*selection_received)   (GtkWidget *widget, struct _GtkSelectionData *selection_data, guint time_);
+  void     (*drag_begin)           (GtkWidget *widget, GdkDragContext *context);
+  void     (*drag_end)             (GtkWidget *widget, GdkDragContext *context);
+  void     (*drag_data_get)        (GtkWidget *widget, GdkDragContext *context, struct _GtkSelectionData *selection_data, guint info, guint time_);
+  void     (*drag_data_delete)     (GtkWidget *widget, GdkDragContext *context);
+  void     (*drag_leave)           (GtkWidget *widget, GdkDragContext *context, guint time_);
+  gboolean (*drag_motion)          (GtkWidget *widget, GdkDragContext *context, gint x, gint y, guint time_);
+  gboolean (*drag_drop)            (GtkWidget *widget, GdkDragContext *context, gint x, gint y, guint time_);
+  void     (*drag_data_received)   (GtkWidget *widget, GdkDragContext *context, gint x, gint y,
+                                    struct _GtkSelectionData *selection_data, guint info, guint time_);
+  void     (*style_set)            (GtkWidget *widget, GtkStyle *previous_style);
+  void     (*state_changed)        (GtkWidget *widget, GtkStateType previous_state);
   gpointer gtk3_reserved[6];
 
   /*< private >*/
@@ -193,6 +213,20 @@ GType gtk_widget_get_type (void) G_GNUC_CONST;
 GType gtk_container_get_type (void) G_GNUC_CONST;
 GType gtk_bin_get_type (void) G_GNUC_CONST;
 GType gtk_window_get_type (void) G_GNUC_CONST;
+
+/* GtkWindowGroup: modal windows block only their own group */
+typedef struct _GtkWindowGroup GtkWindowGroup;
+#define GTK_TYPE_WINDOW_GROUP   (gtk_window_group_get_type ())
+#define GTK_WINDOW_GROUP(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_WINDOW_GROUP, GtkWindowGroup))
+#define GTK_IS_WINDOW_GROUP(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_WINDOW_GROUP))
+GType           gtk_window_group_get_type (void) G_GNUC_CONST;
+GtkWindowGroup *gtk_window_group_new (void);
+void            gtk_window_group_add_window (GtkWindowGroup *window_group, GtkWindow *window);
+void            gtk_window_group_remove_window (GtkWindowGroup *window_group, GtkWindow *window);
+GList          *gtk_window_group_list_windows (GtkWindowGroup *window_group);
+GtkWidget      *gtk_window_group_get_current_grab (GtkWindowGroup *window_group);
+GtkWindowGroup *gtk_window_get_group (GtkWindow *window);
+gboolean        gtk_window_has_group (GtkWindow *window);
 
 /* ---- initialisation and main loop ---- */
 void     gtkqt_init (int *argc, char ***argv, int api_version);

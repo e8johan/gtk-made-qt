@@ -94,7 +94,7 @@ int gtkqt_dialog_run_loop (GtkDialog *dialog)
   gulong h3 = g_signal_connect (dialog, "destroy", G_CALLBACK (+[] (GtkWidget *, gpointer p) {
     auto *c = static_cast<Ctx *> (p); c->loop->quit (); }), &ctx);
   QWidget *qw = gtkqt_qw (GTK_WIDGET (dialog));
-  if (qw && !qw->isVisible ()) qw->setWindowModality (Qt::ApplicationModal);
+  if (qw && !qw->isVisible ()) qw->setWindowModality (gtkqt_window_modality (GTK_WINDOW (dialog)));
   gtk_widget_show (GTK_WIDGET (dialog));
   loop.exec ();
   if (g_signal_handler_is_connected (dialog, h1)) g_signal_handler_disconnect (dialog, h1);

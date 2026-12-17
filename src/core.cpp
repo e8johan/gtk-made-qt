@@ -41,6 +41,21 @@ int gtkqt_api = 3;
   }
 #define EV(val, nick) { val, #val, nick }
 
+extern "C" GType gdk_modifier_type_get_type (void)
+{
+  static GType t = 0;
+  if (!t) {
+    static const GFlagsValue v[] = {
+      EV (GDK_SHIFT_MASK, "shift-mask"), EV (GDK_LOCK_MASK, "lock-mask"), EV (GDK_CONTROL_MASK, "control-mask"),
+      EV (GDK_MOD1_MASK, "mod1-mask"), EV (GDK_MOD2_MASK, "mod2-mask"), EV (GDK_MOD3_MASK, "mod3-mask"),
+      EV (GDK_MOD4_MASK, "mod4-mask"), EV (GDK_MOD5_MASK, "mod5-mask"), EV (GDK_BUTTON1_MASK, "button1-mask"),
+      EV (GDK_BUTTON2_MASK, "button2-mask"), EV (GDK_BUTTON3_MASK, "button3-mask"), EV (GDK_BUTTON4_MASK, "button4-mask"),
+      EV (GDK_BUTTON5_MASK, "button5-mask"), EV (GDK_SUPER_MASK, "super-mask"), EV (GDK_HYPER_MASK, "hyper-mask"),
+      EV (GDK_META_MASK, "meta-mask"), EV (GDK_RELEASE_MASK, "release-mask"), { 0, nullptr, nullptr } };
+    t = g_flags_register_static ("GdkModifierType", v);
+  }
+  return t;
+}
 GTKQT_ENUM (gtk_align_get_type, "GtkAlign", EV (GTK_ALIGN_FILL, "fill"), EV (GTK_ALIGN_START, "start"),
             EV (GTK_ALIGN_END, "end"), EV (GTK_ALIGN_CENTER, "center"), EV (GTK_ALIGN_BASELINE, "baseline"))
 GTKQT_ENUM (gtk_orientation_get_type, "GtkOrientation", EV (GTK_ORIENTATION_HORIZONTAL, "horizontal"),
@@ -1178,14 +1193,14 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_ENTER] = sigev ("enter-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, enter_notify_event));
   widget_signals[SIG_LEAVE] = sigev ("leave-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, leave_notify_event));
   widget_signals[SIG_CONFIGURE] = sigev ("configure-event", G_STRUCT_OFFSET (GtkWidgetClass, configure_event));
-  sigev ("window-state-event", 0);
-  sigev ("map-event", 0);
+  sigev ("window-state-event", G_STRUCT_OFFSET (GtkWidgetClass, window_state_event));
+  sigev ("map-event", G_STRUCT_OFFSET (GtkWidgetClass, map_event));
   sigev ("proximity-in-event", 0);
   sigev ("proximity-out-event", 0);
   /* GTK 2: handlers may change the requisition; Qt lays out by size hints */
   g_signal_new ("size-request", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_POINTER);
-  sigev ("unmap-event", 0);
-  sigev ("visibility-notify-event", 0);
+  sigev ("unmap-event", G_STRUCT_OFFSET (GtkWidgetClass, unmap_event));
+  sigev ("visibility-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, visibility_notify_event));
   g_signal_new ("popup-menu", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), G_STRUCT_OFFSET (GtkWidgetClass, popup_menu), g_signal_accumulator_true_handled,
                 nullptr, nullptr, G_TYPE_BOOLEAN, 0);
   g_signal_new ("style-updated", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, style_updated), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
@@ -1196,27 +1211,27 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_EXPOSE] = sigev ("expose-event", G_STRUCT_OFFSET (GtkWidgetClass, expose_event));
   sigev ("client-event", 0);   /* X client messages: never delivered without X */
   /* answer to gtk_selection_convert (GtkSelectionData *, guint time) */
-  g_signal_new ("selection-received", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2,
+  g_signal_new ("selection-received", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, selection_received), nullptr, nullptr, nullptr, G_TYPE_NONE, 2,
                 G_TYPE_POINTER, G_TYPE_UINT);
   /* the owner side (gtk_selection_owner_set): (GtkSelectionData *, guint info, guint time) */
-  g_signal_new ("selection-get", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 3,
+  g_signal_new ("selection-get", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, selection_get), nullptr, nullptr, nullptr, G_TYPE_NONE, 3,
                 G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
-  sigev ("selection-clear-event", 0);
+  sigev ("selection-clear-event", G_STRUCT_OFFSET (GtkWidgetClass, selection_clear_event));
   /* GTK 2 drag-and-drop and style signals (gtk2.cpp emits them) */
-  g_signal_new ("style-set", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
-  g_signal_new ("state-changed", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
-  g_signal_new ("drag-motion", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+  g_signal_new ("style-set", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, style_set), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("state-changed", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, state_changed), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
+  g_signal_new ("drag-motion", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_motion), g_signal_accumulator_true_handled, nullptr, nullptr,
                 G_TYPE_BOOLEAN, 4, G_TYPE_OBJECT, G_TYPE_INT, G_TYPE_INT, G_TYPE_UINT);
-  g_signal_new ("drag-drop", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+  g_signal_new ("drag-drop", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_drop), g_signal_accumulator_true_handled, nullptr, nullptr,
                 G_TYPE_BOOLEAN, 4, G_TYPE_OBJECT, G_TYPE_INT, G_TYPE_INT, G_TYPE_UINT);
-  g_signal_new ("drag-leave", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_OBJECT, G_TYPE_UINT);
-  g_signal_new ("drag-data-received", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 6,
+  g_signal_new ("drag-leave", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_leave), nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_OBJECT, G_TYPE_UINT);
+  g_signal_new ("drag-data-received", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_received), nullptr, nullptr, nullptr, G_TYPE_NONE, 6,
                 G_TYPE_OBJECT, G_TYPE_INT, G_TYPE_INT, G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
-  g_signal_new ("drag-begin", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
-  g_signal_new ("drag-end", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
-  g_signal_new ("drag-data-get", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+  g_signal_new ("drag-begin", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_begin), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("drag-end", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_end), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("drag-data-get", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_get), nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
                 G_TYPE_OBJECT, G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
-  g_signal_new ("drag-data-delete", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("drag-data-delete", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_delete), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
   widget_signals[SIG_GRAB_FOCUS] = sig0 ("grab-focus", 0);
   widget_signals[SIG_STATE_FLAGS_CHANGED] = g_signal_new ("state-flags-changed", t, G_SIGNAL_RUN_FIRST,
                                                           G_STRUCT_OFFSET (GtkWidgetClass, state_flags_changed), nullptr,

@@ -4321,10 +4321,41 @@ void accel_apply (GtkWidget *item, const AccelEntry &e)
   g_object_set_data (G_OBJECT (item), "gtkqt-accel-mods", GUINT_TO_POINTER (e.mods));
 }
 
+/* paths left out of gtk_accel_map_save and _foreach */
+QList<GPatternSpec *> &accel_filters () { static QList<GPatternSpec *> l; return l; }
+bool accel_filtered (const QByteArray &path)
+{
+  for (GPatternSpec *p : accel_filters ())
+    if (g_pattern_spec_match_string (p, path.constData ())) return true;
+  return false;
+}
+GtkAccelMap *accel_map_object (bool create);
+
 void accel_changed (const QByteArray &path)
 {
   const AccelEntry e = accel_map ().value (path);
   for (GtkWidget *w : accel_items ().values (path)) accel_apply (w, e);
+  if (GtkAccelMap *m = accel_map_object (false))
+    g_signal_emit_by_name (m, ("changed::" + path).constData (), path.constData (), e.key, (GdkModifierType) e.mods);
+}
+}
+
+/* the GtkAccelMap object: "changed" (detailed by path) on every change */
+struct _GtkAccelMap { GObject parent_instance; };
+typedef struct { GObjectClass parent_class; } GtkAccelMapClass;
+G_DEFINE_TYPE (GtkAccelMap, gtk_accel_map, G_TYPE_OBJECT)
+static void gtk_accel_map_init (GtkAccelMap *) {}
+static void gtk_accel_map_class_init (GtkAccelMapClass *k)
+{
+  g_signal_new ("changed", G_TYPE_FROM_CLASS (k), (GSignalFlags) (G_SIGNAL_DETAILED | G_SIGNAL_RUN_LAST), 0, nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 3, G_TYPE_STRING, G_TYPE_UINT, GDK_TYPE_MODIFIER_TYPE);
+}
+namespace {
+GtkAccelMap *accel_map_object (bool create)
+{
+  static GtkAccelMap *m = nullptr;
+  if (!m && create) m = (GtkAccelMap *) g_object_new (gtk_accel_map_get_type (), nullptr);
+  return m;
 }
 }
 
@@ -4421,6 +4452,7 @@ void gtk_accel_map_save (const gchar *file_name)
   QByteArray out = "; " + QByteArray (g_get_prgname () ? g_get_prgname () : "") + " GtkAccelMap rc-file         -*- scheme -*-\n"
                    "; this file is an automated accelerator map dump\n;\n";
   for (auto it = accel_map ().constBegin (); it != accel_map ().constEnd (); ++it) {
+    if (accel_filtered (it.key ())) continue;
     gchar *name = gtk_accelerator_name (it->key, (GdkModifierType) it->mods);
     QByteArray path = it.key ();
     path.replace ("\"", "\\\"");
@@ -4432,10 +4464,28 @@ void gtk_accel_map_save (const gchar *file_name)
 
 void gtk_accel_map_foreach (gpointer data, GtkAccelMapForeach func)
 {
-  for (auto it = accel_map ().constBegin (); it != accel_map ().constEnd (); ++it)
+  const auto copy = accel_map ();
+  for (auto it = copy.constBegin (); it != copy.constEnd (); ++it)
+    if (!accel_filtered (it.key ())) func (data, it.key ().constData (), it->key, (GdkModifierType) it->mods, it->changed);
+}
+void gtk_accel_map_foreach_unfiltered (gpointer data, GtkAccelMapForeach func)
+{
+  const auto copy = accel_map ();
+  for (auto it = copy.constBegin (); it != copy.constEnd (); ++it)
     func (data, it.key ().constData (), it->key, (GdkModifierType) it->mods, it->changed);
 }
 
+void gtk_accel_map_add_filter (const gchar *pattern)
+{
+  for (GPatternSpec *p : accel_filters ()) {
+    GPatternSpec *q = g_pattern_spec_new (pattern);
+    bool same = g_pattern_spec_equal (p, q);
+    g_pattern_spec_free (q);
+    if (same) return;
+  }
+  accel_filters ().append (g_pattern_spec_new (pattern));
+}
+GtkAccelMap *gtk_accel_map_get (void) { return accel_map_object (true); }
 void gtk_accel_map_lock_path (const gchar *path) { accel_map ()[QByteArray (path)].locked = true; }
 void gtk_accel_map_unlock_path (const gchar *path) { accel_map ()[QByteArray (path)].locked = false; }
 

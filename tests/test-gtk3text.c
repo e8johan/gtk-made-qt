@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <glib/gstdio.h>
 
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); exit (1); } } while (0)
 
@@ -66,6 +67,9 @@ typedef struct { GtkTextMarkClass parent_class; } TestMarkClass;
 G_DEFINE_TYPE (TestMark, test_mark, GTK_TYPE_TEXT_MARK)
 static void test_mark_init (TestMark *m) {}
 static void test_mark_class_init (TestMarkClass *k) {}
+
+static int accel_changes;
+static void on_accel_changed (GtkAccelMap *m, const char *path, guint key, GdkModifierType mods, gpointer d) { accel_changes++; }
 
 static char *buffer_text (GtkTextBuffer *b)
 {
@@ -196,6 +200,65 @@ int main (int argc, char **argv)
   gtk_style_context_restore (ctx);
   CHECK (!gtk_style_context_has_class (ctx, "line-numbers"));
   CHECK (gtk_drag_dest_get_target_list (view) != NULL);   /* text views take dropped text */
+
+  /* ---------- recently used files (in a private file) ---------- */
+  char tmpl[] = "/tmp/gtkqt-recent-XXXXXX";
+  CHECK (g_mkdtemp (tmpl));
+  char *xbel = g_build_filename (tmpl, "recently-used.xbel", NULL);
+  GtkRecentManager *rm = g_object_new (GTK_TYPE_RECENT_MANAGER, "filename", xbel, NULL);
+  static gchar *groups[] = { (gchar *) "Mousepad", NULL };
+  GtkRecentData rd = { (gchar *) "notes", NULL, (gchar *) "text/plain", (gchar *) "test", (gchar *) "test %u", groups, FALSE };
+  CHECK (gtk_recent_manager_add_full (rm, "file:///tmp/notes.txt", &rd));
+  CHECK (gtk_recent_manager_add_item (rm, "file:///tmp/other.c"));
+  GtkRecentInfo *ri = gtk_recent_manager_lookup_item (rm, "file:///tmp/notes.txt", NULL);
+  CHECK (ri && !strcmp (gtk_recent_info_get_display_name (ri), "notes") && gtk_recent_info_has_group (ri, "Mousepad"));
+  CHECK (!strcmp (gtk_recent_info_get_mime_type (ri), "text/plain") && gtk_recent_info_has_application (ri, "test"));
+  CHECK (gtk_recent_info_get_modified (ri) > 0);
+  gtk_recent_info_unref (ri);
+  GList *items = gtk_recent_manager_get_items (rm);
+  CHECK (g_list_length (items) == 2);
+  g_list_free_full (items, (GDestroyNotify) gtk_recent_info_unref);
+  CHECK (gtk_recent_manager_remove_item (rm, "file:///tmp/other.c", NULL));
+  CHECK (!gtk_recent_manager_remove_item (rm, "file:///tmp/other.c", NULL));
+  g_object_unref (rm);   /* writes the file */
+  rm = g_object_new (GTK_TYPE_RECENT_MANAGER, "filename", xbel, NULL);
+  CHECK (gtk_recent_manager_has_item (rm, "file:///tmp/notes.txt") && !gtk_recent_manager_has_item (rm, "file:///tmp/other.c"));
+  g_object_unref (rm);
+  g_unlink (xbel);
+  g_rmdir (tmpl);
+  g_free (xbel);
+
+  /* ---------- window groups, accel map ---------- */
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  CHECK (!gtk_window_has_group (GTK_WINDOW (win)) && gtk_window_get_group (GTK_WINDOW (win)));
+  GtkWindowGroup *grp = gtk_window_group_new ();
+  gtk_window_group_add_window (grp, GTK_WINDOW (win));
+  CHECK (gtk_window_get_group (GTK_WINDOW (win)) == grp);
+  GList *wl = gtk_window_group_list_windows (grp);
+  CHECK (wl && wl->data == win && !wl->next);
+  g_list_free (wl);
+  g_object_unref (grp);   /* the window keeps it */
+  CHECK (gtk_window_has_group (GTK_WINDOW (win)));
+  gtk_widget_destroy (win);
+
+  g_signal_connect (gtk_accel_map_get (), "changed::<Test>/Quit", G_CALLBACK (on_accel_changed), NULL);
+  gtk_accel_map_add_entry ("<Test>/Quit", GDK_KEY_q, GDK_CONTROL_MASK);
+  CHECK (accel_changes == 1);
+  gtk_accel_map_add_entry ("<Test>/Hidden", GDK_KEY_h, GDK_CONTROL_MASK);
+  CHECK (accel_changes == 1);   /* another path: another detail */
+  gtk_accel_map_change_entry ("<Test>/Quit", GDK_KEY_w, GDK_CONTROL_MASK, TRUE);
+  CHECK (accel_changes == 2);
+  gtk_accel_map_add_filter ("<Test>/Hid*");
+  GtkAccelKey ak;
+  CHECK (gtk_accel_map_lookup_entry ("<Test>/Hidden", &ak) && ak.accel_key == GDK_KEY_h);
+  char *accels = g_build_filename (g_get_tmp_dir (), "gtkqt-test-accels", NULL);
+  gtk_accel_map_save (accels);
+  char *saved = NULL;
+  CHECK (g_file_get_contents (accels, &saved, NULL, NULL));
+  CHECK (strstr (saved, "<Test>/Quit") && !strstr (saved, "<Test>/Hidden"));
+  g_free (saved);
+  g_unlink (accels);
+  g_free (accels);
 
   printf ("ok\n");
   return 0;

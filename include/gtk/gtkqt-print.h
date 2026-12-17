@@ -39,6 +39,25 @@ typedef struct _GtkPaperSize GtkPaperSize;
 #define GTK_PRINT_SETTINGS(o)     ((GtkPrintSettings *) (o))
 #define GTK_TYPE_PAGE_SETUP       (gtk_page_setup_get_type ())
 #define GTK_PAGE_SETUP(o)         ((GtkPageSetup *) (o))
+#define GTK_PRINT_OPERATION_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_PRINT_OPERATION, GtkPrintOperationClass))
+#define GTK_PRINT_OPERATION_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_PRINT_OPERATION, GtkPrintOperationClass))
+/* public so programs can subclass it (GTK 3's layout) */
+struct _GtkPrintOperation { GObject parent_instance; gpointer priv; };
+typedef struct _GtkPrintOperationClass {
+  GObjectClass parent_class;
+  void      (*done)                 (GtkPrintOperation *operation, GtkPrintOperationResult result);
+  void      (*begin_print)          (GtkPrintOperation *operation, GtkPrintContext *context);
+  gboolean  (*paginate)             (GtkPrintOperation *operation, GtkPrintContext *context);
+  void      (*request_page_setup)   (GtkPrintOperation *operation, GtkPrintContext *context, gint page_nr, GtkPageSetup *setup);
+  void      (*draw_page)            (GtkPrintOperation *operation, GtkPrintContext *context, gint page_nr);
+  void      (*end_print)            (GtkPrintOperation *operation, GtkPrintContext *context);
+  void      (*status_changed)       (GtkPrintOperation *operation);
+  GtkWidget *(*create_custom_widget) (GtkPrintOperation *operation);
+  void      (*custom_widget_apply)  (GtkPrintOperation *operation, GtkWidget *widget);
+  gboolean  (*preview)              (GtkPrintOperation *operation, gpointer preview, GtkPrintContext *context, GtkWindow *parent);
+  void      (*update_custom_widget) (GtkPrintOperation *operation, GtkWidget *widget, GtkPageSetup *setup, GtkPrintSettings *settings);
+  void (*_gtk_reserved[8]) (void);
+} GtkPrintOperationClass;
 GType gtk_print_operation_get_type (void) G_GNUC_CONST;
 GType gtk_print_context_get_type (void) G_GNUC_CONST;
 GType gtk_print_settings_get_type (void) G_GNUC_CONST;
@@ -64,6 +83,12 @@ void   gtk_print_operation_get_error (GtkPrintOperation *op, GError **error);
 GtkPrintStatus gtk_print_operation_get_status (GtkPrintOperation *op);
 gboolean gtk_print_operation_is_finished (GtkPrintOperation *op);
 void   gtk_print_operation_cancel (GtkPrintOperation *op);
+void   gtk_print_operation_set_custom_tab_label (GtkPrintOperation *op, const gchar *label);
+void   gtk_print_operation_set_track_print_status (GtkPrintOperation *op, gboolean track_status);
+void   gtk_print_operation_set_support_selection (GtkPrintOperation *op, gboolean support_selection);
+void   gtk_print_operation_set_has_selection (GtkPrintOperation *op, gboolean has_selection);
+const gchar *gtk_print_operation_get_status_string (GtkPrintOperation *op);
+gint   gtk_print_operation_get_n_pages_to_print (GtkPrintOperation *op);
 
 cairo_t      *gtk_print_context_get_cairo_context (GtkPrintContext *context);
 GtkPageSetup *gtk_print_context_get_page_setup (GtkPrintContext *context);
@@ -83,6 +108,18 @@ gboolean          gtk_print_settings_to_file (GtkPrintSettings *settings, const 
 GtkPrintSettings *gtk_print_settings_copy (GtkPrintSettings *other);
 const gchar *gtk_print_settings_get (GtkPrintSettings *settings, const gchar *key);
 void         gtk_print_settings_set (GtkPrintSettings *settings, const gchar *key, const gchar *value);
+gboolean     gtk_print_settings_has_key (GtkPrintSettings *settings, const gchar *key);
+void         gtk_print_settings_unset (GtkPrintSettings *settings, const gchar *key);
+gboolean     gtk_print_settings_get_bool (GtkPrintSettings *settings, const gchar *key);
+void         gtk_print_settings_set_bool (GtkPrintSettings *settings, const gchar *key, gboolean value);
+gdouble      gtk_print_settings_get_double (GtkPrintSettings *settings, const gchar *key);
+gdouble      gtk_print_settings_get_double_with_default (GtkPrintSettings *settings, const gchar *key, gdouble def);
+void         gtk_print_settings_set_double (GtkPrintSettings *settings, const gchar *key, gdouble value);
+gint         gtk_print_settings_get_int (GtkPrintSettings *settings, const gchar *key);
+gint         gtk_print_settings_get_int_with_default (GtkPrintSettings *settings, const gchar *key, gint def);
+void         gtk_print_settings_set_int (GtkPrintSettings *settings, const gchar *key, gint value);
+typedef void (*GtkPrintSettingsFunc) (const gchar *key, const gchar *value, gpointer user_data);
+void         gtk_print_settings_foreach (GtkPrintSettings *settings, GtkPrintSettingsFunc func, gpointer user_data);
 
 GtkPageSetup *gtk_page_setup_new (void);
 GtkPageSetup *gtk_page_setup_new_from_file (const gchar *file_name, GError **error);
