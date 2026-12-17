@@ -94,4 +94,6 @@ set_tests_properties(treemodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen
 # combo separators, file chooser buttons, actions on tool items
 gtkqt_add_program(test-gtk3misc ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk3misc.c 3)
 add_test(NAME gtk3misc COMMAND test-gtk3misc)
+gtkqt_add_program(test-gtk3text ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk3text.c 3)
+add_test(NAME gtk3text COMMAND test-gtk3text)
 set_tests_properties(gtk3misc PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

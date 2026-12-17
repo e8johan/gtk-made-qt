@@ -3120,3 +3120,110 @@ void gtk_test_init (int *argcp, char ***argvp, ...)
   gtk_init_check (argcp, argvp);
 }
 }
+
+/* ======================================================================
+ * Widget templates (GtkBuilder XML given to a class)
+ * ====================================================================== */
+GtkBuilder *gtkqt_builder_build_template (GObject *self, GBytes *xml, GError **error);
+void gtkqt_builder_connect_template (GtkBuilder *b, GObject *self, GCallback (*lookup) (gpointer, const char *), gpointer lookup_data,
+                                     GtkBuilderConnectFunc connect_func, gpointer connect_data);
+namespace {
+struct TemplateChild { QByteArray name; bool internal; gssize offset; };
+struct TemplateData {
+  GBytes *xml = nullptr;
+  QList<TemplateChild> children;
+  QHash<QByteArray, GCallback> callbacks;
+  GtkBuilderConnectFunc connect_func = nullptr;
+  gpointer connect_data = nullptr;
+  GDestroyNotify connect_destroy = nullptr;
+};
+GQuark template_quark () { static GQuark q = g_quark_from_static_string ("gtkqt-template"); return q; }
+TemplateData *template_data (GType t, bool make)
+{
+  auto *d = static_cast<TemplateData *> (g_type_get_qdata (t, template_quark ()));
+  if (!d && make) { d = new TemplateData; g_type_set_qdata (t, template_quark (), d); }
+  return d;
+}
+GCallback template_lookup (gpointer data, const char *name) { return static_cast<TemplateData *> (data)->callbacks.value (name); }
+}
+
+extern "C" {
+void gtk_widget_class_set_template (GtkWidgetClass *klass, GBytes *template_bytes)
+{
+  TemplateData *d = template_data (G_TYPE_FROM_CLASS (klass), true);
+  if (d->xml) g_bytes_unref (d->xml);
+  d->xml = g_bytes_ref (template_bytes);
+}
+void gtk_widget_class_set_template_from_resource (GtkWidgetClass *klass, const gchar *resource_name)
+{
+  GError *error = nullptr;
+  GBytes *bytes = g_resources_lookup_data (resource_name, G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
+  if (!bytes) {
+    g_critical ("Unable to load resource for composite template for type '%s': %s", G_OBJECT_CLASS_NAME (klass), error->message);
+    g_error_free (error);
+    return;
+  }
+  gtk_widget_class_set_template (klass, bytes);
+  g_bytes_unref (bytes);
+}
+void gtk_widget_class_bind_template_child_full (GtkWidgetClass *klass, const gchar *name, gboolean internal_child, gssize struct_offset)
+{
+  template_data (G_TYPE_FROM_CLASS (klass), true)->children << TemplateChild { QByteArray (name), (bool) internal_child, struct_offset };
+}
+void gtk_widget_class_bind_template_callback_full (GtkWidgetClass *klass, const gchar *callback_name, GCallback callback_symbol)
+{
+  template_data (G_TYPE_FROM_CLASS (klass), true)->callbacks.insert (QByteArray (callback_name), callback_symbol);
+}
+void gtk_widget_class_set_connect_func (GtkWidgetClass *klass, GtkBuilderConnectFunc connect_func, gpointer connect_data,
+                                        GDestroyNotify connect_data_destroy)
+{
+  TemplateData *d = template_data (G_TYPE_FROM_CLASS (klass), true);
+  if (d->connect_destroy) d->connect_destroy (d->connect_data);
+  d->connect_func = connect_func; d->connect_data = connect_data; d->connect_destroy = connect_data_destroy;
+}
+
+/* each class's instance init calls this; parents' run first, so the
+ * templates go on from the base class down */
+void gtk_widget_init_template (GtkWidget *widget)
+{
+  QList<GType> chain;
+  for (GType t = G_OBJECT_TYPE (widget); t && t != GTK_TYPE_WIDGET; t = g_type_parent (t))
+    if (TemplateData *d = template_data (t, false)) if (d->xml) chain.prepend (t);
+  auto *done = static_cast<QSet<GType> *> (g_object_get_data (G_OBJECT (widget), "gtkqt-templates-done"));
+  if (!done) {
+    done = new QSet<GType>;
+    g_object_set_data_full (G_OBJECT (widget), "gtkqt-templates-done", done, [] (gpointer p) { delete static_cast<QSet<GType> *> (p); });
+  }
+  GType type = 0;
+  for (GType t : chain) if (!done->contains (t)) { type = t; break; }
+  if (!type) { g_critical ("gtk_widget_init_template: no template for '%s'", G_OBJECT_TYPE_NAME (widget)); return; }
+  done->insert (type);
+  TemplateData *d = template_data (type, false);
+  GError *error = nullptr;
+  GtkBuilder *b = gtkqt_builder_build_template (G_OBJECT (widget), d->xml, &error);
+  if (!b) {
+    g_critical ("Error building template class '%s' for an instance of type '%s': %s", g_type_name (type), G_OBJECT_TYPE_NAME (widget),
+                error ? error->message : "?");
+    g_clear_error (&error);
+    return;
+  }
+  auto *children = static_cast<QHash<QByteArray, GObject *> *> (g_object_get_data (G_OBJECT (widget), "gtkqt-template-children"));
+  if (!children) {
+    children = new QHash<QByteArray, GObject *>;
+    g_object_set_data_full (G_OBJECT (widget), "gtkqt-template-children", children, [] (gpointer p) { delete static_cast<QHash<QByteArray, GObject *> *> (p); });
+  }
+  for (const TemplateChild &c : d->children) {
+    GObject *o = gtk_builder_get_object (b, c.name.constData ());
+    if (!o) { g_critical ("Unable to retrieve object '%s' from class template for type '%s'", c.name.constData (), g_type_name (type)); continue; }
+    children->insert (c.name, o);
+    if (c.offset != 0) G_STRUCT_MEMBER (GObject *, widget, c.offset) = o;
+  }
+  gtkqt_builder_connect_template (b, G_OBJECT (widget), template_lookup, d, d->connect_func, d->connect_data);
+  g_object_unref (b);
+}
+GObject *gtk_widget_get_template_child (GtkWidget *widget, GType, const gchar *name)
+{
+  auto *children = static_cast<QHash<QByteArray, GObject *> *> (g_object_get_data (G_OBJECT (widget), "gtkqt-template-children"));
+  return children ? children->value (name) : nullptr;
+}
+}

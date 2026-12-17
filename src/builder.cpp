@@ -684,3 +684,56 @@ void gtkqt_builder_accels_retry (void)
   }
   gtkqt_builder_accels_waiting = !s_accel_widgets.isEmpty ();
 }
+
+/* ======================================================================
+ * Widget templates: a class's <template> built onto the instance; bound
+ * children stored in the instance, handlers from the class's callbacks
+ * ====================================================================== */
+GtkBuilder *gtkqt_builder_build_template (GObject *self, GBytes *xml, GError **error)
+{
+  gsize n = 0;
+  const char *data = (const char *) g_bytes_get_data (xml, &n);
+  Node *root = parse_xml (QByteArray (data, (int) n), error);
+  if (!root) return nullptr;
+  Node *iface = nullptr;
+  for (Node *k : root->kids) if (k->tag == "interface") iface = k;
+  if (!iface) { delete root; g_set_error (error, GTK_BUILDER_ERROR, GTK_BUILDER_ERROR_UNHANDLED_TAG, "No <interface> element"); return nullptr; }
+  GtkBuilder *b = gtk_builder_new ();
+  bool ok = true;
+  /* other objects first (adjustments, models the template refers to),
+   * then the template onto the instance */
+  for (Node *k : iface->kids)
+    if (k->tag == "object" && !build_object (b, k, nullptr, error)) { ok = false; break; }
+  for (Node *k : iface->kids)
+    if (ok && k->tag == "template" && !build_object (b, k, self, error)) ok = false;
+  for (const DeferredProp &p : bd (b)->deferred)
+    if (GObject *o = bd (b)->objects.value (p.id)) g_object_set (p.object, p.name.constData (), o, nullptr);
+  bd (b)->deferred.clear ();
+  delete root;
+  gtkqt_builder_accels_retry ();
+  if (!ok) { g_object_unref (b); return nullptr; }
+  return b;
+}
+
+/* the template's handlers: looked up by lookup (the class's callbacks),
+ * else in the program; the instance is their data */
+void gtkqt_builder_connect_template (GtkBuilder *b, GObject *self, GCallback (*lookup) (gpointer, const char *), gpointer lookup_data,
+                                     GtkBuilderConnectFunc connect_func, gpointer connect_data)
+{
+  static GModule *module = g_module_open (nullptr, (GModuleFlags) 0);
+  for (const SignalInfo &s : bd (b)->signals_) {
+    GObject *target = s.connect_object.isEmpty () ? nullptr : bd (b)->objects.value (QString::fromUtf8 (s.connect_object));
+    GConnectFlags flags = (GConnectFlags) ((s.after ? G_CONNECT_AFTER : 0) | (s.swapped ? G_CONNECT_SWAPPED : 0));
+    if (connect_func) {
+      connect_func (b, s.object, s.signal.constData (), s.handler.constData (), target ? target : self, flags, connect_data);
+      continue;
+    }
+    GCallback fn = lookup ? lookup (lookup_data, s.handler.constData ()) : nullptr;
+    gpointer sym = nullptr;
+    if (!fn && module && g_module_symbol (module, s.handler.constData (), &sym)) fn = (GCallback) sym;
+    if (!fn) { g_warning ("could not find signal handler '%s' for a template", s.handler.constData ()); continue; }
+    if (target) g_signal_connect_object (s.object, s.signal.constData (), fn, target, flags);
+    else g_signal_connect_data (s.object, s.signal.constData (), fn, self, nullptr, flags);
+  }
+  bd (b)->signals_.clear ();
+}
