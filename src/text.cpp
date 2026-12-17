@@ -269,6 +269,7 @@ struct BufferData {
   QList<QPointer<QTextEdit>> views;
   int user_action = 0;
   bool edit_block = false;
+  int own_edit = 0;                    /* our own insert/delete running: marks are moved exactly */
   QHash<QString, GdkPixbuf *> pixbufs;         /* inserted images, by resource name */
   QList<GtkTextChildAnchor *> anchors;
 };
@@ -328,6 +329,36 @@ static GtkTextMark *mark_new (GtkTextBuffer *b, const gchar *name, int offset, g
   return m;
 }
 
+/* marks after a change, as GTK moves them: text inserted at a mark goes
+ * after a left-gravity mark and before a right-gravity one; marks in
+ * deleted text go to where it was */
+static void marks_inserted (GtkTextBuffer *b, int pos, int n)
+{
+  BufferData *d = bd (b);
+  for (GList *l = d->marks; l; l = l->next) {
+    auto *m = (GtkTextMark *) l->data;
+    if (m == d->insert_mark || m == d->bound_mark) continue;
+    MarkData *md = mk (m);
+    if (md->offset > pos || (md->offset == pos && !md->left_gravity)) md->offset += n;
+  }
+}
+static void marks_deleted (GtkTextBuffer *b, int pos, int n)
+{
+  BufferData *d = bd (b);
+  for (GList *l = d->marks; l; l = l->next) {
+    auto *m = (GtkTextMark *) l->data;
+    if (m == d->insert_mark || m == d->bound_mark) continue;
+    MarkData *md = mk (m);
+    if (md->offset >= pos + n) md->offset -= n;
+    else if (md->offset > pos) md->offset = pos;
+  }
+}
+struct OwnEdit {
+  BufferData *d;
+  explicit OwnEdit (GtkTextBuffer *b) : d (bd (b)) { d->own_edit++; }
+  ~OwnEdit () { d->own_edit--; }
+};
+
 static void gtk_text_buffer_init (GtkTextBuffer *b)
 {
   gtkqt_ensure_app ();
@@ -340,8 +371,12 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
   d->insert_mark = mark_new (b, "insert", 0, FALSE);
   d->bound_mark = mark_new (b, "selection_bound", 0, TRUE);
   GtkTextBuffer *self = b;
+  /* changes made elsewhere (Qt's own undo in GTK 4): Qt reports ranges
+   * only roughly, and format changes as text replaced in place - those
+   * move nothing */
   QObject::connect (d->doc, &QTextDocument::contentsChange, d->doc, [self] (int pos, int removed, int added) {
     BufferData *bdd = bd (self);
+    if (bdd->own_edit || added == removed) return;
     for (GList *l = bdd->marks; l; l = l->next) {
       auto *m = (GtkTextMark *) l->data;
       if (m == bdd->insert_mark || m == bdd->bound_mark) continue;
@@ -534,6 +569,8 @@ static void real_insert_text (GtkTextBuffer *b, GtkTextIter *iter, const gchar *
   QString s = len < 0 ? gtkqt_str (text) : QString::fromUtf8 (text, len);
   int pos = qBound (0, iter_off (iter), end_offset (b));
   QTextDocument *doc = bdoc (b);
+  OwnEdit own (b);
+  int before = end_offset (b);
   QTextCursor c (doc);
   c.setPosition (pos);
   if (!s.contains ('\r') && !doc->findBlock (pos).blockFormat ().hasProperty (TERM_CR_PROPERTY)) {
@@ -579,6 +616,7 @@ static void real_insert_text (GtkTextBuffer *b, GtkTextIter *iter, const gchar *
       mark (bl, ends_cr[k]);
     }
   }
+  marks_inserted (b, pos, end_offset (b) - before);
   buffer_pull_cursor (b);
   iter_init (iter, b, pos + s.size ());
 }
@@ -587,6 +625,7 @@ static void real_delete_range (GtkTextBuffer *b, GtkTextIter *start, GtkTextIter
 {
   int s = iter_off (start), e = iter_off (end);
   if (e < s) qSwap (s, e);
+  OwnEdit own (b);
   QTextCursor c (bdoc (b));
   bool end_cr = bdoc (b)->findBlock (e).blockFormat ().boolProperty (TERM_CR_PROPERTY);
   c.setPosition (s);
@@ -599,6 +638,7 @@ static void real_delete_range (GtkTextBuffer *b, GtkTextIter *start, GtkTextIter
     if (end_cr) bf.setProperty (TERM_CR_PROPERTY, true); else bf.clearProperty (TERM_CR_PROPERTY);
     QTextCursor (bl).setBlockFormat (bf);
   }
+  marks_deleted (b, s, e - s);
   buffer_pull_cursor (b);
   iter_init (start, b, s);
   iter_init (end, b, s);
@@ -2853,6 +2893,7 @@ static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pi
   bdoc (b)->addResource (QTextDocument::ImageResource, QUrl (name), img);
   if (!bd (b)->pixbufs.contains (name)) bd (b)->pixbufs.insert (name, (GdkPixbuf *) g_object_ref (pixbuf));
   int pos = qBound (0, iter_off (iter), end_offset (b));
+  OwnEdit own (b);
   QTextCursor c (bdoc (b));
   c.setPosition (pos);
   QTextImageFormat f;
@@ -2860,6 +2901,7 @@ static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pi
   f.setWidth (img.width ());
   f.setHeight (img.height ());
   c.insertImage (f);
+  marks_inserted (b, pos, 1);
   buffer_pull_cursor (b);
   iter_init (iter, b, pos + 1);
 }
@@ -2872,12 +2914,14 @@ static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, gpoin
   ad (a)->buffer = b;
   bd (b)->anchors << (GtkTextChildAnchor *) g_object_ref (a);
   int pos = qBound (0, iter_off (iter), end_offset (b));
+  OwnEdit own (b);
   QTextCursor c (bdoc (b));
   c.setPosition (pos);
   QTextCharFormat f;
   f.setObjectType (ANCHOR_OBJECT);
   f.setProperty (ANCHOR_PROPERTY, (qulonglong) (quintptr) a);
   c.insertText (QString (QChar::ObjectReplacementCharacter), f);
+  marks_inserted (b, pos, 1);
   buffer_pull_cursor (b);
   iter_init (iter, b, pos + 1);
 }
