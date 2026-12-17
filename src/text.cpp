@@ -1075,28 +1075,6 @@ gboolean gtk_text_iter_forward_to_line_end (GtkTextIter *iter)
   return iter->offset != end_offset (ib (iter));
 }
 
-static gboolean iter_word (GtkTextIter *iter, QTextCursor::MoveOperation op)
-{
-  QTextCursor c (bdoc (ib (iter)));
-  c.setPosition (iter->offset);
-  int o = iter->offset;
-  c.movePosition (op);
-  iter->offset = c.position ();
-  return iter->offset != o && iter->offset != end_offset (ib (iter));
-}
-
-gboolean gtk_text_iter_forward_word_end (GtkTextIter *iter)
-{
-  QTextCursor c (bdoc (ib (iter)));
-  c.setPosition (iter->offset);
-  c.movePosition (QTextCursor::NextWord);
-  c.movePosition (QTextCursor::EndOfWord);
-  int o = iter->offset;
-  iter->offset = c.position ();
-  return iter->offset != o;
-}
-
-gboolean gtk_text_iter_backward_word_start (GtkTextIter *iter) { return iter_word (iter, QTextCursor::PreviousWord) || iter->offset == 0; }
 void gtk_text_iter_forward_to_end (GtkTextIter *iter) { iter->offset = end_offset (ib (iter)); }
 gboolean gtk_text_iter_is_start (const GtkTextIter *iter) { return iter->offset == 0; }
 gboolean gtk_text_iter_is_end (const GtkTextIter *iter) { return iter->offset >= end_offset (ib (iter)); }
@@ -1199,8 +1177,10 @@ gboolean gtk_text_iter_backward_lines (GtkTextIter *iter, gint count)
 
 /* cursor positions are grapheme boundaries (a letter and its combining
  * marks are one; so is "\r\n", GTK's rule) */
+static PangoLogAttr attr_at (GtkTextBuffer *b, int off);
 static bool grapheme_boundary (GtkTextBuffer *b, int off)
 {
+  if (off > 0 && off < end_offset (b)) return attr_at (b, off).is_cursor_position;
   QTextDocument *doc = bdoc (b);
   if (off <= 0 || off >= end_offset (b)) return true;
   QTextBlock bl = doc->findBlock (off);
@@ -1286,16 +1266,113 @@ gboolean gtk_text_iter_backward_word_starts (GtkTextIter *iter, gint count)
   return r;
 }
 
-static bool word_char (const GtkTextIter *it, int delta)
+/* ---------- words, sentences, cursor positions: Pango's rules over each
+ * line (with its line end), as GTK takes them ---------- */
+static QVector<PangoLogAttr> line_attrs (GtkTextBuffer *b, const QTextBlock &bl, int *n)
 {
-  int o = it->offset + delta;
-  if (o < 0 || o >= end_offset (ib (it))) return false;
-  QChar c = bdoc (ib (it))->characterAt (o);
-  return c.isLetterOrNumber () || c == '_';
+  QString t = block_text (b, bl);
+  if (bl.next ().isValid ()) t += bl.blockFormat ().boolProperty (TERM_CR_PROPERTY) ? QChar ('\r') : QChar ('\n');
+  QByteArray u = t.toUtf8 ();
+  int chars = g_utf8_strlen (u.constData (), u.size ());
+  QVector<PangoLogAttr> attrs (chars + 1);
+  pango_get_log_attrs (u.constData (), u.size (), -1, pango_language_get_default (), attrs.data (), chars + 1);
+  *n = chars;
+  return attrs;
 }
-gboolean gtk_text_iter_starts_word (const GtkTextIter *iter) { return word_char (iter, 0) && !word_char (iter, -1); }
-gboolean gtk_text_iter_ends_word (const GtkTextIter *iter) { return !word_char (iter, 0) && word_char (iter, -1); }
-gboolean gtk_text_iter_inside_word (const GtkTextIter *iter) { return word_char (iter, 0); }
+static PangoLogAttr attr_at (GtkTextBuffer *b, int off)
+{
+  QTextBlock bl = bdoc (b)->findBlock (off);
+  int n = 0;
+  QVector<PangoLogAttr> a = line_attrs (b, bl, &n);
+  int rel = qBound (0, off - bl.position (), n);
+  return a[rel];
+}
+typedef bool (*AttrFinder) (const PangoLogAttr *attrs, int offset, int len, int *found, bool moved);
+static bool word_end_f (const PangoLogAttr *a, int off, int len, int *found, bool moved)
+{
+  if (!moved) off++;
+  while (off < len && !a[off].is_word_end) off++;
+  *found = off;
+  return off < len;
+}
+static bool word_start_f (const PangoLogAttr *a, int off, int, int *found, bool moved)
+{
+  if (!moved) off--;
+  while (off > 0 && !a[off].is_word_start) off--;
+  *found = off;
+  return off >= 0 && a[off].is_word_start;
+}
+static bool sentence_end_f (const PangoLogAttr *a, int off, int len, int *found, bool moved)
+{
+  if (!moved) off++;
+  while (off < len && !a[off].is_sentence_end) off++;
+  *found = off;
+  return off < len;
+}
+static bool sentence_start_f (const PangoLogAttr *a, int off, int, int *found, bool moved)
+{
+  if (!moved) off--;
+  while (off > 0 && !a[off].is_sentence_start) off--;
+  *found = off;
+  return off >= 0 && a[off].is_sentence_start;
+}
+/* from the iter's line on, line by line, as GTK's find_by_log_attrs */
+static gboolean find_by_attrs (GtkTextIter *iter, AttrFinder f, bool forward)
+{
+  GtkTextBuffer *b = ib (iter);
+  int orig = iter->offset, end = end_offset (b);
+  QTextBlock bl = bdoc (b)->findBlock (orig);
+  int off = orig - bl.position ();
+  bool moved = false;
+  while (bl.isValid ()) {
+    int n = 0, found = 0;
+    QVector<PangoLogAttr> a = line_attrs (b, bl, &n);
+    if (f (a.data (), qBound (forward ? -1 : 0, off, n), n + 1, &found, moved)) {
+      iter->offset = qMin (bl.position () + found, end);
+      return iter->offset != orig && (!forward || iter->offset != end);
+    }
+    if (forward) { bl = bl.next (); off = 0; }
+    else {
+      bl = bl.previous ();
+      if (bl.isValid ()) { int pn = 0; line_attrs (b, bl, &pn); off = pn; }
+    }
+    moved = true;
+  }
+  /* none: the iter stays where it was, as GTK's does */
+  return FALSE;
+}
+gboolean gtk_text_iter_forward_word_end (GtkTextIter *iter) { return find_by_attrs (iter, word_end_f, true); }
+gboolean gtk_text_iter_backward_word_start (GtkTextIter *iter) { return find_by_attrs (iter, word_start_f, false); }
+gboolean gtk_text_iter_forward_sentence_end (GtkTextIter *iter) { return find_by_attrs (iter, sentence_end_f, true); }
+gboolean gtk_text_iter_backward_sentence_start (GtkTextIter *iter) { return find_by_attrs (iter, sentence_start_f, false); }
+gboolean gtk_text_iter_starts_word (const GtkTextIter *iter) { return attr_at (ib (iter), iter->offset).is_word_start; }
+gboolean gtk_text_iter_ends_word (const GtkTextIter *iter) { return attr_at (ib (iter), iter->offset).is_word_end; }
+gboolean gtk_text_iter_starts_sentence (const GtkTextIter *iter) { return attr_at (ib (iter), iter->offset).is_sentence_start; }
+gboolean gtk_text_iter_ends_sentence (const GtkTextIter *iter) { return attr_at (ib (iter), iter->offset).is_sentence_end; }
+static bool inside_f (GtkTextBuffer *b, int offset, bool word)
+{
+  QTextBlock bl = bdoc (b)->findBlock (offset);
+  int n = 0;
+  QVector<PangoLogAttr> a = line_attrs (b, bl, &n);
+  int off = qBound (0, offset - bl.position (), n);
+  if (word) while (off >= 0 && !(a[off].is_word_start || a[off].is_word_end)) off--;
+  else while (off >= 0 && !(a[off].is_sentence_start || a[off].is_sentence_end)) off--;
+  return off >= 0 && (word ? a[off].is_word_start : a[off].is_sentence_start);
+}
+gboolean gtk_text_iter_inside_word (const GtkTextIter *iter) { return inside_f (ib (iter), iter->offset, true); }
+gboolean gtk_text_iter_inside_sentence (const GtkTextIter *iter) { return inside_f (ib (iter), iter->offset, false); }
+gboolean gtk_text_iter_forward_sentence_ends (GtkTextIter *iter, gint count)
+{
+  gboolean r = FALSE;
+  for (int i = 0; i < count; i++) r = gtk_text_iter_forward_sentence_end (iter);
+  return r;
+}
+gboolean gtk_text_iter_backward_sentence_starts (GtkTextIter *iter, gint count)
+{
+  gboolean r = FALSE;
+  for (int i = 0; i < count; i++) r = gtk_text_iter_backward_sentence_start (iter);
+  return r;
+}
 
 gboolean gtk_text_iter_forward_find_char (GtkTextIter *iter, GtkTextCharPredicate pred, gpointer data, const GtkTextIter *limit)
 {

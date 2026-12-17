@@ -382,6 +382,13 @@ gboolean       gtk_text_iter_forward_visible_lines (GtkTextIter *iter, gint coun
 gboolean       gtk_text_iter_backward_visible_lines (GtkTextIter *iter, gint count);
 gint           gtk_text_iter_get_visible_line_index (const GtkTextIter *iter);
 gint           gtk_text_iter_get_bytes_in_line (const GtkTextIter *iter);
+gboolean       gtk_text_iter_backward_sentence_starts (GtkTextIter *iter, gint count);
+gboolean       gtk_text_iter_forward_sentence_ends (GtkTextIter *iter, gint count);
+gboolean       gtk_text_iter_backward_sentence_start (GtkTextIter *iter);
+gboolean       gtk_text_iter_forward_sentence_end (GtkTextIter *iter);
+gboolean       gtk_text_iter_inside_sentence (const GtkTextIter *iter);
+gboolean       gtk_text_iter_ends_sentence (const GtkTextIter *iter);
+gboolean       gtk_text_iter_starts_sentence (const GtkTextIter *iter);
 void           gtk_text_iter_set_line_index (GtkTextIter *iter, gint byte_on_line);
 void           gtk_text_iter_set_visible_line_index (GtkTextIter *iter, gint byte_on_line);
 void           gtk_text_buffer_add_mark (GtkTextBuffer *buffer, GtkTextMark *mark, const GtkTextIter *where);
