@@ -1716,6 +1716,20 @@ static void gtk_notebook_class_init (GtkNotebookClass *klass)
               [] (GObject *o, const GValue *v) { gtk_notebook_set_show_tabs (GTK_NOTEBOOK (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("scrollable", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_notebook_set_scrollable (GTK_NOTEBOOK (o), g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("show-border", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_notebook_set_show_border (GTK_NOTEBOOK (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_notebook_get_show_border (GTK_NOTEBOOK (o))); });
+  gtkqt_prop (klass, g_param_spec_string ("group-name", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) { gtk_notebook_set_group_name (GTK_NOTEBOOK (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_notebook_get_group_name (GTK_NOTEBOOK (o))); });
+  /* a detachable tab dropped outside any notebook: the program returns the
+   * notebook (of a new window) to put it in */
+  g_signal_new ("create-window", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0,
+                [] (GSignalInvocationHint *, GValue *acc, const GValue *ret, gpointer) -> gboolean {
+                  GObject *o = (GObject *) g_value_get_object (ret);
+                  g_value_set_object (acc, o);
+                  return o == nullptr;
+                }, nullptr, nullptr, GTK_TYPE_NOTEBOOK, 3, GTK_TYPE_WIDGET, G_TYPE_INT, G_TYPE_INT);
 }
 
 extern "C" {
@@ -2517,26 +2531,19 @@ GtkWidget *gtk_vseparator_new (void) { return gtk_separator_new (GTK_ORIENTATION
 }
 
 /* ======================================================================
- * GtkStatusbar: a horizontal box with an internal message label
+ * GtkStatusbar: GTK 3's own structure, which programs rearrange: a
+ * horizontal box holding a frame (no shadow) holding the message area (a
+ * box) holding the message label
  * ====================================================================== */
 struct StatusMsg { guint ctx, id; QString text; };
-struct StatusData { QList<StatusMsg> stack; QStringList contexts; guint next_id = 1; };
+struct StatusData { QList<StatusMsg> stack; QStringList contexts; guint next_id = 1; GtkWidget *label = nullptr, *message_area = nullptr; };
 
 static QObject *statusbar_create (GtkWidget *w)
 {
-  auto *qw = new QWidget;
-  auto *l = new QHBoxLayout (qw);
-  l->setContentsMargins (6, 2, 6, 2);
-  auto *label = new QLabel (qw);
-  l->addWidget (label, 1);
-  auto *content = new QWidget (qw);
-  auto *cl = new QBoxLayout (QBoxLayout::LeftToRight, content);
-  cl->setContentsMargins (0, 0, 0, 0);
-  cl->setSpacing (0);
-  l->addWidget (content);
-  w->priv->inner = label;
-  w->priv->content = content;
-  return qw;
+  QObject *o = box_create (w);
+  if (auto *qw = qobject_cast<QWidget *> (o))
+    if (QLayout *l = qw->layout ()) l->setContentsMargins (6, 2, 6, 2);
+  return o;
 }
 
 static StatusData *status_data (GtkStatusbar *sb)
@@ -2552,11 +2559,26 @@ static StatusData *status_data (GtkStatusbar *sb)
 static void status_update (GtkStatusbar *sb)
 {
   StatusData *d = status_data (sb);
-  if (auto *l = gtkqt_inner<QLabel> (GTK_WIDGET (sb))) l->setText (d->stack.isEmpty () ? QString () : d->stack.last ().text);
+  if (d->label) gtk_label_set_text (GTK_LABEL (d->label), d->stack.isEmpty () ? "" : d->stack.last ().text.toUtf8 ().constData ());
 }
 
 G_DEFINE_TYPE (GtkStatusbar, gtk_statusbar, GTK_TYPE_BOX)
-static void gtk_statusbar_init (GtkStatusbar *) {}
+static void gtk_statusbar_init (GtkStatusbar *sb)
+{
+  StatusData *d = status_data (sb);
+  GtkWidget *frame = gtk_frame_new (nullptr);
+  gtk_frame_set_shadow_type (GTK_FRAME (frame), GTK_SHADOW_NONE);
+  d->message_area = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+  d->label = gtk_label_new ("");
+  gtk_label_set_xalign (GTK_LABEL (d->label), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (d->label), PANGO_ELLIPSIZE_END);
+  gtk_box_pack_start (GTK_BOX (d->message_area), d->label, TRUE, TRUE, 0);
+  gtk_container_add (GTK_CONTAINER (frame), d->message_area);
+  gtk_box_pack_start (GTK_BOX (sb), frame, TRUE, TRUE, 0);
+  gtk_widget_show (d->label);
+  gtk_widget_show (d->message_area);
+  gtk_widget_show (frame);
+}
 static void gtk_statusbar_class_init (GtkStatusbarClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), statusbar_create);
@@ -2608,6 +2630,7 @@ void gtk_statusbar_remove_all (GtkStatusbar *sb, guint context_id)
 }
 
 void gtk_statusbar_set_has_resize_grip (GtkStatusbar *, gboolean) {}
+GtkWidget *gtk_statusbar_get_message_area (GtkStatusbar *sb) { return status_data (sb)->message_area; }
 }
 
 /* ======================================================================

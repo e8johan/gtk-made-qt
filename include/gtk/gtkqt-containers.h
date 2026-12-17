@@ -455,6 +455,7 @@ guint      gtk_statusbar_push (GtkStatusbar *statusbar, guint context_id, const 
 void       gtk_statusbar_pop (GtkStatusbar *statusbar, guint context_id);
 void       gtk_statusbar_remove (GtkStatusbar *statusbar, guint context_id, guint message_id);
 void       gtk_statusbar_remove_all (GtkStatusbar *statusbar, guint context_id);
+GtkWidget *gtk_statusbar_get_message_area (GtkStatusbar *statusbar);
 void       gtk_statusbar_set_has_resize_grip (GtkStatusbar *statusbar, gboolean setting);
 
 /* GtkSizeGroup: the widgets of a group get the largest one's size */
