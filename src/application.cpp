@@ -14,6 +14,7 @@
 struct AppData {
   GList *windows = nullptr;
   GMenuModel *menubar = nullptr;
+  GtkBuilder *menus = nullptr;         /* gtk/menus.ui ... from the program's resources */
   QMap<QString, QStringList> accels;   /* detailed action name -> accelerators */
   guint next_window_id = 1;
 };
@@ -24,12 +25,42 @@ G_DEFINE_TYPE (GtkApplication, gtk_application, G_TYPE_APPLICATION)
 
 static void gtk_application_init (GtkApplication *app) { app->priv = new AppData; }
 
+/* GTK's automatic resources under the resource base path: menus
+ * (menus.ui, menus-common.ui, menus-traditional.ui: the menubar is in the
+ * window, as on a desktop without an app menu) and icons */
+static void load_resources (GtkApplication *app)
+{
+  const gchar *base = g_application_get_resource_base_path (G_APPLICATION (app));
+  if (!base) return;
+  AppData *d = app_data (app);
+  for (const char *name : { "gtk/menus.ui", "gtk/menus-common.ui", "gtk/menus-traditional.ui" }) {
+    gchar *path = g_build_path ("/", base, name, nullptr);
+    if (g_resources_get_info (path, G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr, nullptr, nullptr)) {
+      if (!d->menus) d->menus = gtk_builder_new ();
+      GError *e = nullptr;
+      if (!gtk_builder_add_from_resource (d->menus, path, &e)) {
+        g_warning ("%s", e->message);
+        g_error_free (e);
+      }
+    }
+    g_free (path);
+  }
+  if (d->menus) {
+    if (GObject *m = gtk_builder_get_object (d->menus, "app-menu")) gtk_application_set_app_menu (app, G_MENU_MODEL (m));
+    if (GObject *m = gtk_builder_get_object (d->menus, "menubar")) gtk_application_set_menubar (app, G_MENU_MODEL (m));
+  }
+  gchar *icons = g_build_path ("/", base, "icons", nullptr);
+  gtk_icon_theme_add_resource_path (gtk_icon_theme_get_default (), icons);
+  g_free (icons);
+}
+
 static void app_startup (GApplication *app)
 {
   G_APPLICATION_CLASS (gtk_application_parent_class)->startup (app);
   gtkqt_ensure_app ();
   if (const gchar *id = g_application_get_application_id (app))
     QCoreApplication::setApplicationName (QString::fromUtf8 (id));
+  load_resources (GTK_APPLICATION (app));
 }
 
 static void app_finalize (GObject *o)
@@ -37,6 +68,7 @@ static void app_finalize (GObject *o)
   AppData *d = app_data (GTK_APPLICATION (o));
   g_list_free (d->windows);
   g_clear_object (&d->menubar);
+  g_clear_object (&d->menus);
   delete d;
   G_OBJECT_CLASS (gtk_application_parent_class)->finalize (o);
 }
@@ -182,7 +214,47 @@ void gtk_application_set_app_menu (GtkApplication *app, GMenuModel *app_menu)
   }
 }
 
-GMenuModel *gtk_application_get_menu_by_id (GtkApplication *, const gchar *) { return nullptr; }
+GMenu *gtk_application_get_menu_by_id (GtkApplication *app, const gchar *id)
+{
+  AppData *d = app_data (app);
+  GObject *o = d->menus ? gtk_builder_get_object (d->menus, id) : nullptr;
+  return o && G_IS_MENU (o) ? G_MENU (o) : nullptr;
+}
+
+gchar **gtk_application_get_accels_for_action (GtkApplication *app, const gchar *detailed_action_name)
+{
+  const QStringList l = app_data (app)->accels.value (QString::fromUtf8 (detailed_action_name));
+  gchar **v = g_new0 (gchar *, l.size () + 1);
+  for (int i = 0; i < l.size (); i++) v[i] = g_strdup (l[i].toUtf8 ().constData ());
+  return v;
+}
+
+gchar **gtk_application_get_actions_for_accel (GtkApplication *app, const gchar *accel)
+{
+  guint key = 0;
+  GdkModifierType mods = (GdkModifierType) 0;
+  gtk_accelerator_parse (accel, &key, &mods);
+  GPtrArray *a = g_ptr_array_new ();
+  const auto &accels = app_data (app)->accels;
+  for (auto it = accels.constBegin (); it != accels.constEnd (); ++it)
+    for (const QString &s : it.value ()) {
+      guint k = 0;
+      GdkModifierType m = (GdkModifierType) 0;
+      gtk_accelerator_parse (s.toUtf8 ().constData (), &k, &m);
+      if (k == key && m == mods) { g_ptr_array_add (a, g_strdup (it.key ().toUtf8 ().constData ())); break; }
+    }
+  g_ptr_array_add (a, nullptr);
+  return (gchar **) g_ptr_array_free (a, FALSE);
+}
+
+gchar **gtk_application_list_action_descriptions (GtkApplication *app)
+{
+  const auto &accels = app_data (app)->accels;
+  gchar **v = g_new0 (gchar *, accels.size () + 1);
+  int i = 0;
+  for (auto it = accels.constBegin (); it != accels.constEnd (); ++it) v[i++] = g_strdup (it.key ().toUtf8 ().constData ());
+  return v;
+}
 
 void gtk_application_set_accels_for_action (GtkApplication *app, const gchar *detailed_action_name, const gchar * const *accels)
 {

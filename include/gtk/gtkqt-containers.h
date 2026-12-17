@@ -329,6 +329,11 @@ void       gtk_notebook_set_tab_label (GtkNotebook *notebook, GtkWidget *child, 
 GtkWidget *gtk_notebook_get_tab_label (GtkNotebook *notebook, GtkWidget *child);
 const gchar *gtk_notebook_get_tab_label_text (GtkNotebook *notebook, GtkWidget *child);
 void       gtk_notebook_set_tab_reorderable (GtkNotebook *notebook, GtkWidget *child, gboolean reorderable);
+void       gtk_notebook_set_group_name (GtkNotebook *notebook, const gchar *group_name);
+const gchar *gtk_notebook_get_group_name (GtkNotebook *notebook);
+void       gtk_notebook_set_tab_detachable (GtkNotebook *notebook, GtkWidget *child, gboolean detachable);
+gboolean   gtk_notebook_get_tab_detachable (GtkNotebook *notebook, GtkWidget *child);
+void       gtk_notebook_detach_tab (GtkNotebook *notebook, GtkWidget *child);
 gboolean   gtk_notebook_get_tab_reorderable (GtkNotebook *notebook, GtkWidget *child);
 gboolean   gtk_notebook_get_show_tabs (GtkNotebook *notebook);
 gboolean   gtk_notebook_get_show_border (GtkNotebook *notebook);
@@ -421,6 +426,11 @@ void       gtk_header_bar_set_title (GtkHeaderBar *bar, const gchar *title);
 void       gtk_header_bar_set_subtitle (GtkHeaderBar *bar, const gchar *subtitle);
 void       gtk_header_bar_set_title_widget (GtkHeaderBar *bar, GtkWidget *title_widget);
 void       gtk_header_bar_set_show_close_button (GtkHeaderBar *bar, gboolean setting);
+gboolean   gtk_header_bar_get_show_close_button (GtkHeaderBar *bar);
+void       gtk_header_bar_set_decoration_layout (GtkHeaderBar *bar, const gchar *layout);
+const gchar *gtk_header_bar_get_decoration_layout (GtkHeaderBar *bar);
+void       gtk_header_bar_set_has_subtitle (GtkHeaderBar *bar, gboolean setting);
+gboolean   gtk_header_bar_get_has_subtitle (GtkHeaderBar *bar);
 void       gtk_header_bar_set_show_title_buttons (GtkHeaderBar *bar, gboolean setting);
 
 /* GtkSeparator */
@@ -445,6 +455,7 @@ guint      gtk_statusbar_push (GtkStatusbar *statusbar, guint context_id, const 
 void       gtk_statusbar_pop (GtkStatusbar *statusbar, guint context_id);
 void       gtk_statusbar_remove (GtkStatusbar *statusbar, guint context_id, guint message_id);
 void       gtk_statusbar_remove_all (GtkStatusbar *statusbar, guint context_id);
+GtkWidget *gtk_statusbar_get_message_area (GtkStatusbar *statusbar);
 void       gtk_statusbar_set_has_resize_grip (GtkStatusbar *statusbar, gboolean setting);
 
 /* GtkSizeGroup: the widgets of a group get the largest one's size */

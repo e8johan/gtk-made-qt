@@ -94,7 +94,7 @@ int gtkqt_dialog_run_loop (GtkDialog *dialog)
   gulong h3 = g_signal_connect (dialog, "destroy", G_CALLBACK (+[] (GtkWidget *, gpointer p) {
     auto *c = static_cast<Ctx *> (p); c->loop->quit (); }), &ctx);
   QWidget *qw = gtkqt_qw (GTK_WIDGET (dialog));
-  if (qw && !qw->isVisible ()) qw->setWindowModality (Qt::ApplicationModal);
+  if (qw && !qw->isVisible ()) qw->setWindowModality (gtkqt_window_modality (GTK_WINDOW (dialog)));
   gtk_widget_show (GTK_WIDGET (dialog));
   loop.exec ();
   if (g_signal_handler_is_connected (dialog, h1)) g_signal_handler_disconnect (dialog, h1);
@@ -1587,12 +1587,29 @@ void gtk_font_button_set_show_style (GtkFontButton *, gboolean) {}
 void gtk_font_button_set_show_size (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-hide-size", !v); }
 gchar *gtk_font_chooser_get_font (GtkFontChooser *c)
 {
+  if (GTK_IS_FONT_SELECTION_DIALOG (c)) return gtk_font_selection_dialog_get_font_name (GTK_FONT_SELECTION_DIALOG (c));
   return GTK_IS_FONT_BUTTON (c) ? g_strdup (gtk_font_button_get_font_name (GTK_FONT_BUTTON (c))) : nullptr;
 }
 void gtk_font_chooser_set_font (GtkFontChooser *c, const gchar *fontname)
 {
-  if (GTK_IS_FONT_BUTTON (c)) gtk_font_button_set_font_name (GTK_FONT_BUTTON (c), fontname);
+  if (GTK_IS_FONT_SELECTION_DIALOG (c)) gtk_font_selection_dialog_set_font_name (GTK_FONT_SELECTION_DIALOG (c), fontname);
+  else if (GTK_IS_FONT_BUTTON (c)) gtk_font_button_set_font_name (GTK_FONT_BUTTON (c), fontname);
 }
+PangoFontDescription *gtk_font_chooser_get_font_desc (GtkFontChooser *c)
+{
+  gchar *name = gtk_font_chooser_get_font (c);
+  PangoFontDescription *d = name ? pango_font_description_from_string (name) : nullptr;
+  g_free (name);
+  return d;
+}
+void gtk_font_chooser_set_font_desc (GtkFontChooser *c, const PangoFontDescription *desc)
+{
+  gchar *name = pango_font_description_to_string (desc);
+  gtk_font_chooser_set_font (c, name);
+  g_free (name);
+}
+void gtk_font_chooser_set_preview_text (GtkFontChooser *, const gchar *) {}
+void gtk_font_chooser_set_show_preview_entry (GtkFontChooser *, gboolean) {}
 } /* extern "C" */
 
 extern "C" {

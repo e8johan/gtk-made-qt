@@ -324,6 +324,10 @@ typedef union _GdkEvent {
   GdkEventProximity proximity;
 } GdkEvent;
 
+typedef enum { GDK_GRAVITY_NORTH_WEST = 1, GDK_GRAVITY_NORTH, GDK_GRAVITY_NORTH_EAST, GDK_GRAVITY_WEST, GDK_GRAVITY_CENTER,
+               GDK_GRAVITY_EAST, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_SOUTH, GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_STATIC } GdkGravity;
+GType gdk_modifier_type_get_type (void) G_GNUC_CONST;
+#define GDK_TYPE_MODIFIER_TYPE (gdk_modifier_type_get_type ())
 #define GDK_TYPE_EVENT (gdk_event_get_type ())
 GType gdk_event_get_type (void);
 #define GDK_TYPE_RECTANGLE (gdk_rectangle_get_type ())

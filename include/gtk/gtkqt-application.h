@@ -29,11 +29,16 @@ GtkWindow      *gtk_application_get_window_by_id (GtkApplication *application, g
 void            gtk_application_set_menubar (GtkApplication *application, GMenuModel *menubar);
 GMenuModel     *gtk_application_get_menubar (GtkApplication *application);
 void            gtk_application_set_app_menu (GtkApplication *application, GMenuModel *app_menu);
-GMenuModel     *gtk_application_get_menu_by_id (GtkApplication *application, const gchar *id);
+GMenu          *gtk_application_get_menu_by_id (GtkApplication *application, const gchar *id);   /* from gtk/menus.ui */
+gchar         **gtk_application_get_accels_for_action (GtkApplication *application, const gchar *detailed_action_name);
+gchar         **gtk_application_get_actions_for_accel (GtkApplication *application, const gchar *accel);
+gchar         **gtk_application_list_action_descriptions (GtkApplication *application);
 void            gtk_application_set_accels_for_action (GtkApplication *application, const gchar *detailed_action_name,
                                                        const gchar * const *accels);
 void            gtk_application_add_accelerator (GtkApplication *application, const gchar *accelerator,
                                                  const gchar *action_name, GVariant *parameter);
+typedef enum { GTK_APPLICATION_INHIBIT_LOGOUT = 1 << 0, GTK_APPLICATION_INHIBIT_SWITCH = 1 << 1,
+               GTK_APPLICATION_INHIBIT_SUSPEND = 1 << 2, GTK_APPLICATION_INHIBIT_IDLE = 1 << 3 } GtkApplicationInhibitFlags;
 guint           gtk_application_inhibit (GtkApplication *application, GtkWindow *window, int flags, const gchar *reason);
 void            gtk_application_uninhibit (GtkApplication *application, guint cookie);
 
@@ -76,6 +81,27 @@ GObject    *gtk_builder_get_object (GtkBuilder *builder, const gchar *name);
 GSList     *gtk_builder_get_objects (GtkBuilder *builder);
 void        gtk_builder_connect_signals (GtkBuilder *builder, gpointer user_data);
 void        gtk_builder_connect_signals_full (GtkBuilder *builder, GtkBuilderConnectFunc func, gpointer user_data);
+
+/* widget templates: GtkBuilder XML a class builds onto each instance */
+void        gtk_widget_class_set_template (GtkWidgetClass *widget_class, GBytes *template_bytes);
+void        gtk_widget_class_set_template_from_resource (GtkWidgetClass *widget_class, const gchar *resource_name);
+void        gtk_widget_class_bind_template_child_full (GtkWidgetClass *widget_class, const gchar *name, gboolean internal_child,
+                                                       gssize struct_offset);
+void        gtk_widget_class_bind_template_callback_full (GtkWidgetClass *widget_class, const gchar *callback_name, GCallback callback_symbol);
+void        gtk_widget_class_set_connect_func (GtkWidgetClass *widget_class, GtkBuilderConnectFunc connect_func, gpointer connect_data,
+                                               GDestroyNotify connect_data_destroy);
+void        gtk_widget_init_template (GtkWidget *widget);
+GObject    *gtk_widget_get_template_child (GtkWidget *widget, GType widget_type, const gchar *name);
+#define gtk_widget_class_bind_template_child(widget_class, TypeName, member_name) \
+  gtk_widget_class_bind_template_child_full (widget_class, #member_name, FALSE, G_STRUCT_OFFSET (TypeName, member_name))
+#define gtk_widget_class_bind_template_child_internal(widget_class, TypeName, member_name) \
+  gtk_widget_class_bind_template_child_full (widget_class, #member_name, TRUE, G_STRUCT_OFFSET (TypeName, member_name))
+#define gtk_widget_class_bind_template_child_private(widget_class, TypeName, member_name) \
+  gtk_widget_class_bind_template_child_full (widget_class, #member_name, FALSE, G_PRIVATE_OFFSET (TypeName, member_name))
+#define gtk_widget_class_bind_template_child_internal_private(widget_class, TypeName, member_name) \
+  gtk_widget_class_bind_template_child_full (widget_class, #member_name, TRUE, G_PRIVATE_OFFSET (TypeName, member_name))
+#define gtk_widget_class_bind_template_callback(widget_class, callback) \
+  gtk_widget_class_bind_template_callback_full (GTK_WIDGET_CLASS (widget_class), #callback, G_CALLBACK (callback))
 void        gtk_builder_set_translation_domain (GtkBuilder *builder, const gchar *domain);
 void        gtk_builder_expose_object (GtkBuilder *builder, const gchar *name, GObject *object);
 void        gtk_builder_set_current_object (GtkBuilder *builder, GObject *current_object);

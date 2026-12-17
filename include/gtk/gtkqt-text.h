@@ -313,7 +313,7 @@ typedef struct _GtkTextViewClass {
   void (*page_horizontally) (GtkTextView *text_view, gint count, gboolean extend_selection);
   void (*set_anchor) (GtkTextView *text_view);
   void (*insert_at_cursor) (GtkTextView *text_view, const gchar *str);
-  void (*delete_from_cursor) (GtkTextView *text_view, gint type, gint count);
+  void (*delete_from_cursor) (GtkTextView *text_view, GtkDeleteType type, gint count);
   void (*backspace) (GtkTextView *text_view);
   void (*cut_clipboard) (GtkTextView *text_view);
   void (*copy_clipboard) (GtkTextView *text_view);
@@ -401,6 +401,10 @@ void           gtk_text_view_window_to_buffer_coords (GtkTextView *text_view, Gt
                                                       gint *buffer_x, gint *buffer_y);
 void           gtk_text_view_get_visible_rect (GtkTextView *text_view, GdkRectangle *visible_rect);
 void           gtk_text_view_get_iter_location (GtkTextView *text_view, const GtkTextIter *iter, GdkRectangle *location);
+void           gtk_text_view_get_cursor_locations (GtkTextView *text_view, const GtkTextIter *iter, GdkRectangle *strong, GdkRectangle *weak);
+void           gtk_text_buffer_insert_range (GtkTextBuffer *buffer, GtkTextIter *iter, const GtkTextIter *start, const GtkTextIter *end);
+gboolean       gtk_text_buffer_insert_range_interactive (GtkTextBuffer *buffer, GtkTextIter *iter, const GtkTextIter *start,
+                                                         const GtkTextIter *end, gboolean default_editable);
 void           gtk_text_view_get_iter_at_location (GtkTextView *text_view, GtkTextIter *iter, gint x, gint y);
 void           gtk_text_view_get_line_at_y (GtkTextView *text_view, GtkTextIter *target_iter, gint y, gint *line_top);
 void           gtk_text_view_get_line_yrange (GtkTextView *text_view, const GtkTextIter *iter, gint *y, gint *height);

@@ -87,7 +87,11 @@ void         gtk_button_set_use_underline (GtkButton *button, gboolean use_under
 void         gtk_button_set_use_stock (GtkButton *button, gboolean use_stock);
 void         gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name);
 void         gtk_button_set_image (GtkButton *button, GtkWidget *image);
+GtkWidget   *gtk_button_get_image (GtkButton *button);
 void         gtk_button_set_always_show_image (GtkButton *button, gboolean always_show);
+gboolean     gtk_button_get_always_show_image (GtkButton *button);
+void         gtk_button_set_image_position (GtkButton *button, GtkPositionType position);
+GtkPositionType gtk_button_get_image_position (GtkButton *button);
 void         gtk_button_set_relief (GtkButton *button, GtkReliefStyle relief);
 void         gtk_button_set_focus_on_click (GtkButton *button, gboolean focus_on_click);
 gboolean     gtk_button_get_focus_on_click (GtkButton *button);
@@ -253,6 +257,7 @@ GType        gtk_entry_get_type (void) G_GNUC_CONST;
 GtkWidget   *gtk_entry_new (void);
 GtkWidget   *gtk_entry_new_with_max_length (gint max);
 void         gtk_entry_set_text (GtkEntry *entry, const gchar *text);
+void         gtk_entry_grab_focus_without_selecting (GtkEntry *entry);
 const gchar *gtk_entry_get_text (GtkEntry *entry);
 guint16      gtk_entry_get_text_length (GtkEntry *entry);
 void         gtk_entry_append_text (GtkEntry *entry, const gchar *text);
@@ -462,6 +467,23 @@ typedef struct _GtkArrowClass { GtkWidgetClass parent_class; } GtkArrowClass;
 GType      gtk_arrow_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_arrow_new (GtkArrowType arrow_type, GtkShadowType shadow_type);
 void       gtk_arrow_set (GtkArrow *arrow, GtkArrowType arrow_type, GtkShadowType shadow_type);
+
+
+/* GtkAccelLabel: a label with an accelerator shown at its right */
+typedef struct _GtkAccelLabel GtkAccelLabel;
+typedef struct { GtkLabelClass parent_class; } GtkAccelLabelClass;
+#define GTK_TYPE_ACCEL_LABEL   (gtk_accel_label_get_type ())
+#define GTK_ACCEL_LABEL(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_ACCEL_LABEL, GtkAccelLabel))
+#define GTK_IS_ACCEL_LABEL(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_ACCEL_LABEL))
+GType      gtk_accel_label_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_accel_label_new (const gchar *string);
+void       gtk_accel_label_set_accel (GtkAccelLabel *accel_label, guint accelerator_key, GdkModifierType accelerator_mods);
+void       gtk_accel_label_get_accel (GtkAccelLabel *accel_label, guint *accelerator_key, GdkModifierType *accelerator_mods);
+void       gtk_accel_label_set_accel_widget (GtkAccelLabel *accel_label, GtkWidget *accel_widget);
+GtkWidget *gtk_accel_label_get_accel_widget (GtkAccelLabel *accel_label);
+void       gtk_accel_label_set_accel_closure (GtkAccelLabel *accel_label, GClosure *accel_closure);
+guint      gtk_accel_label_get_accel_width (GtkAccelLabel *accel_label);
+gboolean   gtk_accel_label_refetch (GtkAccelLabel *accel_label);
 
 G_END_DECLS
 

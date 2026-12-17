@@ -41,6 +41,21 @@ int gtkqt_api = 3;
   }
 #define EV(val, nick) { val, #val, nick }
 
+extern "C" GType gdk_modifier_type_get_type (void)
+{
+  static GType t = 0;
+  if (!t) {
+    static const GFlagsValue v[] = {
+      EV (GDK_SHIFT_MASK, "shift-mask"), EV (GDK_LOCK_MASK, "lock-mask"), EV (GDK_CONTROL_MASK, "control-mask"),
+      EV (GDK_MOD1_MASK, "mod1-mask"), EV (GDK_MOD2_MASK, "mod2-mask"), EV (GDK_MOD3_MASK, "mod3-mask"),
+      EV (GDK_MOD4_MASK, "mod4-mask"), EV (GDK_MOD5_MASK, "mod5-mask"), EV (GDK_BUTTON1_MASK, "button1-mask"),
+      EV (GDK_BUTTON2_MASK, "button2-mask"), EV (GDK_BUTTON3_MASK, "button3-mask"), EV (GDK_BUTTON4_MASK, "button4-mask"),
+      EV (GDK_BUTTON5_MASK, "button5-mask"), EV (GDK_SUPER_MASK, "super-mask"), EV (GDK_HYPER_MASK, "hyper-mask"),
+      EV (GDK_META_MASK, "meta-mask"), EV (GDK_RELEASE_MASK, "release-mask"), { 0, nullptr, nullptr } };
+    t = g_flags_register_static ("GdkModifierType", v);
+  }
+  return t;
+}
 GTKQT_ENUM (gtk_align_get_type, "GtkAlign", EV (GTK_ALIGN_FILL, "fill"), EV (GTK_ALIGN_START, "start"),
             EV (GTK_ALIGN_END, "end"), EV (GTK_ALIGN_CENTER, "center"), EV (GTK_ALIGN_BASELINE, "baseline"))
 GTKQT_ENUM (gtk_orientation_get_type, "GtkOrientation", EV (GTK_ORIENTATION_HORIZONTAL, "horizontal"),
@@ -226,8 +241,20 @@ static gboolean autoquit_cb (gpointer)
 
 void gtkqt_script_start ();
 
+/* Qt's own deferred deletes (QObject::deleteLater) wait for a Qt event
+ * loop to return; a program run by g_application_run turns GLib's loop
+ * and never enters one. They are done here, from the outermost loop only
+ * (no handler is on the stack), while no Qt event loop runs. */
+static gboolean flush_deferred_deletes (gpointer)
+{
+  if (s_loops.isEmpty () && s_emit_depth == 0 && g_main_depth () == 1)
+    QCoreApplication::sendPostedEvents (nullptr, QEvent::DeferredDelete);
+  return G_SOURCE_CONTINUE;
+}
+
 static void setup_app ()
 {
+  g_timeout_add_seconds (1, flush_deferred_deletes, nullptr);
   gtkqt_script_start ();
   gtkqt_devices_init ();
   gtkqt_rc_init ();      /* gtkrc / settings.ini, user CSS, the key theme */
@@ -1178,14 +1205,14 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_ENTER] = sigev ("enter-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, enter_notify_event));
   widget_signals[SIG_LEAVE] = sigev ("leave-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, leave_notify_event));
   widget_signals[SIG_CONFIGURE] = sigev ("configure-event", G_STRUCT_OFFSET (GtkWidgetClass, configure_event));
-  sigev ("window-state-event", 0);
-  sigev ("map-event", 0);
+  sigev ("window-state-event", G_STRUCT_OFFSET (GtkWidgetClass, window_state_event));
+  sigev ("map-event", G_STRUCT_OFFSET (GtkWidgetClass, map_event));
   sigev ("proximity-in-event", 0);
   sigev ("proximity-out-event", 0);
   /* GTK 2: handlers may change the requisition; Qt lays out by size hints */
   g_signal_new ("size-request", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_POINTER);
-  sigev ("unmap-event", 0);
-  sigev ("visibility-notify-event", 0);
+  sigev ("unmap-event", G_STRUCT_OFFSET (GtkWidgetClass, unmap_event));
+  sigev ("visibility-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, visibility_notify_event));
   g_signal_new ("popup-menu", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), G_STRUCT_OFFSET (GtkWidgetClass, popup_menu), g_signal_accumulator_true_handled,
                 nullptr, nullptr, G_TYPE_BOOLEAN, 0);
   g_signal_new ("style-updated", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, style_updated), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
@@ -1196,27 +1223,33 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_EXPOSE] = sigev ("expose-event", G_STRUCT_OFFSET (GtkWidgetClass, expose_event));
   sigev ("client-event", 0);   /* X client messages: never delivered without X */
   /* answer to gtk_selection_convert (GtkSelectionData *, guint time) */
-  g_signal_new ("selection-received", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2,
+  g_signal_new ("selection-received", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, selection_received), nullptr, nullptr, nullptr, G_TYPE_NONE, 2,
                 G_TYPE_POINTER, G_TYPE_UINT);
   /* the owner side (gtk_selection_owner_set): (GtkSelectionData *, guint info, guint time) */
-  g_signal_new ("selection-get", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 3,
+  g_signal_new ("selection-get", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, selection_get), nullptr, nullptr, nullptr, G_TYPE_NONE, 3,
                 G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
-  sigev ("selection-clear-event", 0);
+  sigev ("selection-clear-event", G_STRUCT_OFFSET (GtkWidgetClass, selection_clear_event));
   /* GTK 2 drag-and-drop and style signals (gtk2.cpp emits them) */
-  g_signal_new ("style-set", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
-  g_signal_new ("state-changed", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
-  g_signal_new ("drag-motion", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+  g_signal_new ("style-set", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, style_set), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("state-changed", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, state_changed), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
+  g_signal_new ("drag-motion", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_motion), g_signal_accumulator_true_handled, nullptr, nullptr,
                 G_TYPE_BOOLEAN, 4, G_TYPE_OBJECT, G_TYPE_INT, G_TYPE_INT, G_TYPE_UINT);
-  g_signal_new ("drag-drop", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+  g_signal_new ("drag-drop", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_drop), g_signal_accumulator_true_handled, nullptr, nullptr,
                 G_TYPE_BOOLEAN, 4, G_TYPE_OBJECT, G_TYPE_INT, G_TYPE_INT, G_TYPE_UINT);
-  g_signal_new ("drag-leave", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_OBJECT, G_TYPE_UINT);
-  g_signal_new ("drag-data-received", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 6,
+  g_signal_new ("drag-leave", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_leave), nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_OBJECT, G_TYPE_UINT);
+  g_signal_new ("drag-data-received", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_received), nullptr, nullptr, nullptr, G_TYPE_NONE, 6,
                 G_TYPE_OBJECT, G_TYPE_INT, G_TYPE_INT, G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
-  g_signal_new ("drag-begin", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
-  g_signal_new ("drag-end", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
-  g_signal_new ("drag-data-get", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+  g_signal_new ("drag-begin", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_begin), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("drag-end", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_end), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("drag-data-get", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_get), nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
                 G_TYPE_OBJECT, G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
-  g_signal_new ("drag-data-delete", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("drag-data-delete", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_delete), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  gtkqt_prop (klass, g_param_spec_boolean ("focus-on-click", nullptr, nullptr, TRUE, RW),
+              WSET (gtk_widget_set_focus_on_click, g_value_get_boolean), WGET (g_value_set_boolean, gtk_widget_get_focus_on_click));
+  g_signal_new ("parent-set", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, parent_set), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
+  g_signal_new ("hierarchy-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, hierarchy_changed), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
   widget_signals[SIG_GRAB_FOCUS] = sig0 ("grab-focus", 0);
   widget_signals[SIG_STATE_FLAGS_CHANGED] = g_signal_new ("state-flags-changed", t, G_SIGNAL_RUN_FIRST,
                                                           G_STRUCT_OFFSET (GtkWidgetClass, state_flags_changed), nullptr,
@@ -2421,10 +2454,32 @@ void gtkqt_sync_public_children (GtkWidget *w)
   }
 }
 
+/* "hierarchy-changed": the window a widget is in (if any) changed; told
+ * to the widget and everything inside it */
+static GtkWidget *anchored_toplevel (GtkWidget *w)
+{
+  GtkWidget *t = gtk_widget_get_toplevel (w);
+  return t && GTK_IS_WINDOW (t) ? t : nullptr;
+}
+static void hierarchy_changed (GtkWidget *w, GtkWidget *previous)
+{
+  g_object_ref (w);
+  g_signal_emit_by_name (w, "hierarchy-changed", previous);
+  for (GList *l = w->priv ? w->priv->children : nullptr; l; l = l->next) hierarchy_changed ((GtkWidget *) l->data, previous);
+  g_object_unref (w);
+}
+static void parent_changed (GtkWidget *child, GtkWidget *old_parent, GtkWidget *old_toplevel)
+{
+  g_signal_emit_by_name (child, "parent-set", old_parent);
+  GtkWidget *now = anchored_toplevel (child);
+  if (now != old_toplevel) hierarchy_changed (child, old_toplevel);
+}
+
 void gtkqt_container_adopt (GtkContainer *container, GtkWidget *child)
 {
   GtkWidget *cw = GTK_WIDGET (container);
   g_object_ref_sink (child);
+  GtkWidget *old_top = anchored_toplevel (child);
   child->parent = cw;
   cw->priv->children = g_list_append (cw->priv->children, child);
   if (GTK_IS_BIN (container)) GTK_BIN (container)->child = child;
@@ -2433,6 +2488,7 @@ void gtkqt_container_adopt (GtkContainer *container, GtkWidget *child)
   gtkqt_sync_visible (child);
   gtkqt_sync_public_children (cw);
   g_object_notify (G_OBJECT (child), "parent");
+  parent_changed (child, nullptr, old_top);
   if (gtkqt_builder_accels_waiting) gtkqt_builder_accels_retry ();
 }
 
@@ -2444,8 +2500,10 @@ void gtkqt_container_release (GtkContainer *container, GtkWidget *child)
   if (unplace) unplace (container, child);
   cw->priv->children = g_list_remove (cw->priv->children, child);
   if (GTK_IS_BIN (container) && GTK_BIN (container)->child == child) GTK_BIN (container)->child = nullptr;
+  GtkWidget *old_top = anchored_toplevel (child);
   child->parent = nullptr;
   gtkqt_sync_public_children (cw);
+  if (child->priv && !child->priv->destroyed) parent_changed (child, cw, old_top);
   g_object_unref (child);
 }
 
@@ -3118,5 +3176,112 @@ void gtk_test_init (int *argcp, char ***argvp, ...)
 {
   g_test_init (argcp, argvp, nullptr);
   gtk_init_check (argcp, argvp);
+}
+}
+
+/* ======================================================================
+ * Widget templates (GtkBuilder XML given to a class)
+ * ====================================================================== */
+GtkBuilder *gtkqt_builder_build_template (GObject *self, GBytes *xml, GError **error);
+void gtkqt_builder_connect_template (GtkBuilder *b, GObject *self, GCallback (*lookup) (gpointer, const char *), gpointer lookup_data,
+                                     GtkBuilderConnectFunc connect_func, gpointer connect_data);
+namespace {
+struct TemplateChild { QByteArray name; bool internal; gssize offset; };
+struct TemplateData {
+  GBytes *xml = nullptr;
+  QList<TemplateChild> children;
+  QHash<QByteArray, GCallback> callbacks;
+  GtkBuilderConnectFunc connect_func = nullptr;
+  gpointer connect_data = nullptr;
+  GDestroyNotify connect_destroy = nullptr;
+};
+GQuark template_quark () { static GQuark q = g_quark_from_static_string ("gtkqt-template"); return q; }
+TemplateData *template_data (GType t, bool make)
+{
+  auto *d = static_cast<TemplateData *> (g_type_get_qdata (t, template_quark ()));
+  if (!d && make) { d = new TemplateData; g_type_set_qdata (t, template_quark (), d); }
+  return d;
+}
+GCallback template_lookup (gpointer data, const char *name) { return static_cast<TemplateData *> (data)->callbacks.value (name); }
+}
+
+extern "C" {
+void gtk_widget_class_set_template (GtkWidgetClass *klass, GBytes *template_bytes)
+{
+  TemplateData *d = template_data (G_TYPE_FROM_CLASS (klass), true);
+  if (d->xml) g_bytes_unref (d->xml);
+  d->xml = g_bytes_ref (template_bytes);
+}
+void gtk_widget_class_set_template_from_resource (GtkWidgetClass *klass, const gchar *resource_name)
+{
+  GError *error = nullptr;
+  GBytes *bytes = g_resources_lookup_data (resource_name, G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
+  if (!bytes) {
+    g_critical ("Unable to load resource for composite template for type '%s': %s", G_OBJECT_CLASS_NAME (klass), error->message);
+    g_error_free (error);
+    return;
+  }
+  gtk_widget_class_set_template (klass, bytes);
+  g_bytes_unref (bytes);
+}
+void gtk_widget_class_bind_template_child_full (GtkWidgetClass *klass, const gchar *name, gboolean internal_child, gssize struct_offset)
+{
+  template_data (G_TYPE_FROM_CLASS (klass), true)->children << TemplateChild { QByteArray (name), (bool) internal_child, struct_offset };
+}
+void gtk_widget_class_bind_template_callback_full (GtkWidgetClass *klass, const gchar *callback_name, GCallback callback_symbol)
+{
+  template_data (G_TYPE_FROM_CLASS (klass), true)->callbacks.insert (QByteArray (callback_name), callback_symbol);
+}
+void gtk_widget_class_set_connect_func (GtkWidgetClass *klass, GtkBuilderConnectFunc connect_func, gpointer connect_data,
+                                        GDestroyNotify connect_data_destroy)
+{
+  TemplateData *d = template_data (G_TYPE_FROM_CLASS (klass), true);
+  if (d->connect_destroy) d->connect_destroy (d->connect_data);
+  d->connect_func = connect_func; d->connect_data = connect_data; d->connect_destroy = connect_data_destroy;
+}
+
+/* each class's instance init calls this; parents' run first, so the
+ * templates go on from the base class down */
+void gtk_widget_init_template (GtkWidget *widget)
+{
+  QList<GType> chain;
+  for (GType t = G_OBJECT_TYPE (widget); t && t != GTK_TYPE_WIDGET; t = g_type_parent (t))
+    if (TemplateData *d = template_data (t, false)) if (d->xml) chain.prepend (t);
+  auto *done = static_cast<QSet<GType> *> (g_object_get_data (G_OBJECT (widget), "gtkqt-templates-done"));
+  if (!done) {
+    done = new QSet<GType>;
+    g_object_set_data_full (G_OBJECT (widget), "gtkqt-templates-done", done, [] (gpointer p) { delete static_cast<QSet<GType> *> (p); });
+  }
+  GType type = 0;
+  for (GType t : chain) if (!done->contains (t)) { type = t; break; }
+  if (!type) { g_critical ("gtk_widget_init_template: no template for '%s'", G_OBJECT_TYPE_NAME (widget)); return; }
+  done->insert (type);
+  TemplateData *d = template_data (type, false);
+  GError *error = nullptr;
+  GtkBuilder *b = gtkqt_builder_build_template (G_OBJECT (widget), d->xml, &error);
+  if (!b) {
+    g_critical ("Error building template class '%s' for an instance of type '%s': %s", g_type_name (type), G_OBJECT_TYPE_NAME (widget),
+                error ? error->message : "?");
+    g_clear_error (&error);
+    return;
+  }
+  auto *children = static_cast<QHash<QByteArray, GObject *> *> (g_object_get_data (G_OBJECT (widget), "gtkqt-template-children"));
+  if (!children) {
+    children = new QHash<QByteArray, GObject *>;
+    g_object_set_data_full (G_OBJECT (widget), "gtkqt-template-children", children, [] (gpointer p) { delete static_cast<QHash<QByteArray, GObject *> *> (p); });
+  }
+  for (const TemplateChild &c : d->children) {
+    GObject *o = gtk_builder_get_object (b, c.name.constData ());
+    if (!o) { g_critical ("Unable to retrieve object '%s' from class template for type '%s'", c.name.constData (), g_type_name (type)); continue; }
+    children->insert (c.name, o);
+    if (c.offset != 0) G_STRUCT_MEMBER (GObject *, widget, c.offset) = o;
+  }
+  gtkqt_builder_connect_template (b, G_OBJECT (widget), template_lookup, d, d->connect_func, d->connect_data);
+  g_object_unref (b);
+}
+GObject *gtk_widget_get_template_child (GtkWidget *widget, GType, const gchar *name)
+{
+  auto *children = static_cast<QHash<QByteArray, GObject *> *> (g_object_get_data (G_OBJECT (widget), "gtkqt-template-children"));
+  return children ? children->value (name) : nullptr;
 }
 }

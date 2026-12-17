@@ -343,9 +343,10 @@ static GObject *build_store (GtkBuilder *b, Node *n, GType t)
   return G_OBJECT (m);
 }
 
-static GMenu *build_menu (Node *n);
+static GMenu *build_menu (GtkBuilder *b, Node *n);
+static void register_object (GtkBuilder *b, const QString &id, GObject *o);
 
-static void menu_item_attrs (GMenuItem *item, Node *n)
+static void menu_item_attrs (GtkBuilder *b, GMenuItem *item, Node *n)
 {
   for (Node *a : n->kids) {
     if (a->tag == "attribute") {
@@ -354,32 +355,34 @@ static void menu_item_attrs (GMenuItem *item, Node *n)
                                     : g_variant_parse (G_VARIANT_TYPE (type.constData ()), a->text.toUtf8 ().constData (), nullptr, nullptr, nullptr);
       if (v) g_menu_item_set_attribute_value (item, name.constData (), v);
     } else if (a->tag == "link") {
-      GMenu *sub = build_menu (a);
+      GMenu *sub = build_menu (b, a);
       g_menu_item_set_link (item, a->attr ("name").toUtf8 ().constData (), G_MENU_MODEL (sub));
       g_object_unref (sub);
     }
   }
 }
 
-static GMenu *build_menu (Node *n)
+/* sections, submenus and links with an id are objects of the builder too */
+static GMenu *build_menu (GtkBuilder *b, Node *n)
 {
   GMenu *menu = g_menu_new ();
   for (Node *k : n->kids) {
     if (k->tag == "item") {
       GMenuItem *item = g_menu_item_new (nullptr, nullptr);
-      menu_item_attrs (item, k);
+      menu_item_attrs (b, item, k);
       g_menu_append_item (menu, item);
       g_object_unref (item);
     } else if (k->tag == "section" || k->tag == "submenu") {
-      GMenu *sub = build_menu (k);
+      GMenu *sub = build_menu (b, k);
       GMenuItem *item = k->tag == "section" ? g_menu_item_new_section (nullptr, G_MENU_MODEL (sub))
                                             : g_menu_item_new_submenu (nullptr, G_MENU_MODEL (sub));
-      menu_item_attrs (item, k);   /* label etc. are attributes of the section/submenu node */
+      menu_item_attrs (b, item, k);   /* label etc. are attributes of the section/submenu node */
       g_menu_append_item (menu, item);
       g_object_unref (item);
       g_object_unref (sub);
     }
   }
+  if (n->tag != "menu" && !n->attr ("id").isEmpty ()) register_object (b, n->attr ("id"), G_OBJECT (g_object_ref (menu)));
   return menu;
 }
 
@@ -534,7 +537,7 @@ guint gtk_builder_add_from_string (GtkBuilder *b, const gchar *buffer, gsize len
     if (k->tag == "object" || k->tag == "template") {
       if (!build_object (b, k, nullptr, error)) { ok = false; break; }
     } else if (k->tag == "menu") {
-      GMenu *m = build_menu (k);
+      GMenu *m = build_menu (b, k);
       register_object (b, k->attr ("id"), G_OBJECT (m));   /* keeps the creation reference */
     }
   }
@@ -683,4 +686,57 @@ void gtkqt_builder_accels_retry (void)
     g_object_set_data (G_OBJECT (w), "gtkqt-pending-accels", nullptr);
   }
   gtkqt_builder_accels_waiting = !s_accel_widgets.isEmpty ();
+}
+
+/* ======================================================================
+ * Widget templates: a class's <template> built onto the instance; bound
+ * children stored in the instance, handlers from the class's callbacks
+ * ====================================================================== */
+GtkBuilder *gtkqt_builder_build_template (GObject *self, GBytes *xml, GError **error)
+{
+  gsize n = 0;
+  const char *data = (const char *) g_bytes_get_data (xml, &n);
+  Node *root = parse_xml (QByteArray (data, (int) n), error);
+  if (!root) return nullptr;
+  Node *iface = nullptr;
+  for (Node *k : root->kids) if (k->tag == "interface") iface = k;
+  if (!iface) { delete root; g_set_error (error, GTK_BUILDER_ERROR, GTK_BUILDER_ERROR_UNHANDLED_TAG, "No <interface> element"); return nullptr; }
+  GtkBuilder *b = gtk_builder_new ();
+  bool ok = true;
+  /* other objects first (adjustments, models the template refers to),
+   * then the template onto the instance */
+  for (Node *k : iface->kids)
+    if (k->tag == "object" && !build_object (b, k, nullptr, error)) { ok = false; break; }
+  for (Node *k : iface->kids)
+    if (ok && k->tag == "template" && !build_object (b, k, self, error)) ok = false;
+  for (const DeferredProp &p : bd (b)->deferred)
+    if (GObject *o = bd (b)->objects.value (p.id)) g_object_set (p.object, p.name.constData (), o, nullptr);
+  bd (b)->deferred.clear ();
+  delete root;
+  gtkqt_builder_accels_retry ();
+  if (!ok) { g_object_unref (b); return nullptr; }
+  return b;
+}
+
+/* the template's handlers: looked up by lookup (the class's callbacks),
+ * else in the program; the instance is their data */
+void gtkqt_builder_connect_template (GtkBuilder *b, GObject *self, GCallback (*lookup) (gpointer, const char *), gpointer lookup_data,
+                                     GtkBuilderConnectFunc connect_func, gpointer connect_data)
+{
+  static GModule *module = g_module_open (nullptr, (GModuleFlags) 0);
+  for (const SignalInfo &s : bd (b)->signals_) {
+    GObject *target = s.connect_object.isEmpty () ? nullptr : bd (b)->objects.value (QString::fromUtf8 (s.connect_object));
+    GConnectFlags flags = (GConnectFlags) ((s.after ? G_CONNECT_AFTER : 0) | (s.swapped ? G_CONNECT_SWAPPED : 0));
+    if (connect_func) {
+      connect_func (b, s.object, s.signal.constData (), s.handler.constData (), target ? target : self, flags, connect_data);
+      continue;
+    }
+    GCallback fn = lookup ? lookup (lookup_data, s.handler.constData ()) : nullptr;
+    gpointer sym = nullptr;
+    if (!fn && module && g_module_symbol (module, s.handler.constData (), &sym)) fn = (GCallback) sym;
+    if (!fn) { g_warning ("could not find signal handler '%s' for a template", s.handler.constData ()); continue; }
+    if (target) g_signal_connect_object (s.object, s.signal.constData (), fn, target, flags);
+    else g_signal_connect_data (s.object, s.signal.constData (), fn, self, nullptr, flags);
+  }
+  bd (b)->signals_.clear ();
 }

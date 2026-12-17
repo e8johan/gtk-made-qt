@@ -201,7 +201,7 @@ void          gtk_clipboard_store (GtkClipboard *clipboard);
 void          gtk_clipboard_set_can_store (GtkClipboard *clipboard, gconstpointer targets, gint n_targets);
 
 /* ---------- selections and drag-and-drop (receiving side) ---------- */
-typedef struct {
+typedef struct _GtkSelectionData {
   GdkAtom selection, target, type;
   gint format;
   guchar *data;
@@ -416,6 +416,8 @@ void       gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *f
 void           gtk_button_box_set_child_secondary (GtkButtonBox *widget, GtkWidget *child, gboolean is_secondary);
 GtkAdjustment *gtk_scrolled_window_get_hadjustment (GtkScrolledWindow *scrolled_window);
 GtkAdjustment *gtk_scrolled_window_get_vadjustment (GtkScrolledWindow *scrolled_window);
+void           gtk_scrolled_window_set_hadjustment (GtkScrolledWindow *scrolled_window, GtkAdjustment *hadjustment);
+void           gtk_scrolled_window_set_vadjustment (GtkScrolledWindow *scrolled_window, GtkAdjustment *vadjustment);
 
 /* GtkScrollable: GtkTreeView, GtkTextView, GtkLayout, GtkViewport */
 typedef struct _GtkScrollable GtkScrollable;
@@ -633,8 +635,85 @@ void     gtk_accel_map_load (const gchar *file_name);
 void     gtk_accel_map_save (const gchar *file_name);
 void     gtk_accel_map_foreach (gpointer data, GtkAccelMapForeach foreach_func);
 void     gtk_accel_map_lock_path (const gchar *accel_path);
+void     gtk_accel_map_foreach_unfiltered (gpointer data, GtkAccelMapForeach foreach_func);
+void     gtk_accel_map_add_filter (const gchar *filter_pattern);   /* paths kept out of save and foreach */
+typedef struct _GtkAccelMap GtkAccelMap;
+#define GTK_TYPE_ACCEL_MAP   (gtk_accel_map_get_type ())
+#define GTK_ACCEL_MAP(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_ACCEL_MAP, GtkAccelMap))
+#define GTK_IS_ACCEL_MAP(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_ACCEL_MAP))
+GType        gtk_accel_map_get_type (void) G_GNUC_CONST;
+GtkAccelMap *gtk_accel_map_get (void);   /* "changed" (detailed by path) */
 void     gtk_accel_map_unlock_path (const gchar *accel_path);
 void     gtk_widget_set_accel_path (GtkWidget *widget, const gchar *accel_path, GtkAccelGroup *accel_group);
+
+/* GtkRecentManager: recently used files in $XDG_DATA_HOME/recently-used.xbel,
+ * shared with other desktop programs */
+typedef struct _GtkRecentManager GtkRecentManager;
+typedef struct _GtkRecentInfo GtkRecentInfo;
+typedef struct {
+  gchar *display_name;
+  gchar *description;
+  gchar *mime_type;
+  gchar *app_name;
+  gchar *app_exec;
+  gchar **groups;
+  gboolean is_private;
+} GtkRecentData;
+typedef enum { GTK_RECENT_MANAGER_ERROR_NOT_FOUND, GTK_RECENT_MANAGER_ERROR_INVALID_URI, GTK_RECENT_MANAGER_ERROR_INVALID_ENCODING,
+               GTK_RECENT_MANAGER_ERROR_NOT_REGISTERED, GTK_RECENT_MANAGER_ERROR_READ, GTK_RECENT_MANAGER_ERROR_WRITE,
+               GTK_RECENT_MANAGER_ERROR_UNKNOWN } GtkRecentManagerError;
+#define GTK_RECENT_MANAGER_ERROR   (gtk_recent_manager_error_quark ())
+#define GTK_TYPE_RECENT_MANAGER    (gtk_recent_manager_get_type ())
+#define GTK_RECENT_MANAGER(o)      (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_MANAGER, GtkRecentManager))
+#define GTK_IS_RECENT_MANAGER(o)   (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RECENT_MANAGER))
+#define GTK_TYPE_RECENT_INFO       (gtk_recent_info_get_type ())
+GQuark            gtk_recent_manager_error_quark (void);
+GType             gtk_recent_manager_get_type (void) G_GNUC_CONST;
+GType             gtk_recent_info_get_type (void) G_GNUC_CONST;
+GtkRecentManager *gtk_recent_manager_new (void);
+GtkRecentManager *gtk_recent_manager_get_default (void);
+gboolean          gtk_recent_manager_add_item (GtkRecentManager *manager, const gchar *uri);
+gboolean          gtk_recent_manager_add_full (GtkRecentManager *manager, const gchar *uri, const GtkRecentData *recent_data);
+gboolean          gtk_recent_manager_remove_item (GtkRecentManager *manager, const gchar *uri, GError **error);
+GtkRecentInfo    *gtk_recent_manager_lookup_item (GtkRecentManager *manager, const gchar *uri, GError **error);
+gboolean          gtk_recent_manager_has_item (GtkRecentManager *manager, const gchar *uri);
+gboolean          gtk_recent_manager_move_item (GtkRecentManager *manager, const gchar *uri, const gchar *new_uri, GError **error);
+GList            *gtk_recent_manager_get_items (GtkRecentManager *manager);
+gint              gtk_recent_manager_purge_items (GtkRecentManager *manager, GError **error);
+GtkRecentInfo    *gtk_recent_info_ref (GtkRecentInfo *info);
+void              gtk_recent_info_unref (GtkRecentInfo *info);
+const gchar      *gtk_recent_info_get_uri (GtkRecentInfo *info);
+const gchar      *gtk_recent_info_get_display_name (GtkRecentInfo *info);
+const gchar      *gtk_recent_info_get_description (GtkRecentInfo *info);
+const gchar      *gtk_recent_info_get_mime_type (GtkRecentInfo *info);
+#if GTKQT_API_VERSION >= 4
+GDateTime *gtkqt_recent_info_get_added_dt (GtkRecentInfo *info);
+GDateTime *gtkqt_recent_info_get_modified_dt (GtkRecentInfo *info);
+GDateTime *gtkqt_recent_info_get_visited_dt (GtkRecentInfo *info);
+#define gtk_recent_info_get_added    gtkqt_recent_info_get_added_dt
+#define gtk_recent_info_get_modified gtkqt_recent_info_get_modified_dt
+#define gtk_recent_info_get_visited  gtkqt_recent_info_get_visited_dt
+#else
+time_t            gtk_recent_info_get_added (GtkRecentInfo *info);
+time_t            gtk_recent_info_get_modified (GtkRecentInfo *info);
+time_t            gtk_recent_info_get_visited (GtkRecentInfo *info);
+gboolean          gtk_recent_info_get_application_info (GtkRecentInfo *info, const gchar *app_name, const gchar **app_exec,
+                                                        guint *count, time_t *time_);
+#endif
+gboolean          gtk_recent_info_get_private_hint (GtkRecentInfo *info);
+gchar           **gtk_recent_info_get_applications (GtkRecentInfo *info, gsize *length);
+gchar            *gtk_recent_info_last_application (GtkRecentInfo *info);
+gboolean          gtk_recent_info_has_application (GtkRecentInfo *info, const gchar *app_name);
+gchar           **gtk_recent_info_get_groups (GtkRecentInfo *info, gsize *length);
+gboolean          gtk_recent_info_has_group (GtkRecentInfo *info, const gchar *group_name);
+GIcon            *gtk_recent_info_get_gicon (GtkRecentInfo *info);
+gchar            *gtk_recent_info_get_short_name (GtkRecentInfo *info);
+gchar            *gtk_recent_info_get_uri_display (GtkRecentInfo *info);
+gint              gtk_recent_info_get_age (GtkRecentInfo *info);
+gboolean          gtk_recent_info_is_local (GtkRecentInfo *info);
+gboolean          gtk_recent_info_exists (GtkRecentInfo *info);
+gboolean          gtk_recent_info_match (GtkRecentInfo *info_a, GtkRecentInfo *info_b);
+GAppInfo         *gtk_recent_info_create_app_info (GtkRecentInfo *info, const gchar *app_name, GError **error);
 
 /* GtkStatusIcon: a QSystemTrayIcon */
 typedef struct _GtkStatusIcon { GObject parent_instance; gpointer priv; } GtkStatusIcon;

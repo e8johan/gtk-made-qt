@@ -22,6 +22,8 @@ typedef struct _GtkDialogClass {
 } GtkDialogClass;
 #define GTK_TYPE_DIALOG  (gtk_dialog_get_type ())
 #define GTK_DIALOG(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_DIALOG, GtkDialog))
+#define GTK_DIALOG_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_DIALOG, GtkDialogClass))
+#define GTK_DIALOG_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_DIALOG, GtkDialogClass))
 #define GTK_IS_DIALOG(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_DIALOG))
 GType      gtk_dialog_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_dialog_new (void);
@@ -267,6 +269,15 @@ void         gtk_font_button_set_use_size (GtkFontButton *font_button, gboolean 
 void         gtk_font_button_set_show_style (GtkFontButton *font_button, gboolean show_style);
 void         gtk_font_button_set_show_size (GtkFontButton *font_button, gboolean show_size);
 gchar       *gtk_font_chooser_get_font (GtkFontChooser *fontchooser);
+PangoFontDescription *gtk_font_chooser_get_font_desc (GtkFontChooser *fontchooser);
+void         gtk_font_chooser_set_font_desc (GtkFontChooser *fontchooser, const PangoFontDescription *font_desc);
+void         gtk_font_chooser_set_preview_text (GtkFontChooser *fontchooser, const gchar *text);
+void         gtk_font_chooser_set_show_preview_entry (GtkFontChooser *fontchooser, gboolean show_preview_entry);
+/* GtkFontChooserDialog: the Qt font dialog (run with gtk_dialog_run) */
+#define GTK_TYPE_FONT_CHOOSER_DIALOG  (gtk_font_chooser_dialog_get_type ())
+#define GTK_IS_FONT_CHOOSER_DIALOG(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FONT_CHOOSER_DIALOG))
+GType        gtk_font_chooser_dialog_get_type (void) G_GNUC_CONST;
+GtkWidget   *gtk_font_chooser_dialog_new (const gchar *title, GtkWindow *parent);
 void         gtk_font_chooser_set_font (GtkFontChooser *fontchooser, const gchar *fontname);
 
 /* Stock item ids (GTK 2/3) */

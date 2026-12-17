@@ -36,6 +36,7 @@ struct WindowData {
   bool user_ref = true;
   GtkApplication *application = nullptr;
   GtkWidget *titlebar = nullptr;
+  GtkWindowGroup *group = nullptr;
 };
 
 static WindowData *window_data (GtkWindow *w)
@@ -186,13 +187,102 @@ static void gtk_window_class_init (GtkWindowClass *klass)
               [] (GObject *o, const GValue *v) { gtk_window_set_titlebar (GTK_WINDOW (o), (GtkWidget *) g_value_get_object (v)); }, nullptr);
 }
 
+/* ---------- GtkWindowGroup ----------
+ * GTK's grabs (modal windows) act within a group. Windows not put in one
+ * share the default group, so a modal window blocks the whole application,
+ * as Qt::ApplicationModal does; a modal window whose transient parent is in
+ * a group of its own blocks just that parent (Qt::WindowModal). */
+struct _GtkWindowGroup { GObject parent_instance; QList<GtkWindow *> *windows; };
+typedef struct { GObjectClass parent_class; } GtkWindowGroupClass;
+G_DEFINE_TYPE (GtkWindowGroup, gtk_window_group, G_TYPE_OBJECT)
+static void gtk_window_group_init (GtkWindowGroup *g) { g->windows = new QList<GtkWindow *>; }
+static void window_group_dispose (GObject *o)
+{
+  auto *g = (GtkWindowGroup *) o;
+  while (!g->windows->isEmpty ()) gtk_window_group_remove_window (g, g->windows->first ());
+  G_OBJECT_CLASS (gtk_window_group_parent_class)->dispose (o);
+}
+static void window_group_finalize (GObject *o)
+{
+  delete ((GtkWindowGroup *) o)->windows;
+  G_OBJECT_CLASS (gtk_window_group_parent_class)->finalize (o);
+}
+static void gtk_window_group_class_init (GtkWindowGroupClass *k)
+{
+  G_OBJECT_CLASS (k)->dispose = window_group_dispose;
+  G_OBJECT_CLASS (k)->finalize = window_group_finalize;
+}
+
+static GtkWindowGroup *default_group ()
+{
+  static GtkWindowGroup *g = (GtkWindowGroup *) g_object_new (gtk_window_group_get_type (), nullptr);
+  return g;
+}
+
+Qt::WindowModality gtkqt_window_modality (GtkWindow *w)
+{
+  WindowData *d = window_data (w);
+  GtkWindow *t = d->transient_for;
+  if (d->group || (t && window_data (t)->group)) return t ? Qt::WindowModal : Qt::ApplicationModal;
+  return Qt::ApplicationModal;
+}
+
+extern "C" {
+GtkWindowGroup *gtk_window_group_new (void) { return (GtkWindowGroup *) g_object_new (gtk_window_group_get_type (), nullptr); }
+void gtk_window_group_add_window (GtkWindowGroup *g, GtkWindow *w)
+{
+  WindowData *d = window_data (w);
+  if (d->group == g) return;
+  g_object_ref (g);
+  if (d->group) gtk_window_group_remove_window (d->group, w);
+  d->group = g;
+  g->windows->append (w);
+  g_object_weak_ref (G_OBJECT (w), [] (gpointer data, GObject *o) {
+    auto *grp = (GtkWindowGroup *) data;
+    grp->windows->removeAll ((GtkWindow *) o);
+    g_object_unref (grp);
+  }, g);
+}
+void gtk_window_group_remove_window (GtkWindowGroup *g, GtkWindow *w)
+{
+  WindowData *d = window_data (w);
+  if (d->group != g) return;
+  d->group = nullptr;
+  g->windows->removeAll (w);
+  g_object_weak_unref (G_OBJECT (w), [] (gpointer data, GObject *o) {
+    auto *grp = (GtkWindowGroup *) data;
+    grp->windows->removeAll ((GtkWindow *) o);
+    g_object_unref (grp);
+  }, g);
+  g_object_unref (g);
+}
+GList *gtk_window_group_list_windows (GtkWindowGroup *g)
+{
+  GList *l = nullptr;
+  for (GtkWindow *w : *g->windows) l = g_list_prepend (l, w);
+  return g_list_reverse (l);
+}
+GtkWidget *gtk_window_group_get_current_grab (GtkWindowGroup *g)
+{
+  for (GtkWindow *w : *g->windows)
+    if (window_data (w)->modal && gtk_widget_get_visible (GTK_WIDGET (w))) return GTK_WIDGET (w);
+  return nullptr;
+}
+GtkWindowGroup *gtk_window_get_group (GtkWindow *w)
+{
+  if (w && window_data (w)->group) return window_data (w)->group;
+  return default_group ();
+}
+gboolean gtk_window_has_group (GtkWindow *w) { return window_data (w)->group != nullptr; }
+}
+
 void gtkqt_window_before_show (GtkWidget *w)
 {
   WindowData *d = window_data (GTK_WINDOW (w));
   QWidget *qw = gtkqt_qw (w);
   if (!qw || d->shown_once) return;
   d->shown_once = true;
-  if (d->modal) qw->setWindowModality (Qt::ApplicationModal);
+  if (d->modal) qw->setWindowModality (gtkqt_window_modality (GTK_WINDOW (w)));
   /* GTK focuses the first focusable widget in geometric order (top to
    * bottom, then left to right), Qt the first one created: for dialogs
    * built with their buttons first, that would be a button. */
@@ -259,7 +349,7 @@ void gtkqt_window_set_menubar_widget (GtkWindow *window, QWidget *menubar)
   QWidget *win = gtkqt_qw (GTK_WIDGET (window));
   if (!win) return;
   if (QLayout *l = win->layout ()) {
-    if (QWidget *old = l->menuBar ()) { l->setMenuBar (nullptr); old->deleteLater (); }
+    if (QWidget *old = l->menuBar ()) { l->setMenuBar (nullptr); gtkqt_defer_delete (old); }
     l->setMenuBar (menubar);
   }
 }
@@ -361,7 +451,7 @@ void gtk_window_set_modal (GtkWindow *window, gboolean modal)
   if (!qw) return;
   bool was_visible = qw->isVisible ();
   if (was_visible) qw->hide ();   /* Qt can't change modality of a visible window */
-  qw->setWindowModality (modal ? Qt::ApplicationModal : Qt::NonModal);
+  qw->setWindowModality (modal ? gtkqt_window_modality (window) : Qt::NonModal);
   if (was_visible) qw->show ();
 }
 
@@ -487,6 +577,9 @@ void gtk_window_set_child (GtkWindow *window, GtkWidget *child)
 
 GtkWidget *gtk_window_get_child (GtkWindow *window) { return GTK_BIN (window)->child; }
 
+GtkWidget *gtk_window_get_titlebar (GtkWindow *window) { return window_data (window)->titlebar; }
+GdkScreen *gtk_window_get_screen (GtkWindow *) { return gdk_screen_get_default (); }
+void gtk_window_set_screen (GtkWindow *, GdkScreen *) {}
 void gtk_window_set_titlebar (GtkWindow *window, GtkWidget *titlebar)
 {
   WindowData *d = window_data (window);
@@ -592,8 +685,11 @@ static BoxData *box_data (GtkWidget *w)
 static QObject *box_create (GtkWidget *w)
 {
   auto *qw = new QWidget;
-  Qt::Orientation o = GTK_IS_VBOX (w) ? Qt::Vertical : Qt::Horizontal;
-  box_data (w)->orientation = o;
+  /* an orientation set before the Qt side existed (a template, a
+   * construct property) is kept; GtkVBox/GtkHBox fix theirs */
+  if (GTK_IS_VBOX (w)) box_data (w)->orientation = Qt::Vertical;
+  else if (GTK_IS_HBOX (w)) box_data (w)->orientation = Qt::Horizontal;
+  Qt::Orientation o = box_data (w)->orientation;
   auto *l = new QBoxLayout (o == Qt::Horizontal ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom, qw);
   l->setContentsMargins (0, 0, 0, 0);
   l->setSpacing (0);
@@ -1319,7 +1415,15 @@ static void gtk_alignment_class_init (GtkAlignmentClass *klass)
 
 G_DEFINE_TYPE (GtkEventBox, gtk_event_box, GTK_TYPE_BIN)
 static void gtk_event_box_init (GtkEventBox *) {}
-static void gtk_event_box_class_init (GtkEventBoxClass *) {}
+static void gtk_event_box_class_init (GtkEventBoxClass *klass)
+{
+  gtkqt_prop (klass, g_param_spec_boolean ("visible-window", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_event_box_set_visible_window (GTK_EVENT_BOX (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_event_box_get_visible_window (GTK_EVENT_BOX (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("above-child", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_event_box_set_above_child (GTK_EVENT_BOX (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_event_box_get_above_child (GTK_EVENT_BOX (o))); });
+}
 
 G_DEFINE_TYPE (GtkViewport, gtk_viewport, GTK_TYPE_BIN)
 static void gtk_viewport_init (GtkViewport *) {}
@@ -1620,6 +1724,20 @@ static void gtk_notebook_class_init (GtkNotebookClass *klass)
               [] (GObject *o, const GValue *v) { gtk_notebook_set_show_tabs (GTK_NOTEBOOK (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("scrollable", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_notebook_set_scrollable (GTK_NOTEBOOK (o), g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("show-border", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_notebook_set_show_border (GTK_NOTEBOOK (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_notebook_get_show_border (GTK_NOTEBOOK (o))); });
+  gtkqt_prop (klass, g_param_spec_string ("group-name", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) { gtk_notebook_set_group_name (GTK_NOTEBOOK (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_notebook_get_group_name (GTK_NOTEBOOK (o))); });
+  /* a detachable tab dropped outside any notebook: the program returns the
+   * notebook (of a new window) to put it in */
+  g_signal_new ("create-window", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0,
+                [] (GSignalInvocationHint *, GValue *acc, const GValue *ret, gpointer) -> gboolean {
+                  GObject *o = (GObject *) g_value_get_object (ret);
+                  g_value_set_object (acc, o);
+                  return o == nullptr;
+                }, nullptr, nullptr, GTK_TYPE_NOTEBOOK, 3, GTK_TYPE_WIDGET, G_TYPE_INT, G_TYPE_INT);
 }
 
 extern "C" {
@@ -1771,6 +1889,25 @@ void gtk_notebook_set_tab_reorderable (GtkNotebook *notebook, GtkWidget *child, 
 gboolean gtk_notebook_get_tab_reorderable (GtkNotebook *, GtkWidget *child)
 {
   return child && g_object_get_data (G_OBJECT (child), "gtkqt-reorderable");
+}
+/* notebooks of one group take each other's detachable tabs */
+void gtk_notebook_set_group_name (GtkNotebook *notebook, const gchar *group_name)
+{
+  g_object_set_data_full (G_OBJECT (notebook), "gtkqt-group-name", g_strdup (group_name), g_free);
+}
+const gchar *gtk_notebook_get_group_name (GtkNotebook *notebook) { return (const gchar *) g_object_get_data (G_OBJECT (notebook), "gtkqt-group-name"); }
+void gtk_notebook_set_tab_detachable (GtkNotebook *, GtkWidget *child, gboolean detachable)
+{
+  if (child) g_object_set_data (G_OBJECT (child), "gtkqt-detachable", GINT_TO_POINTER (detachable ? 1 : 0));
+}
+gboolean gtk_notebook_get_tab_detachable (GtkNotebook *, GtkWidget *child)
+{
+  return child && g_object_get_data (G_OBJECT (child), "gtkqt-detachable");
+}
+/* removes the page (as a drag out of the notebook does): "page-removed" */
+void gtk_notebook_detach_tab (GtkNotebook *notebook, GtkWidget *child)
+{
+  gtk_container_remove (GTK_CONTAINER (notebook), child);
 }
 gboolean gtk_notebook_get_show_tabs (GtkNotebook *notebook) { return notebook->show_tabs; }
 gboolean gtk_notebook_get_show_border (GtkNotebook *notebook) { return notebook->show_border; }
@@ -2345,7 +2482,28 @@ void gtk_header_bar_set_title_widget (GtkHeaderBar *bar, GtkWidget *title_widget
   title_widget->priv->stack_name = "title";
   gtkqt_container_adopt (GTK_CONTAINER (bar), title_widget);
 }
-void gtk_header_bar_set_show_close_button (GtkHeaderBar *, gboolean) {}
+/* the window's own frame has the buttons; the settings are kept for programs */
+void gtk_header_bar_set_show_close_button (GtkHeaderBar *bar, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (bar), "gtkqt-show-close", GINT_TO_POINTER (setting ? 1 : 0));
+}
+gboolean gtk_header_bar_get_show_close_button (GtkHeaderBar *bar)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (bar), "gtkqt-show-close")) != 0;
+}
+void gtk_header_bar_set_decoration_layout (GtkHeaderBar *bar, const gchar *layout)
+{
+  g_object_set_data_full (G_OBJECT (bar), "gtkqt-decoration-layout", g_strdup (layout), g_free);
+}
+const gchar *gtk_header_bar_get_decoration_layout (GtkHeaderBar *bar)
+{
+  return (const gchar *) g_object_get_data (G_OBJECT (bar), "gtkqt-decoration-layout");
+}
+void gtk_header_bar_set_has_subtitle (GtkHeaderBar *bar, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (bar), "gtkqt-no-subtitle", GINT_TO_POINTER (!setting));
+}
+gboolean gtk_header_bar_get_has_subtitle (GtkHeaderBar *bar) { return !g_object_get_data (G_OBJECT (bar), "gtkqt-no-subtitle"); }
 void gtk_header_bar_set_show_title_buttons (GtkHeaderBar *, gboolean) {}
 }
 
@@ -2381,26 +2539,19 @@ GtkWidget *gtk_vseparator_new (void) { return gtk_separator_new (GTK_ORIENTATION
 }
 
 /* ======================================================================
- * GtkStatusbar: a horizontal box with an internal message label
+ * GtkStatusbar: GTK 3's own structure, which programs rearrange: a
+ * horizontal box holding a frame (no shadow) holding the message area (a
+ * box) holding the message label
  * ====================================================================== */
 struct StatusMsg { guint ctx, id; QString text; };
-struct StatusData { QList<StatusMsg> stack; QStringList contexts; guint next_id = 1; };
+struct StatusData { QList<StatusMsg> stack; QStringList contexts; guint next_id = 1; GtkWidget *label = nullptr, *message_area = nullptr; };
 
 static QObject *statusbar_create (GtkWidget *w)
 {
-  auto *qw = new QWidget;
-  auto *l = new QHBoxLayout (qw);
-  l->setContentsMargins (6, 2, 6, 2);
-  auto *label = new QLabel (qw);
-  l->addWidget (label, 1);
-  auto *content = new QWidget (qw);
-  auto *cl = new QBoxLayout (QBoxLayout::LeftToRight, content);
-  cl->setContentsMargins (0, 0, 0, 0);
-  cl->setSpacing (0);
-  l->addWidget (content);
-  w->priv->inner = label;
-  w->priv->content = content;
-  return qw;
+  QObject *o = box_create (w);
+  if (auto *qw = qobject_cast<QWidget *> (o))
+    if (QLayout *l = qw->layout ()) l->setContentsMargins (6, 2, 6, 2);
+  return o;
 }
 
 static StatusData *status_data (GtkStatusbar *sb)
@@ -2416,11 +2567,26 @@ static StatusData *status_data (GtkStatusbar *sb)
 static void status_update (GtkStatusbar *sb)
 {
   StatusData *d = status_data (sb);
-  if (auto *l = gtkqt_inner<QLabel> (GTK_WIDGET (sb))) l->setText (d->stack.isEmpty () ? QString () : d->stack.last ().text);
+  if (d->label) gtk_label_set_text (GTK_LABEL (d->label), d->stack.isEmpty () ? "" : d->stack.last ().text.toUtf8 ().constData ());
 }
 
 G_DEFINE_TYPE (GtkStatusbar, gtk_statusbar, GTK_TYPE_BOX)
-static void gtk_statusbar_init (GtkStatusbar *) {}
+static void gtk_statusbar_init (GtkStatusbar *sb)
+{
+  StatusData *d = status_data (sb);
+  GtkWidget *frame = gtk_frame_new (nullptr);
+  gtk_frame_set_shadow_type (GTK_FRAME (frame), GTK_SHADOW_NONE);
+  d->message_area = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+  d->label = gtk_label_new ("");
+  gtk_label_set_xalign (GTK_LABEL (d->label), 0.0);
+  gtk_label_set_ellipsize (GTK_LABEL (d->label), PANGO_ELLIPSIZE_END);
+  gtk_box_pack_start (GTK_BOX (d->message_area), d->label, TRUE, TRUE, 0);
+  gtk_container_add (GTK_CONTAINER (frame), d->message_area);
+  gtk_box_pack_start (GTK_BOX (sb), frame, TRUE, TRUE, 0);
+  gtk_widget_show (d->label);
+  gtk_widget_show (d->message_area);
+  gtk_widget_show (frame);
+}
 static void gtk_statusbar_class_init (GtkStatusbarClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), statusbar_create);
@@ -2472,6 +2638,7 @@ void gtk_statusbar_remove_all (GtkStatusbar *sb, guint context_id)
 }
 
 void gtk_statusbar_set_has_resize_grip (GtkStatusbar *, gboolean) {}
+GtkWidget *gtk_statusbar_get_message_area (GtkStatusbar *sb) { return status_data (sb)->message_area; }
 }
 
 /* ======================================================================
