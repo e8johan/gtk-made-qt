@@ -342,6 +342,7 @@ static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pi
 static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, gpointer anchor);
 }
 
+static void buffer_take_table_tags (GtkTextBuffer *b, GtkTextTagTable *table);
 static void gtk_text_buffer_class_init (GtkTextBufferClass *klass)
 {
   G_OBJECT_CLASS (klass)->finalize = gtk_text_buffer_finalize;
@@ -383,6 +384,12 @@ static void gtk_text_buffer_class_init (GtkTextBufferClass *klass)
   klass->end_user_action = [] (GtkTextBuffer *b) {
     if (bd (b)->edit_block) { QTextCursor (bdoc (b)).endEditBlock (); bd (b)->edit_block = false; }
   };
+  gtkqt_prop (klass, g_param_spec_object ("tag-table", nullptr, nullptr, GTK_TYPE_TEXT_TAG_TABLE,
+                                         (GParamFlags) (RW | G_PARAM_CONSTRUCT_ONLY)),
+              [] (GObject *o, const GValue *v) {
+                if (auto *t = (GtkTextTagTable *) g_value_get_object (v)) buffer_take_table_tags (GTK_TEXT_BUFFER (o), t);
+              },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_text_buffer_get_tag_table (GTK_TEXT_BUFFER (o))); });
   gtkqt_prop (klass, g_param_spec_string ("text", nullptr, nullptr, "", RW),
               [] (GObject *o, const GValue *v) { gtk_text_buffer_set_text (GTK_TEXT_BUFFER (o), g_value_get_string (v), -1); },
               [] (GObject *o, GValue *v) {
@@ -439,7 +446,6 @@ GtkWidget *gtkqt_text_buffer_any_view (GtkTextBuffer *b)
 
 extern "C" {
 
-static void buffer_take_table_tags (GtkTextBuffer *b, GtkTextTagTable *table);
 GtkTextBuffer *gtk_text_buffer_new (GtkTextTagTable *table)
 {
   auto *b = (GtkTextBuffer *) g_object_new (GTK_TYPE_TEXT_BUFFER, nullptr);
@@ -1571,13 +1577,18 @@ static void gtk_text_view_init (GtkTextView *v)
   v->editable = TRUE;
   v->cursor_visible = TRUE;
   v->accepts_tab = TRUE;
+  /* as GTK's: a drag destination for text from the start (subclasses add
+   * to its target list) */
+  gtk_drag_dest_set (GTK_WIDGET (v), (GtkDestDefaults) 0, nullptr, 0, (GdkDragAction) (GDK_ACTION_COPY | GDK_ACTION_MOVE));
+  gtk_drag_dest_add_text_targets (GTK_WIDGET (v));
 }
 
 static void text_view_constructed (GObject *o)
 {
   G_OBJECT_CLASS (gtk_text_view_parent_class)->constructed (o);
   if (!view_buffer (GTK_TEXT_VIEW (o))) {
-    GtkTextBuffer *b = gtk_text_buffer_new (nullptr);
+    /* the class's buffer (GtkSourceView makes a GtkSourceBuffer) */
+    GtkTextBuffer *b = GTK_TEXT_VIEW_GET_CLASS (o)->create_buffer (GTK_TEXT_VIEW (o));
     gtk_text_view_set_buffer (GTK_TEXT_VIEW (o), b);
     g_object_unref (b);
   }
@@ -1783,6 +1794,22 @@ static void gtk_text_view_class_init (GtkTextViewClass *klass)
   klass->copy_clipboard = view_copy;
   klass->paste_clipboard = view_paste;
   klass->toggle_overwrite = [] (GtkTextView *v) { gtk_text_view_set_overwrite (v, !gtk_text_view_get_overwrite (v)); };
+  klass->create_buffer = [] (GtkTextView *) { return gtk_text_buffer_new (nullptr); };
+  klass->draw_layer = [] (GtkTextView *, GtkTextViewLayer, cairo_t *) {};
+  klass->populate_popup = [] (GtkTextView *, GtkWidget *) {};
+  klass->insert_emoji = [] (GtkTextView *) {};
+  klass->extend_selection = [] (GtkTextView *, GtkTextExtendSelection g, const GtkTextIter *at, GtkTextIter *start, GtkTextIter *end) -> gboolean {
+    *start = *at; *end = *at;
+    if (g == GTK_TEXT_EXTEND_SELECTION_LINE) {
+      gtk_text_iter_set_line_offset (start, 0);
+      if (!gtk_text_iter_ends_line (end)) gtk_text_iter_forward_to_line_end (end);
+      gtk_text_iter_forward_char (end);
+    } else {
+      if (gtk_text_iter_inside_word (start) && !gtk_text_iter_starts_word (start)) gtk_text_iter_backward_word_start (start);
+      if (gtk_text_iter_inside_word (end) || gtk_text_iter_starts_word (end)) gtk_text_iter_forward_word_end (end);
+    }
+    return GDK_EVENT_STOP;
+  };
   klass->backspace = [] (GtkTextView *v) { if (auto *e = text_edit (v)) e->delete_from_cursor (false, false); };
   klass->insert_at_cursor = [] (GtkTextView *v, const gchar *str) { if (auto *e = text_edit (v)) e->commit (gtkqt_str (str)); };
   g_signal_override_class_handler ("select-all", t, G_CALLBACK (+[] (GtkTextView *v, gboolean select) {

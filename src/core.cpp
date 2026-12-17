@@ -952,6 +952,8 @@ QObject *gtkqt_obj (GtkWidget *w)
     }
   }
   w->window = gtkqt_gdk_window (w);
+  /* drag-and-drop set up before the Qt side existed */
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-drop") || g_object_get_data (G_OBJECT (w), "gtkqt-drag-source")) gtkqt_dnd_attach (w);
   return o;
 }
 

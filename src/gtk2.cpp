@@ -2237,7 +2237,27 @@ static void gdk_drag_context_class_init (GdkDragContextClass *klass) { G_OBJECT_
  * gtk_drag_finish. x and y are the widget's coordinates.
  * ====================================================================== */
 struct DropTarget { QByteArray name; guint flags, info; };
-struct DropData { QList<DropTarget> targets; GtkDestDefaults flags; GdkDragAction actions; bool track_motion = false; };
+/* the destination's targets are a GtkTargetList, the one programs get
+ * and add to (gtk_drag_dest_get_target_list) */
+struct DropData {
+  GtkTargetList *list = gtk_target_list_new (nullptr, 0);
+  GtkDestDefaults flags = (GtkDestDefaults) 0;
+  GdkDragAction actions = (GdkDragAction) 0;
+  bool track_motion = false;
+  ~DropData () { gtk_target_list_unref (list); }
+  QList<DropTarget> targets () const
+  {
+    QList<DropTarget> l;
+    for (GList *i = list->list; i; i = i->next) {
+      auto *p = (GtkTargetPair *) i->data;
+      gchar *n = gdk_atom_name (p->target);
+      l << DropTarget { QByteArray (n), p->flags, p->info };
+      g_free (n);
+    }
+    return l;
+  }
+  void add (const char *name, guint flags, guint info) { gtk_target_list_add (list, gdk_atom_intern (name, FALSE), flags, info); }
+};
 
 /* what a GdkDragContext carries here */
 struct DragState {
@@ -2483,11 +2503,11 @@ public:
     g_object_unref (ctx);
     ctx = nullptr;
   }
-  const DropTarget *match (DropData *dd, const QList<QByteArray> &offered)
+  bool match (DropData *dd, const QList<QByteArray> &offered, DropTarget *out)
   {
-    for (const DropTarget &t : dd->targets)
-      if (offered.contains (t.name)) return &t;
-    return nullptr;
+    for (const DropTarget &t : dd->targets ())
+      if (offered.contains (t.name)) { *out = t; return true; }
+    return false;
   }
   /* GTK takes the action the destination chose (a list moving its own
    * rows answers MOVE to a COPY source); Qt only one the source offers */
@@ -2515,7 +2535,8 @@ public:
     auto *de = static_cast<QDropEvent *> (e);
     const QMimeData *m = de->mimeData ();
     QList<QByteArray> offered = drop_targets (m);
-    const DropTarget *found = match (dd, offered);
+    DropTarget hit;
+    const DropTarget *found = match (dd, offered, &hit) ? &hit : nullptr;
     /* plain text into a text view: Qt's own drop handling does it */
     if (GTK_IS_TEXT_VIEW (widget) && (!found || found->name != "text/uri-list")) return false;
     if (!ctx) {
@@ -2584,10 +2605,24 @@ void gtk_drag_dest_set (GtkWidget *widget, GtkDestDefaults flags, const GtkTarge
   auto *dd = new DropData;
   dd->flags = flags;
   dd->actions = actions;
-  for (int i = 0; i < n; i++) dd->targets << DropTarget { QByteArray (targets[i].target), targets[i].flags, targets[i].info };
+  for (int i = 0; i < n; i++) dd->add (targets[i].target, targets[i].flags, targets[i].info);
   g_object_set_data_full (G_OBJECT (widget), "gtkqt-drop", dd, [] (gpointer p) { delete static_cast<DropData *> (p); });
-  QWidget *qw = gtkqt_qw (widget);
+  /* a widget still being made (an instance init) gets it with its Qt side */
+  if (widget->priv->obj) gtkqt_dnd_attach (widget);
+}
+
+/* the Qt side of a widget's drag destination and source */
+void gtkqt_dnd_attach (GtkWidget *widget)
+{
+  QWidget *qw = qobject_cast<QWidget *> (widget->priv->obj.data ());
   if (!qw) return;
+  if (g_object_get_data (G_OBJECT (widget), "gtkqt-drag-source")) {
+    QWidget *target = dnd_target_widget (widget);
+    bool have = false;
+    for (QObject *c : target->children ()) if (dynamic_cast<GtkQtDragSourceFilter *> (c)) have = true;
+    if (!have) target->installEventFilter (new GtkQtDragSourceFilter (widget, target));
+  }
+  if (!g_object_get_data (G_OBJECT (widget), "gtkqt-drop")) return;
   QWidget *target = dnd_target_widget (widget);
   target->setAcceptDrops (true);
   qw->setAcceptDrops (true);
@@ -2603,23 +2638,14 @@ void gtk_drag_dest_set_target_list (GtkWidget *widget, GtkTargetList *list)
 {
   auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
   if (!dd) return;
-  dd->targets.clear ();
-  for (GList *i = list ? list->list : nullptr; i; i = i->next) {
-    auto *p = (GtkTargetPair *) i->data;
-    gchar *n = gdk_atom_name (p->target);
-    dd->targets << DropTarget { QByteArray (n), p->flags, p->info };
-    g_free (n);
-  }
+  GtkTargetList *l = list ? gtk_target_list_ref (list) : gtk_target_list_new (nullptr, 0);
+  gtk_target_list_unref (dd->list);
+  dd->list = l;
 }
 GtkTargetList *gtk_drag_dest_get_target_list (GtkWidget *widget)
 {
   auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
-  if (!dd) return nullptr;
-  /* a list the widget keeps, as GTK's */
-  GtkTargetList *l = gtk_target_list_new (nullptr, 0);
-  for (const DropTarget &t : dd->targets) gtk_target_list_add (l, gdk_atom_intern (t.name.constData (), FALSE), t.flags, t.info);
-  g_object_set_data_full (G_OBJECT (widget), "gtkqt-drop-list", l, (GDestroyNotify) gtk_target_list_unref);
-  return l;
+  return dd ? dd->list : nullptr;
 }
 GdkAtom gtk_drag_dest_find_target (GtkWidget *widget, GdkDragContext *context, GtkTargetList *list)
 {
@@ -2627,7 +2653,7 @@ GdkAtom gtk_drag_dest_find_target (GtkWidget *widget, GdkDragContext *context, G
   for (GList *i = list ? list->list : nullptr; i; i = i->next)
     if (g_list_find (context->targets, ((GtkTargetPair *) i->data)->target)) return ((GtkTargetPair *) i->data)->target;
   if (!list && dd)
-    for (const DropTarget &t : dd->targets) {
+    for (const DropTarget &t : dd->targets ()) {
       GdkAtom a = gdk_atom_intern (t.name.constData (), FALSE);
       if (g_list_find (context->targets, a)) return a;
     }
@@ -2654,8 +2680,8 @@ static void drop_add (GtkWidget *widget, std::initializer_list<const char *> nam
   if (!dd) return;
   for (const char *n : names) {
     bool have = false;
-    for (const DropTarget &t : dd->targets) if (t.name == n) have = true;
-    if (!have) dd->targets << DropTarget { QByteArray (n), 0, 0 };
+    for (const DropTarget &t : dd->targets ()) if (t.name == n) have = true;
+    if (!have) dd->add (n, 0, 0);
   }
 }
 void gtk_drag_dest_add_uri_targets (GtkWidget *widget) { drop_add (widget, { "text/uri-list" }); }
@@ -2672,7 +2698,7 @@ void gtk_drag_get_data (GtkWidget *widget, GdkDragContext *context, GdkAtom targ
   g_free (name);
   guint info = 0;
   if (auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop")))
-    for (const DropTarget &t : dd->targets) if (t.name == n) { info = t.info; break; }
+    for (const DropTarget &t : dd->targets ()) if (t.name == n) { info = t.info; break; }
   QByteArray bytes = mime_bytes (st->mime, n);
   GtkSelectionData sel = {};
   sel.selection = gdk_atom_intern ("XdndSelection", FALSE);
@@ -2750,11 +2776,7 @@ void gtk_drag_source_set (GtkWidget *widget, GdkModifierType start_button_mask, 
   sd->targets = gtk_target_list_new (targets, n);
   sd->actions = actions;
   g_object_set_data_full (G_OBJECT (widget), "gtkqt-drag-source", sd, [] (gpointer p) { delete static_cast<SourceData *> (p); });
-  QWidget *target = dnd_target_widget (widget);
-  if (!target) return;
-  for (QObject *c : target->children ())
-    if (dynamic_cast<GtkQtDragSourceFilter *> (c)) return;
-  target->installEventFilter (new GtkQtDragSourceFilter (widget, target));
+  if (widget->priv->obj) gtkqt_dnd_attach (widget);
 }
 void gtk_drag_source_unset (GtkWidget *widget) { g_object_set_data (G_OBJECT (widget), "gtkqt-drag-source", nullptr); }
 void gtk_drag_source_set_target_list (GtkWidget *widget, GtkTargetList *list)
