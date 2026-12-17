@@ -335,6 +335,9 @@ static GtkTextMark *mark_new (GtkTextBuffer *b, const gchar *name, int offset, g
 static void marks_inserted (GtkTextBuffer *b, int pos, int n)
 {
   BufferData *d = bd (b);
+  /* the cursor and selection bound (GTK's right-gravity "insert" and
+   * "selection_bound"); with a view, its Qt cursor says the same */
+  for (int *o : { &d->insert, &d->bound }) if (*o >= pos) *o += n;
   for (GList *l = d->marks; l; l = l->next) {
     auto *m = (GtkTextMark *) l->data;
     if (m == d->insert_mark || m == d->bound_mark) continue;
@@ -345,6 +348,7 @@ static void marks_inserted (GtkTextBuffer *b, int pos, int n)
 static void marks_deleted (GtkTextBuffer *b, int pos, int n)
 {
   BufferData *d = bd (b);
+  for (int *o : { &d->insert, &d->bound }) { if (*o >= pos + n) *o -= n; else if (*o > pos) *o = pos; }
   for (GList *l = d->marks; l; l = l->next) {
     auto *m = (GtkTextMark *) l->data;
     if (m == d->insert_mark || m == d->bound_mark) continue;
