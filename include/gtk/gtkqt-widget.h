@@ -159,6 +159,7 @@ struct _GtkWidgetClass {
                                     struct _GtkSelectionData *selection_data, guint info, guint time_);
   void     (*style_set)            (GtkWidget *widget, GtkStyle *previous_style);
   void     (*state_changed)        (GtkWidget *widget, GtkStateType previous_state);
+  void     (*parent_set)           (GtkWidget *widget, GtkWidget *previous_parent);
   gpointer gtk3_reserved[6];
 
   /*< private >*/

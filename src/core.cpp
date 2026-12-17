@@ -241,8 +241,20 @@ static gboolean autoquit_cb (gpointer)
 
 void gtkqt_script_start ();
 
+/* Qt's own deferred deletes (QObject::deleteLater) wait for a Qt event
+ * loop to return; a program run by g_application_run turns GLib's loop
+ * and never enters one. They are done here, from the outermost loop only
+ * (no handler is on the stack), while no Qt event loop runs. */
+static gboolean flush_deferred_deletes (gpointer)
+{
+  if (s_loops.isEmpty () && s_emit_depth == 0 && g_main_depth () == 1)
+    QCoreApplication::sendPostedEvents (nullptr, QEvent::DeferredDelete);
+  return G_SOURCE_CONTINUE;
+}
+
 static void setup_app ()
 {
+  g_timeout_add_seconds (1, flush_deferred_deletes, nullptr);
   gtkqt_script_start ();
   gtkqt_devices_init ();
   gtkqt_rc_init ();      /* gtkrc / settings.ini, user CSS, the key theme */
@@ -1232,6 +1244,12 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   g_signal_new ("drag-data-get", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_get), nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
                 G_TYPE_OBJECT, G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
   g_signal_new ("drag-data-delete", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_delete), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  gtkqt_prop (klass, g_param_spec_boolean ("focus-on-click", nullptr, nullptr, TRUE, RW),
+              WSET (gtk_widget_set_focus_on_click, g_value_get_boolean), WGET (g_value_set_boolean, gtk_widget_get_focus_on_click));
+  g_signal_new ("parent-set", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, parent_set), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
+  g_signal_new ("hierarchy-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, hierarchy_changed), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
   widget_signals[SIG_GRAB_FOCUS] = sig0 ("grab-focus", 0);
   widget_signals[SIG_STATE_FLAGS_CHANGED] = g_signal_new ("state-flags-changed", t, G_SIGNAL_RUN_FIRST,
                                                           G_STRUCT_OFFSET (GtkWidgetClass, state_flags_changed), nullptr,
@@ -2436,10 +2454,32 @@ void gtkqt_sync_public_children (GtkWidget *w)
   }
 }
 
+/* "hierarchy-changed": the window a widget is in (if any) changed; told
+ * to the widget and everything inside it */
+static GtkWidget *anchored_toplevel (GtkWidget *w)
+{
+  GtkWidget *t = gtk_widget_get_toplevel (w);
+  return t && GTK_IS_WINDOW (t) ? t : nullptr;
+}
+static void hierarchy_changed (GtkWidget *w, GtkWidget *previous)
+{
+  g_object_ref (w);
+  g_signal_emit_by_name (w, "hierarchy-changed", previous);
+  for (GList *l = w->priv ? w->priv->children : nullptr; l; l = l->next) hierarchy_changed ((GtkWidget *) l->data, previous);
+  g_object_unref (w);
+}
+static void parent_changed (GtkWidget *child, GtkWidget *old_parent, GtkWidget *old_toplevel)
+{
+  g_signal_emit_by_name (child, "parent-set", old_parent);
+  GtkWidget *now = anchored_toplevel (child);
+  if (now != old_toplevel) hierarchy_changed (child, old_toplevel);
+}
+
 void gtkqt_container_adopt (GtkContainer *container, GtkWidget *child)
 {
   GtkWidget *cw = GTK_WIDGET (container);
   g_object_ref_sink (child);
+  GtkWidget *old_top = anchored_toplevel (child);
   child->parent = cw;
   cw->priv->children = g_list_append (cw->priv->children, child);
   if (GTK_IS_BIN (container)) GTK_BIN (container)->child = child;
@@ -2448,6 +2488,7 @@ void gtkqt_container_adopt (GtkContainer *container, GtkWidget *child)
   gtkqt_sync_visible (child);
   gtkqt_sync_public_children (cw);
   g_object_notify (G_OBJECT (child), "parent");
+  parent_changed (child, nullptr, old_top);
   if (gtkqt_builder_accels_waiting) gtkqt_builder_accels_retry ();
 }
 
@@ -2459,8 +2500,10 @@ void gtkqt_container_release (GtkContainer *container, GtkWidget *child)
   if (unplace) unplace (container, child);
   cw->priv->children = g_list_remove (cw->priv->children, child);
   if (GTK_IS_BIN (container) && GTK_BIN (container)->child == child) GTK_BIN (container)->child = nullptr;
+  GtkWidget *old_top = anchored_toplevel (child);
   child->parent = nullptr;
   gtkqt_sync_public_children (cw);
+  if (child->priv && !child->priv->destroyed) parent_changed (child, cw, old_top);
   g_object_unref (child);
 }
 

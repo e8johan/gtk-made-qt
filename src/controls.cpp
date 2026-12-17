@@ -607,7 +607,14 @@ static void gtk_button_class_init (GtkButtonClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("has-frame", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_button_set_has_frame (GTK_BUTTON (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_object ("image", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
-              [] (GObject *o, const GValue *v) { gtk_button_set_image (GTK_BUTTON (o), (GtkWidget *) g_value_get_object (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_button_set_image (GTK_BUTTON (o), (GtkWidget *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_button_get_image (GTK_BUTTON (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("always-show-image", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_button_set_always_show_image (GTK_BUTTON (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_button_get_always_show_image (GTK_BUTTON (o))); });
+  gtkqt_prop (klass, g_param_spec_enum ("image-position", nullptr, nullptr, gtk_position_type_get_type (), GTK_POS_LEFT, RW),
+              [] (GObject *o, const GValue *v) { gtk_button_set_image_position (GTK_BUTTON (o), (GtkPositionType) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_button_get_image_position (GTK_BUTTON (o))); });
   gtkqt_prop (klass, g_param_spec_string ("action-name", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_actionable_set_action_name ((GtkActionable *) o, g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_actionable_get_action_name ((GtkActionable *) o)); });
@@ -887,7 +894,25 @@ void gtk_button_set_image (GtkButton *button, GtkWidget *image)
   g_object_set_data (G_OBJECT (image), "gtkqt-image-button", button);   /* the button holds the image */
 }
 
-void gtk_button_set_always_show_image (GtkButton *, gboolean) {}
+/* Qt buttons always show their icon; kept for the getter */
+void gtk_button_set_always_show_image (GtkButton *button, gboolean always_show)
+{
+  g_object_set_data (G_OBJECT (button), "gtkqt-always-show-image", GINT_TO_POINTER (always_show ? 1 : 0));
+}
+gboolean gtk_button_get_always_show_image (GtkButton *button) { return g_object_get_data (G_OBJECT (button), "gtkqt-always-show-image") != nullptr; }
+/* above or below the text: a tool button style; beside it: a push button */
+void gtk_button_set_image_position (GtkButton *button, GtkPositionType position)
+{
+  g_object_set_data (G_OBJECT (button), "gtkqt-image-position", GINT_TO_POINTER (position));
+  if (auto *tb = gtkqt_q<QToolButton> (GTK_WIDGET (button)))
+    tb->setToolButtonStyle (position == GTK_POS_TOP || position == GTK_POS_BOTTOM ? Qt::ToolButtonTextUnderIcon : Qt::ToolButtonTextBesideIcon);
+  else if (auto *pb = gtkqt_q<QAbstractButton> (GTK_WIDGET (button)))
+    pb->setLayoutDirection (position == GTK_POS_RIGHT ? Qt::RightToLeft : Qt::LeftToRight);
+}
+GtkPositionType gtk_button_get_image_position (GtkButton *button)
+{
+  return (GtkPositionType) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "gtkqt-image-position"));
+}
 
 void gtk_button_set_relief (GtkButton *button, GtkReliefStyle relief)
 {

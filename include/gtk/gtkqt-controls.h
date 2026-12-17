@@ -89,6 +89,9 @@ void         gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name
 void         gtk_button_set_image (GtkButton *button, GtkWidget *image);
 GtkWidget   *gtk_button_get_image (GtkButton *button);
 void         gtk_button_set_always_show_image (GtkButton *button, gboolean always_show);
+gboolean     gtk_button_get_always_show_image (GtkButton *button);
+void         gtk_button_set_image_position (GtkButton *button, GtkPositionType position);
+GtkPositionType gtk_button_get_image_position (GtkButton *button);
 void         gtk_button_set_relief (GtkButton *button, GtkReliefStyle relief);
 void         gtk_button_set_focus_on_click (GtkButton *button, gboolean focus_on_click);
 gboolean     gtk_button_get_focus_on_click (GtkButton *button);

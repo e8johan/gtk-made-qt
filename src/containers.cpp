@@ -349,7 +349,7 @@ void gtkqt_window_set_menubar_widget (GtkWindow *window, QWidget *menubar)
   QWidget *win = gtkqt_qw (GTK_WIDGET (window));
   if (!win) return;
   if (QLayout *l = win->layout ()) {
-    if (QWidget *old = l->menuBar ()) { l->setMenuBar (nullptr); old->deleteLater (); }
+    if (QWidget *old = l->menuBar ()) { l->setMenuBar (nullptr); gtkqt_defer_delete (old); }
     l->setMenuBar (menubar);
   }
 }
@@ -1415,7 +1415,15 @@ static void gtk_alignment_class_init (GtkAlignmentClass *klass)
 
 G_DEFINE_TYPE (GtkEventBox, gtk_event_box, GTK_TYPE_BIN)
 static void gtk_event_box_init (GtkEventBox *) {}
-static void gtk_event_box_class_init (GtkEventBoxClass *) {}
+static void gtk_event_box_class_init (GtkEventBoxClass *klass)
+{
+  gtkqt_prop (klass, g_param_spec_boolean ("visible-window", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_event_box_set_visible_window (GTK_EVENT_BOX (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_event_box_get_visible_window (GTK_EVENT_BOX (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("above-child", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_event_box_set_above_child (GTK_EVENT_BOX (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_event_box_get_above_child (GTK_EVENT_BOX (o))); });
+}
 
 G_DEFINE_TYPE (GtkViewport, gtk_viewport, GTK_TYPE_BIN)
 static void gtk_viewport_init (GtkViewport *) {}
