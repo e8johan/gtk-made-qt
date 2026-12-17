@@ -270,6 +270,7 @@ struct BufferData {
   int user_action = 0;
   bool edit_block = false;
   int own_edit = 0;                    /* our own insert/delete running: marks are moved exactly */
+  bool modified = false;               /* GTK's: text changes only, not tags (Qt counts formats too) */
   QHash<QString, GdkPixbuf *> pixbufs;         /* inserted images, by resource name */
   QList<GtkTextChildAnchor *> anchors;
 };
@@ -357,10 +358,21 @@ static void marks_deleted (GtkTextBuffer *b, int pos, int n)
     else if (md->offset > pos) md->offset = pos;
   }
 }
+static void buffer_set_modified (GtkTextBuffer *b, bool m)
+{
+  BufferData *d = bd (b);
+  if (d->modified == m) return;
+  d->modified = m;
+  GtkQtEmitGuard guard;
+  g_signal_emit_by_name (b, "modified-changed");
+}
+
+/* an insertion or deletion of ours: marks move exactly, the buffer is modified */
 struct OwnEdit {
+  GtkTextBuffer *b;
   BufferData *d;
-  explicit OwnEdit (GtkTextBuffer *b) : d (bd (b)) { d->own_edit++; }
-  ~OwnEdit () { d->own_edit--; }
+  explicit OwnEdit (GtkTextBuffer *buf) : b (buf), d (bd (buf)) { d->own_edit++; }
+  ~OwnEdit () { d->own_edit--; buffer_set_modified (b, true); }
 };
 
 static void gtk_text_buffer_init (GtkTextBuffer *b)
@@ -381,6 +393,7 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
   QObject::connect (d->doc, &QTextDocument::contentsChange, d->doc, [self] (int pos, int removed, int added) {
     BufferData *bdd = bd (self);
     if (bdd->own_edit || added == removed) return;
+    buffer_set_modified (self, true);
     for (GList *l = bdd->marks; l; l = l->next) {
       auto *m = (GtkTextMark *) l->data;
       if (m == bdd->insert_mark || m == bdd->bound_mark) continue;
@@ -393,10 +406,6 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
   QObject::connect (d->doc, &QTextDocument::contentsChanged, d->doc, [self] {
     GtkQtEmitGuard guard;
     g_signal_emit_by_name (self, "changed");
-  });
-  QObject::connect (d->doc, &QTextDocument::modificationChanged, d->doc, [self] (bool) {
-    GtkQtEmitGuard guard;
-    g_signal_emit_by_name (self, "modified-changed");
   });
 }
 
@@ -824,8 +833,12 @@ gboolean gtk_text_buffer_delete_selection (GtkTextBuffer *b, gboolean, gboolean)
 }
 
 gboolean gtk_text_buffer_get_has_selection (GtkTextBuffer *b) { return gtk_text_buffer_get_selection_bounds (b, nullptr, nullptr); }
-gboolean gtk_text_buffer_get_modified (GtkTextBuffer *b) { return bdoc (b)->isModified (); }
-void gtk_text_buffer_set_modified (GtkTextBuffer *b, gboolean setting) { bdoc (b)->setModified (setting); }
+gboolean gtk_text_buffer_get_modified (GtkTextBuffer *b) { return bd (b)->modified; }
+void gtk_text_buffer_set_modified (GtkTextBuffer *b, gboolean setting)
+{
+  bdoc (b)->setModified (setting);
+  buffer_set_modified (b, setting);
+}
 
 GtkTextTag *gtk_text_buffer_create_tag (GtkTextBuffer *b, const gchar *tag_name, const gchar *first_property_name, ...)
 {

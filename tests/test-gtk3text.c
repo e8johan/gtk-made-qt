@@ -260,6 +260,23 @@ int main (int argc, char **argv)
   g_unlink (accels);
   g_free (accels);
 
+  /* ---------- modified: text changes only, tags do not count ---------- */
+  {
+    GtkTextBuffer *mb = gtk_text_buffer_new (NULL);
+    GtkTextTag *bold = gtk_text_buffer_create_tag (mb, NULL, "weight", PANGO_WEIGHT_BOLD, NULL);
+    GtkTextIter s, e;
+    gtk_text_buffer_set_text (mb, "some text", -1);
+    CHECK (gtk_text_buffer_get_modified (mb));
+    gtk_text_buffer_set_modified (mb, FALSE);
+    gtk_text_buffer_get_bounds (mb, &s, &e);
+    gtk_text_buffer_apply_tag (mb, bold, &s, &e);
+    gtk_text_buffer_remove_tag (mb, bold, &s, &e);
+    CHECK (!gtk_text_buffer_get_modified (mb));
+    gtk_text_buffer_insert (mb, &e, "!", -1);
+    CHECK (gtk_text_buffer_get_modified (mb));
+    g_object_unref (mb);
+  }
+
   printf ("ok\n");
   return 0;
 }
