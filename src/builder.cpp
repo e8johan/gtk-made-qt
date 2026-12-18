@@ -53,7 +53,11 @@ static Node *parse_xml (const QByteArray &data, GError **error)
 
 /* ---------- GtkBuilder object ---------- */
 struct SignalInfo { GObject *object; QByteArray signal, handler, connect_object; bool after, swapped; };
-struct DeferredProp { GObject *object; QByteArray name; QString id; };
+struct DeferredProp {
+  GObject *object; QByteArray name; QString id;
+  QByteArray bind_property;          /* <property bind-source=...>: a GBinding from id's property */
+  GBindingFlags flags = G_BINDING_DEFAULT;
+};
 struct BuilderData {
   QMap<QString, GObject *> objects;
   QList<GObject *> order;
@@ -185,6 +189,21 @@ static void set_props (GtkBuilder *b, GObject *obj, const QList<Node *> &props)
 {
   for (Node *p : props) {
     QByteArray name = p->attr ("name").toUtf8 ().replace ('_', '-');
+    if (!p->attr ("bind-source").isEmpty ()) {
+      DeferredProp d { obj, name, p->attr ("bind-source") };
+      d.bind_property = p->attr ("bind-property").toUtf8 ();
+      if (d.bind_property.isEmpty ()) d.bind_property = name;
+      auto *fc = (GFlagsClass *) g_type_class_ref (G_TYPE_BINDING_FLAGS);
+      for (const QString &f : p->attr ("bind-flags").split ('|', Qt::SkipEmptyParts)) {
+        QByteArray t = f.trimmed ().toUtf8 ();
+        GFlagsValue *fv = g_flags_get_value_by_name (fc, t.constData ());
+        if (!fv) fv = g_flags_get_value_by_nick (fc, t.constData ());
+        if (fv) d.flags = (GBindingFlags) (d.flags | fv->value);
+      }
+      g_type_class_unref (fc);
+      bd (b)->deferred << d;
+      continue;
+    }
     GParamSpec *ps = g_object_class_find_property (G_OBJECT_GET_CLASS (obj), name.constData ());
     if (!ps) {
       if (name != "can-focus" && name != "receives-default" && name != "visible")
@@ -398,6 +417,18 @@ static void register_object (GtkBuilder *b, const QString &id, GObject *o)
   }
 }
 
+/* object properties and bindings that referred to objects defined later */
+static void resolve_deferred (GtkBuilder *b)
+{
+  for (const DeferredProp &p : bd (b)->deferred) {
+    GObject *o = bd (b)->objects.value (p.id);
+    if (!o) { g_warning ("GtkBuilder: unknown object '%s'", p.id.toUtf8 ().constData ()); continue; }
+    if (!p.bind_property.isEmpty ()) g_object_bind_property (o, p.bind_property.constData (), p.object, p.name.constData (), p.flags);
+    else g_object_set (p.object, p.name.constData (), o, nullptr);
+  }
+  bd (b)->deferred.clear ();
+}
+
 static GObject *build_object (GtkBuilder *b, Node *n, GObject *existing, GError **error)
 {
   QString id = n->attr ("id");
@@ -543,10 +574,7 @@ guint gtk_builder_add_from_string (GtkBuilder *b, const gchar *buffer, gsize len
     }
   }
   /* object properties that referred to objects defined later */
-  for (const DeferredProp &p : bd (b)->deferred)
-    if (GObject *o = bd (b)->objects.value (p.id)) g_object_set (p.object, p.name.constData (), o, nullptr);
-    else g_warning ("GtkBuilder: unknown object '%s'", p.id.toUtf8 ().constData ());
-  bd (b)->deferred.clear ();
+  resolve_deferred (b);
   delete root;
   gtkqt_builder_accels_retry ();
   /* GTK 4 connects handlers while building; GTK 2/3 wait for connect_signals() */
@@ -710,9 +738,7 @@ GtkBuilder *gtkqt_builder_build_template (GObject *self, GBytes *xml, GError **e
     if (k->tag == "object" && !build_object (b, k, nullptr, error)) { ok = false; break; }
   for (Node *k : iface->kids)
     if (ok && k->tag == "template" && !build_object (b, k, self, error)) ok = false;
-  for (const DeferredProp &p : bd (b)->deferred)
-    if (GObject *o = bd (b)->objects.value (p.id)) g_object_set (p.object, p.name.constData (), o, nullptr);
-  bd (b)->deferred.clear ();
+  resolve_deferred (b);
   delete root;
   gtkqt_builder_accels_retry ();
   if (!ok) { g_object_unref (b); return nullptr; }
