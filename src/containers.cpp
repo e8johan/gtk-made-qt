@@ -6,6 +6,8 @@
  */
 #include "gtkqt-private.h"
 
+#include <QStylePainter>
+#include <QStyleOptionGroupBox>
 #include <QtWidgets>
 
 #define RW (GParamFlags) (G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)
@@ -1336,9 +1338,25 @@ void gtk_fixed_remove (GtkFixed *fixed, GtkWidget *widget) { gtk_container_remov
 /* ======================================================================
  * GtkFrame, GtkAlignment, GtkEventBox, GtkViewport
  * ====================================================================== */
+/* GTK_SHADOW_NONE draws no frame at all (Qt styles may still box a flat
+ * group box); a bold title label (<b>...</b>) keeps its weight */
+class GtkQtFrame : public QGroupBox {
+public:
+  bool bold_title = false;
+  void paintEvent (QPaintEvent *) override
+  {
+    QStylePainter p (this);
+    QStyleOptionGroupBox opt;
+    initStyleOption (&opt);
+    if (isFlat ()) opt.subControls &= ~QStyle::SC_GroupBoxFrame;
+    if (bold_title) { QFont f = font (); f.setBold (true); p.setFont (f); }
+    p.drawComplexControl (QStyle::CC_GroupBox, opt);
+  }
+};
+
 static QObject *frame_create (GtkWidget *)
 {
-  auto *g = new QGroupBox;
+  auto *g = new GtkQtFrame;
   auto *l = new QVBoxLayout (g);
   l->setContentsMargins (6, 6, 6, 6);
   return g;
@@ -1379,7 +1397,8 @@ static void gtk_frame_class_init (GtkFrameClass *klass)
               [] (GObject *o, const GValue *v) { gtk_frame_set_label (GTK_FRAME (o), g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_frame_get_label (GTK_FRAME (o))); });
   gtkqt_prop (klass, g_param_spec_enum ("shadow-type", nullptr, nullptr, gtk_shadow_type_get_type (), GTK_SHADOW_ETCHED_IN, RW),
-              [] (GObject *o, const GValue *v) { gtk_frame_set_shadow_type (GTK_FRAME (o), (GtkShadowType) g_value_get_enum (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_frame_set_shadow_type (GTK_FRAME (o), (GtkShadowType) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_frame_get_shadow_type (GTK_FRAME (o))); });
   gtkqt_prop (klass, g_param_spec_float ("label-xalign", nullptr, nullptr, 0, 1, 0, RW),
               [] (GObject *o, const GValue *v) { gtk_frame_set_label_align (GTK_FRAME (o), g_value_get_float (v), 0.5); }, nullptr);
 }
@@ -1465,6 +1484,21 @@ void gtk_frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
   if (GTK_IS_LABEL (label_widget)) {
     g_object_set_data (o, "gtkqt-frame-title", g_object_ref_sink (label_widget));
     gtk_frame_set_label (frame, gtk_label_get_text (GTK_LABEL (label_widget)));
+    if (auto *g = dynamic_cast<GtkQtFrame *> (gtkqt_q<QGroupBox> (GTK_WIDGET (frame)))) {
+      /* the title in bold when the label's markup makes all of it bold */
+      bool bold = false;
+      PangoAttrList *attrs = nullptr;
+      if (gtk_label_get_use_markup (GTK_LABEL (label_widget)) &&
+          pango_parse_markup (gtk_label_get_label (GTK_LABEL (label_widget)), -1, 0, &attrs, nullptr, nullptr, nullptr) && attrs) {
+        PangoAttrIterator *it = pango_attr_list_get_iterator (attrs);
+        auto *w = (PangoAttrInt *) pango_attr_iterator_get (it, PANGO_ATTR_WEIGHT);
+        bold = w && w->value >= PANGO_WEIGHT_SEMIBOLD;
+        pango_attr_iterator_destroy (it);
+      }
+      if (attrs) pango_attr_list_unref (attrs);
+      g->bold_title = bold;
+      g->update ();
+    }
     return;
   }
   /* a child that is not the bin's child */
@@ -1482,7 +1516,18 @@ GtkWidget *gtk_frame_get_label_widget (GtkFrame *frame)
 
 void gtk_frame_set_shadow_type (GtkFrame *frame, GtkShadowType type)
 {
-  if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame))) g->setFlat (type == GTK_SHADOW_NONE);
+  g_object_set_data (G_OBJECT (frame), "gtkqt-shadow", GINT_TO_POINTER (type + 1));
+  if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame))) {
+    g->setFlat (type == GTK_SHADOW_NONE);
+    /* no frame, no padding: the child's own margins place it, as in GTK */
+    if (g->layout ()) g->layout ()->setContentsMargins (type == GTK_SHADOW_NONE ? QMargins () : QMargins (6, 6, 6, 6));
+    g->update ();
+  }
+}
+GtkShadowType gtk_frame_get_shadow_type (GtkFrame *frame)
+{
+  int t = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (frame), "gtkqt-shadow"));
+  return t ? (GtkShadowType) (t - 1) : GTK_SHADOW_ETCHED_IN;
 }
 
 void gtk_frame_set_label_align (GtkFrame *frame, gfloat xalign, gfloat)
@@ -1725,6 +1770,7 @@ static void notebook_place (GtkContainer *c, GtkWidget *child)
   if (label.isEmpty ()) label = QStringLiteral ("Page %1").arg (t->count () + 1);
   QSignalBlocker block (t);
   int idx = t->insertTab (pos < 0 || pos > t->count () ? t->count () : pos, cw, label);
+  if (!child->priv->visible) t->setTabVisible (idx, false);   /* GTK shows no tab for a hidden page */
   if (auto *tab_widget = (GtkWidget *) g_object_get_data (G_OBJECT (child), "gtkqt-tab-widget")) {
     if (!GTK_IS_LABEL (tab_widget)) {
       t->setTabText (idx, QString ());

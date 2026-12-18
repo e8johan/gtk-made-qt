@@ -1031,6 +1031,11 @@ void gtkqt_sync_visible (GtkWidget *w)
     /* Pages of a QStackedWidget (GtkStack, GtkNotebook) are shown and hidden
      * by the stack itself; forcing them visible would overlap the pages. */
     if (auto *stack = qobject_cast<QStackedWidget *> (qw->parentWidget ())) {
+      /* GtkNotebook: a hidden page has no tab */
+      if (auto *tabs = qobject_cast<QTabWidget *> (stack->parentWidget ())) {
+        int i = tabs->indexOf (qw);
+        if (i >= 0) tabs->setTabVisible (i, vis);
+      }
       if (!vis) qw->hide ();
       else if (stack->currentWidget () == qw) qw->show ();   /* added hidden, shown later (show_all) */
       return;
