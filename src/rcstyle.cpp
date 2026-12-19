@@ -81,6 +81,7 @@ struct Selector {
   QList<char> combinators;           /* between parts: ' ' or '>' */
   int state = GTK_STATE_NORMAL;
   int specificity = 0;
+  bool text_outer = false;           /* the bare textview node: its background is not the text's */
 };
 struct CssRule { Selector sel; StyleProps props; int order; };
 struct CssData {
@@ -803,12 +804,14 @@ bool parse_selector (QByteArray text, Selector &out)
   }
   out.combinators = combs;
   /* subnodes that are part of the widget here: "textview text", "entry selection" */
+  out.text_outer = !out.parts.isEmpty () && out.parts.last ().element == "textview";
   while (!out.parts.isEmpty ()) {
     const Compound &last = out.parts.last ();
     if (last.element == "selection") out.state = GTK_STATE_SELECTED;
     else if (last.element == "text" || last.element == "view" || last.element == "contents" || last.element == "viewport") {
       if (last.state >= 0 && out.state == GTK_STATE_NORMAL) out.state = last.state;
     } else break;
+    out.text_outer = false;
     out.parts.removeLast ();
     if (!out.combinators.isEmpty ()) out.combinators.removeLast ();
   }
@@ -871,7 +874,7 @@ QByteArray first_family (const QByteArray &v)
 
 /* one declaration into the rule's properties */
 void css_declaration (const QByteArray &prop, const QByteArray &value, int state, StyleProps &p, const CssData &d,
-                      PangoFontDescription *font, bool &font_set)
+                      PangoFontDescription *font, bool &font_set, bool text_outer)
 {
   GdkRGBA c;
   if (prop == "color") {
@@ -888,7 +891,9 @@ void css_declaration (const QByteArray &prop, const QByteArray &value, int state
     }
     if (ok && c.alpha > 0) {
       p.colors[1 * 5 + state] = to_gdk (c);
-      p.colors[3 * 5 + state] = to_gdk (c);
+      /* GTK 3.20+: "textview" paints only around the "text" node (gutter
+       * corners), so it does not colour the text area */
+      if (!text_outer) p.colors[3 * 5 + state] = to_gdk (c);
     }
   } else if (prop == "font-family") {
     pango_font_description_set_family (font, first_family (value).constData ());
@@ -1051,7 +1056,7 @@ void css_parse (CssData &d, const QByteArray &input, const QString &dir, int dep
       if (!parse_selector (one, r.sel)) continue;
       PangoFontDescription *font = pango_font_description_new ();
       bool font_set = false;
-      for (const auto &dl : decls) css_declaration (dl.first, dl.second, r.sel.state, r.props, d, font, font_set);
+      for (const auto &dl : decls) css_declaration (dl.first, dl.second, r.sel.state, r.props, d, font, font_set, r.sel.text_outer);
       if (font_set) {
         char *fs = pango_font_description_to_string (font);
         r.props.font = fs;

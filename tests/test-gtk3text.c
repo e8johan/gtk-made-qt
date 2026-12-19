@@ -260,6 +260,38 @@ int main (int argc, char **argv)
   g_unlink (accels);
   g_free (accels);
 
+  /* ---------- compute-expand propagates from visible children ---------- */
+  {
+    GtkWidget *hb = g_object_ref_sink (gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0));
+    GtkWidget *l = gtk_label_new ("x");
+    gtk_box_pack_start (GTK_BOX (hb), l, TRUE, TRUE, 0);
+    gtk_widget_set_hexpand (l, TRUE);
+    CHECK (!gtk_widget_compute_expand (hb, GTK_ORIENTATION_HORIZONTAL));   /* the label is hidden */
+    gtk_widget_show (l);
+    CHECK (gtk_widget_compute_expand (hb, GTK_ORIENTATION_HORIZONTAL));
+    CHECK (!gtk_widget_compute_expand (hb, GTK_ORIENTATION_VERTICAL));
+    gtk_widget_set_hexpand (hb, FALSE);
+    CHECK (!gtk_widget_compute_expand (hb, GTK_ORIENTATION_HORIZONTAL));
+    g_object_unref (hb);
+  }
+
+  /* ---------- modified: text changes only, tags do not count ---------- */
+  {
+    GtkTextBuffer *mb = gtk_text_buffer_new (NULL);
+    GtkTextTag *bold = gtk_text_buffer_create_tag (mb, NULL, "weight", PANGO_WEIGHT_BOLD, NULL);
+    GtkTextIter s, e;
+    gtk_text_buffer_set_text (mb, "some text", -1);
+    CHECK (gtk_text_buffer_get_modified (mb));
+    gtk_text_buffer_set_modified (mb, FALSE);
+    gtk_text_buffer_get_bounds (mb, &s, &e);
+    gtk_text_buffer_apply_tag (mb, bold, &s, &e);
+    gtk_text_buffer_remove_tag (mb, bold, &s, &e);
+    CHECK (!gtk_text_buffer_get_modified (mb));
+    gtk_text_buffer_insert (mb, &e, "!", -1);
+    CHECK (gtk_text_buffer_get_modified (mb));
+    g_object_unref (mb);
+  }
+
   printf ("ok\n");
   return 0;
 }

@@ -270,6 +270,7 @@ struct BufferData {
   int user_action = 0;
   bool edit_block = false;
   int own_edit = 0;                    /* our own insert/delete running: marks are moved exactly */
+  bool modified = false;               /* GTK's: text changes only, not tags (Qt counts formats too) */
   QHash<QString, GdkPixbuf *> pixbufs;         /* inserted images, by resource name */
   QList<GtkTextChildAnchor *> anchors;
 };
@@ -357,10 +358,21 @@ static void marks_deleted (GtkTextBuffer *b, int pos, int n)
     else if (md->offset > pos) md->offset = pos;
   }
 }
+static void buffer_set_modified (GtkTextBuffer *b, bool m)
+{
+  BufferData *d = bd (b);
+  if (d->modified == m) return;
+  d->modified = m;
+  GtkQtEmitGuard guard;
+  g_signal_emit_by_name (b, "modified-changed");
+}
+
+/* an insertion or deletion of ours: marks move exactly, the buffer is modified */
 struct OwnEdit {
+  GtkTextBuffer *b;
   BufferData *d;
-  explicit OwnEdit (GtkTextBuffer *b) : d (bd (b)) { d->own_edit++; }
-  ~OwnEdit () { d->own_edit--; }
+  explicit OwnEdit (GtkTextBuffer *buf) : b (buf), d (bd (buf)) { d->own_edit++; }
+  ~OwnEdit () { d->own_edit--; buffer_set_modified (b, true); }
 };
 
 static void gtk_text_buffer_init (GtkTextBuffer *b)
@@ -381,6 +393,7 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
   QObject::connect (d->doc, &QTextDocument::contentsChange, d->doc, [self] (int pos, int removed, int added) {
     BufferData *bdd = bd (self);
     if (bdd->own_edit || added == removed) return;
+    buffer_set_modified (self, true);
     for (GList *l = bdd->marks; l; l = l->next) {
       auto *m = (GtkTextMark *) l->data;
       if (m == bdd->insert_mark || m == bdd->bound_mark) continue;
@@ -393,10 +406,6 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
   QObject::connect (d->doc, &QTextDocument::contentsChanged, d->doc, [self] {
     GtkQtEmitGuard guard;
     g_signal_emit_by_name (self, "changed");
-  });
-  QObject::connect (d->doc, &QTextDocument::modificationChanged, d->doc, [self] (bool) {
-    GtkQtEmitGuard guard;
-    g_signal_emit_by_name (self, "modified-changed");
   });
 }
 
@@ -824,8 +833,12 @@ gboolean gtk_text_buffer_delete_selection (GtkTextBuffer *b, gboolean, gboolean)
 }
 
 gboolean gtk_text_buffer_get_has_selection (GtkTextBuffer *b) { return gtk_text_buffer_get_selection_bounds (b, nullptr, nullptr); }
-gboolean gtk_text_buffer_get_modified (GtkTextBuffer *b) { return bdoc (b)->isModified (); }
-void gtk_text_buffer_set_modified (GtkTextBuffer *b, gboolean setting) { bdoc (b)->setModified (setting); }
+gboolean gtk_text_buffer_get_modified (GtkTextBuffer *b) { return bd (b)->modified; }
+void gtk_text_buffer_set_modified (GtkTextBuffer *b, gboolean setting)
+{
+  bdoc (b)->setModified (setting);
+  buffer_set_modified (b, setting);
+}
 
 GtkTextTag *gtk_text_buffer_create_tag (GtkTextBuffer *b, const gchar *tag_name, const gchar *first_property_name, ...)
 {
@@ -1498,6 +1511,8 @@ public:
   }
 
   GtkTextView *view () const { return gw && gw->priv && !gw->priv->destroyed ? GTK_TEXT_VIEW (gw) : nullptr; }
+  void paintEvent (QPaintEvent *e) override;
+  void paint_layer (QPaintEvent *e, int layer);
 
   /* in a GtkScrolledWindow the view scrolls; elsewhere GTK gives it the
      size of its text */
@@ -1759,6 +1774,18 @@ void GtkQtTextBorder::paintEvent (QPaintEvent *e)
       ev.expose.area = { e->rect ().x (), e->rect ().y (), e->rect ().width (), e->rect ().height () };
       ev.expose.count = 0;
       gtkqt_emit_event (w, &ev, "expose-event");
+      /* GTK 3: "draw" once per window, in the widget's coordinates */
+      if (!w->priv->destroyed) {
+        cairo_t *cr = cairo_create (s);
+        for (const QRect &r : e->region ()) cairo_rectangle (cr, r.x (), r.y (), r.width (), r.height ());
+        cairo_clip (cr);
+        QPoint o = mapTo (edit, QPoint (0, 0));
+        cairo_translate (cr, -o.x (), -o.y ());
+        gtkqt_cairo_set_window (cr, gdkwin);
+        gboolean handled = FALSE;
+        g_signal_emit_by_name (w, "draw", cr, &handled);
+        cairo_destroy (cr);
+      }
       g_object_unref (w);
     }
     gdkwin->surface = nullptr;
@@ -1795,6 +1822,8 @@ static QObject *text_view_create (GtkWidget *w)
 }
 
 static void text_view_dispose (GObject *o);
+
+static void default_draw_layer (GtkTextView *, GtkTextViewLayer, cairo_t *) {}
 
 G_DEFINE_TYPE (GtkTextView, gtk_text_view, GTK_TYPE_CONTAINER)
 static void gtk_text_view_init (GtkTextView *v)
@@ -2021,7 +2050,7 @@ static void gtk_text_view_class_init (GtkTextViewClass *klass)
   klass->paste_clipboard = view_paste;
   klass->toggle_overwrite = [] (GtkTextView *v) { gtk_text_view_set_overwrite (v, !gtk_text_view_get_overwrite (v)); };
   klass->create_buffer = [] (GtkTextView *) { return gtk_text_buffer_new (nullptr); };
-  klass->draw_layer = [] (GtkTextView *, GtkTextViewLayer, cairo_t *) {};
+  klass->draw_layer = default_draw_layer;
   klass->populate_popup = [] (GtkTextView *, GtkWidget *) {};
   klass->insert_emoji = [] (GtkTextView *) {};
   klass->extend_selection = [] (GtkTextView *, GtkTextExtendSelection g, const GtkTextIter *at, GtkTextIter *start, GtkTextIter *end) -> gboolean {
@@ -2108,6 +2137,61 @@ static void text_margins (GtkTextView *v, int which, int px)
 
 /* coordinates: buffer = document coordinates; text window = viewport */
 static QPoint scroll_offset (QTextEdit *e) { return QPoint (e->horizontalScrollBar ()->value (), e->verticalScrollBar ()->value ()); }
+
+static QPoint window_origin (GtkQtTextEdit *e, GtkTextWindowType win);
+
+/* GTK 3's layers around the text (GtkSourceView's current line, right
+ * margin ...), drawn in buffer coordinates; layer -1 is the "draw" signal
+ * for the text window, after the text, in the widget's coordinates */
+void GtkQtTextEdit::paint_layer (QPaintEvent *e, int layer)
+{
+  GtkTextView *v = view ();
+  if (!v) return;
+  qreal dpr = viewport ()->devicePixelRatioF ();
+  QImage img (viewport ()->size () * dpr, QImage::Format_ARGB32_Premultiplied);
+  img.setDevicePixelRatio (dpr);
+  img.fill (Qt::transparent);
+  cairo_surface_t *s = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (), img.bytesPerLine ());
+  cairo_surface_set_device_scale (s, dpr, dpr);
+  cairo_t *cr = cairo_create (s);
+  for (const QRect &r : e->region ()) cairo_rectangle (cr, r.x (), r.y (), r.width (), r.height ());
+  cairo_clip (cr);
+  GtkWidget *w = GTK_WIDGET (v);
+  {
+    GtkQtEmitGuard guard;
+    g_object_ref (w);
+    if (layer >= 0) {
+      QPoint o = window_origin (this, GTK_TEXT_WINDOW_TEXT) + scroll_offset (this);
+      cairo_translate (cr, -o.x (), -o.y ());
+      GTK_TEXT_VIEW_GET_CLASS (v)->draw_layer (v, (GtkTextViewLayer) layer, cr);
+    } else {
+      QPoint o = viewport ()->mapTo (this, QPoint (0, 0));
+      cairo_translate (cr, o.x (), o.y ());
+      gtkqt_cairo_set_window (cr, text_window);
+      gboolean handled = FALSE;
+      g_signal_emit_by_name (w, "draw", cr, &handled);
+    }
+    g_object_unref (w);
+  }
+  cairo_destroy (cr);
+  cairo_surface_flush (s);
+  cairo_surface_destroy (s);
+  QPainter p (viewport ());
+  p.drawImage (0, 0, img);
+}
+
+void GtkQtTextEdit::paintEvent (QPaintEvent *e)
+{
+  GtkTextView *v = view ();
+  bool layers = v && GTK_TEXT_VIEW_GET_CLASS (v)->draw_layer != default_draw_layer;
+  static guint draw_id = g_signal_lookup ("draw", GTK_TYPE_WIDGET);
+  bool draws = v && (g_signal_has_handler_pending (v, draw_id, 0, FALSE) ||
+                     GTK_WIDGET_GET_CLASS (v)->draw != ((GtkWidgetClass *) g_type_class_peek (GTK_TYPE_WIDGET))->draw);
+  if (layers) paint_layer (e, GTK_TEXT_VIEW_LAYER_BELOW_TEXT);
+  QTextEdit::paintEvent (e);
+  if (layers) paint_layer (e, GTK_TEXT_VIEW_LAYER_ABOVE_TEXT);
+  if (draws) paint_layer (e, -1);
+}
 
 static QPoint window_origin (GtkQtTextEdit *e, GtkTextWindowType win)
 {
@@ -2217,7 +2301,7 @@ gboolean gtk_text_view_get_overwrite (GtkTextView *view) { return view->overwrit
 void gtk_text_view_set_monospace (GtkTextView *view, gboolean monospace)
 {
   if (auto *e = gtkqt_q<QTextEdit> (GTK_WIDGET (view)))
-    e->setFont (monospace ? QFontDatabase::systemFont (QFontDatabase::FixedFont) : QApplication::font ());
+    e->setFont (monospace ? gtkqt_monospace_font () : QApplication::font ());
 }
 
 void gtk_text_view_set_justification (GtkTextView *view, GtkJustification j)

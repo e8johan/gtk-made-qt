@@ -266,6 +266,8 @@ void         gtk_entry_set_editable (GtkEntry *entry, gboolean editable);
 void         gtk_entry_set_visibility (GtkEntry *entry, gboolean visible);
 gboolean     gtk_entry_get_visibility (GtkEntry *entry);
 void         gtk_entry_set_invisible_char (GtkEntry *entry, gunichar ch);
+gunichar     gtk_entry_get_invisible_char (GtkEntry *entry);
+void         gtk_entry_unset_invisible_char (GtkEntry *entry);
 void         gtk_entry_set_max_length (GtkEntry *entry, gint max);
 gint         gtk_entry_get_max_length (GtkEntry *entry);
 void         gtk_entry_set_width_chars (GtkEntry *entry, gint n_chars);

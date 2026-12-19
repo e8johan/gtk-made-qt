@@ -468,7 +468,10 @@ static void button_clicked_cb (GtkWidget *w)
   g_signal_emit_by_name (w, "clicked");
   if (w->priv->destroyed) return;
   if (const char *action = (const char *) g_object_get_data (G_OBJECT (w), "gtkqt-action-name"))
+  {
     gtkqt_activate_action (w, action, (GVariant *) g_object_get_data (G_OBJECT (w), "gtkqt-action-target"));
+    if (!w->priv->destroyed) gtkqt_action_helper_sync (w);
+  }
 }
 
 /* GTK's order on a click: "released" (whose default handler emits
@@ -943,9 +946,93 @@ void gtk_button_clicked (GtkButton *button)
 void gtk_button_pressed (GtkButton *button) { g_signal_emit_by_name (button, "pressed"); }
 void gtk_button_released (GtkButton *button) { g_signal_emit_by_name (button, "released"); }
 
+/* GTK's action helper: a widget with an action name is sensitive while
+ * the action is enabled, and a toggle button shows the action's state
+ * (a boolean, or whether the state equals the button's target) */
+struct ActionHelper {
+  GtkWidget *w = nullptr;
+  GActionGroup *g = nullptr;
+  QByteArray action;
+  gulong ids[3] = { 0, 0, 0 };
+  gulong hier = 0;
+};
+
+static void helper_disconnect (ActionHelper *h)
+{
+  if (h->g) {
+    for (gulong &id : h->ids) if (id) { g_signal_handler_disconnect (h->g, id); id = 0; }
+    g_object_remove_weak_pointer (G_OBJECT (h->g), (gpointer *) &h->g);
+    h->g = nullptr;
+  }
+}
+
+static void helper_free (gpointer p)
+{
+  auto *h = (ActionHelper *) p;
+  helper_disconnect (h);
+  delete h;
+}
+
+static void helper_sync (ActionHelper *h)
+{
+  if (!h->g || h->w->priv->destroyed) return;
+  const char *a = h->action.constData ();
+  if (!g_action_group_has_action (h->g, a)) return;
+  gtk_widget_set_sensitive (h->w, g_action_group_get_action_enabled (h->g, a));
+  if (!GTK_IS_TOGGLE_BUTTON (h->w)) return;
+  GVariant *st = g_action_group_get_action_state (h->g, a);
+  if (!st) return;
+  auto *target = (GVariant *) g_object_get_data (G_OBJECT (h->w), "gtkqt-action-target");
+  gboolean active;
+  if (target) active = g_variant_equal (st, target);
+  else active = g_variant_is_of_type (st, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (st);
+  g_variant_unref (st);
+  if (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (h->w)) != active)
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (h->w), active);
+}
+
+/* find the group again: the widget may have moved into a window since */
+static void helper_bind (GtkWidget *w)
+{
+  auto *h = (ActionHelper *) g_object_get_data (G_OBJECT (w), "gtkqt-action-helper");
+  const char *name = (const char *) g_object_get_data (G_OBJECT (w), "gtkqt-action-name");
+  if (!name) { if (h) helper_disconnect (h); return; }
+  if (!h) {
+    h = new ActionHelper;
+    h->w = w;
+    g_object_set_data_full (G_OBJECT (w), "gtkqt-action-helper", h, helper_free);
+    h->hier = g_signal_connect (w, "hierarchy-changed", G_CALLBACK (+[] (GtkWidget *wi, GtkWidget *, gpointer) { helper_bind (wi); }), nullptr);
+  }
+  QByteArray full = name, prefix, action = full;
+  int dot = full.indexOf ('.');
+  if (dot > 0) { prefix = full.left (dot); action = full.mid (dot + 1); }
+  GActionGroup *g = gtkqt_find_action_group (w, prefix);
+  if (g != h->g || action != h->action) {
+    helper_disconnect (h);
+    h->action = action;
+    h->g = g;
+    if (g) {
+      g_object_add_weak_pointer (G_OBJECT (g), (gpointer *) &h->g);
+      auto cb = G_CALLBACK (+[] (GActionGroup *, const gchar *, gpointer, ActionHelper *hh) { helper_sync (hh); });
+      h->ids[0] = g_signal_connect_data (g, ("action-state-changed::" + action).constData (), cb, h, nullptr, (GConnectFlags) 0);
+      h->ids[1] = g_signal_connect_data (g, ("action-enabled-changed::" + action).constData (), cb, h, nullptr, (GConnectFlags) 0);
+      h->ids[2] = g_signal_connect_data (g, ("action-added::" + action).constData (),
+                                         G_CALLBACK (+[] (GActionGroup *, const gchar *, ActionHelper *hh) { helper_sync (hh); }), h, nullptr,
+                                         (GConnectFlags) 0);
+    }
+  }
+  helper_sync (h);
+}
+
+void gtkqt_action_helper_sync (GtkWidget *w)
+{
+  if (auto *h = (ActionHelper *) g_object_get_data (G_OBJECT (w), "gtkqt-action-helper")) helper_sync (h);
+}
+
 void gtk_actionable_set_action_name (GtkActionable *actionable, const gchar *action_name)
 {
   g_object_set_data_full (G_OBJECT (actionable), "gtkqt-action-name", g_strdup (action_name), g_free);
+  helper_bind (GTK_WIDGET (actionable));
 }
 
 const gchar *gtk_actionable_get_action_name (GtkActionable *actionable)
@@ -958,6 +1045,7 @@ void gtk_actionable_set_action_target_value (GtkActionable *actionable, GVariant
   if (target_value) g_variant_ref_sink (target_value);
   g_object_set_data_full (G_OBJECT (actionable), "gtkqt-action-target", target_value,
                           (GDestroyNotify) g_variant_unref);
+  gtkqt_action_helper_sync (GTK_WIDGET (actionable));
 }
 
 void gtk_actionable_set_detailed_action_name (GtkActionable *actionable, const gchar *detailed_action_name)
@@ -1501,6 +1589,12 @@ static void gtk_entry_class_init (GtkEntryClass *klass)
               [] (GObject *o, const GValue *v) { gtk_entry_set_placeholder_text (GTK_ENTRY (o), g_value_get_string (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("editable", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_editable (GTK_ENTRY (o), g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_uint ("invisible-char", nullptr, nullptr, 0, G_MAXUINT, 0x25cf, RW),
+              [] (GObject *o, const GValue *v) { gtk_entry_set_invisible_char (GTK_ENTRY (o), g_value_get_uint (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, gtk_entry_get_invisible_char (GTK_ENTRY (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("invisible-char-set", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { if (!g_value_get_boolean (v)) gtk_entry_unset_invisible_char (GTK_ENTRY (o)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-invisible-char") != nullptr); });
   gtkqt_prop (klass, g_param_spec_boolean ("visibility", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_visibility (GTK_ENTRY (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("max-length", nullptr, nullptr, 0, 65535, 0, RW),
@@ -1570,7 +1664,17 @@ gboolean gtk_entry_get_visibility (GtkEntry *entry)
   return !l || l->echoMode () == QLineEdit::Normal;
 }
 
-void gtk_entry_set_invisible_char (GtkEntry *, gunichar) {}
+/* kept for the program; Qt's style draws its own password character */
+void gtk_entry_set_invisible_char (GtkEntry *entry, gunichar ch)
+{
+  g_object_set_data (G_OBJECT (entry), "gtkqt-invisible-char", GUINT_TO_POINTER (ch));
+}
+gunichar gtk_entry_get_invisible_char (GtkEntry *entry)
+{
+  gunichar ch = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (entry), "gtkqt-invisible-char"));
+  return ch ? ch : 0x25cf;
+}
+void gtk_entry_unset_invisible_char (GtkEntry *entry) { g_object_set_data (G_OBJECT (entry), "gtkqt-invisible-char", nullptr); }
 
 void gtk_entry_set_max_length (GtkEntry *entry, gint max)
 {
