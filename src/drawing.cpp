@@ -287,8 +287,15 @@ static CtrlData *ctrl (gpointer c) { return static_cast<CtrlData *> (((GtkEventC
 
 G_DEFINE_TYPE (GtkEventController, gtk_event_controller, G_TYPE_OBJECT)
 static void gtk_event_controller_init (GtkEventController *c) { c->priv = new CtrlData; }
+static void gtk3_widget_gone (gpointer cp, GObject *) { ctrl (cp)->widget = nullptr; }
 static void ctrl_finalize (GObject *o)
 {
+  CtrlData *d = ctrl (o);
+  if (d->gtk3_owned && d->widget) {
+    /* the program dropped its gesture: the widget forgets it */
+    g_object_weak_unref (G_OBJECT (d->widget), gtk3_widget_gone, o);
+    if (d->widget->priv) d->widget->priv->controllers = g_list_remove (d->widget->priv->controllers, o);
+  }
   delete ctrl (o);
   G_OBJECT_CLASS (gtk_event_controller_parent_class)->finalize (o);
 }
@@ -398,6 +405,18 @@ static GtkEventController *ctrl_new (GType t, CtrlKind kind)
   auto *c = (GtkEventController *) g_object_new (t, nullptr);
   ctrl (c)->kind = kind;
   return c;
+}
+
+void gtkqt_controllers_release (GtkWidget *widget)
+{
+  GList *l = widget->priv->controllers;
+  widget->priv->controllers = nullptr;
+  for (GList *i = l; i; i = i->next) {
+    CtrlData *d = ctrl (i->data);
+    d->widget = nullptr;
+    if (!d->gtk3_owned) g_object_unref (i->data);   /* GTK 3 gestures are the program's */
+  }
+  g_list_free (l);
 }
 
 void gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *e, bool *consumed)
@@ -609,14 +628,7 @@ static void gtk3_attach (GtkEventController *c, GtkWidget *widget)
   d->widget = widget;
   if (!widget) return;
   widget->priv->controllers = g_list_append (widget->priv->controllers, c);
-  g_object_weak_ref (G_OBJECT (c), [] (gpointer w, GObject *gone) {
-    auto *gw = (GtkWidget *) w;
-    if (gw->priv) gw->priv->controllers = g_list_remove (gw->priv->controllers, gone);
-  }, widget);
-  g_object_weak_ref (G_OBJECT (widget), [] (gpointer cp, GObject *) {
-    CtrlData *cd = ctrl (cp);
-    cd->widget = nullptr;
-  }, c);
+  g_object_weak_ref (G_OBJECT (widget), gtk3_widget_gone, c);
   if (QWidget *qw = gtkqt_qw (widget)) {
     if (d->kind == K_MOTION || d->kind == K_DRAG) qw->setMouseTracking (true);
     if (d->kind == K_ZOOM || d->kind == K_ROTATE) qw->grabGesture (Qt::PinchGesture);

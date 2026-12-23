@@ -197,7 +197,9 @@ extern "C" bool gtkqt_buildable_overrides (GObject *o, bool internal);   /* a cl
 extern "C" bool gtkqt_style_context_saved (GtkStyleContext *c);   /* within gtk_style_context_save () */
 extern "C" void gtkqt_dnd_attach (GtkWidget *w);   /* drag destination/source filters, once the Qt side exists */
 bool gtkqt_class_size (GtkWidget *w, QSize qt_hint, QSize qt_min, QSize *hint, QSize *min);   /* a program class's own sizes */
-const char *gtkqt_current_pspec_name (void);   /* inside a gtkqt_prop setter or getter */
+const char *gtkqt_current_pspec_name (void);
+void gtkqt_controllers_release (GtkWidget *widget);   /* dispose: drop the widget's controllers */
+void gtkqt_button_adopt_begin (QObject *button);   /* the next button made wraps this Qt button */   /* inside a gtkqt_prop setter or getter */
 void gtkqt_text_restyle_now (void);
 
 /* ---------- events ---------- */

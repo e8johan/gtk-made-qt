@@ -1104,15 +1104,22 @@ static void gtk_widget_dispose (GObject *o)
     g_signal_emit (w, widget_signals[SIG_DESTROY], 0);   /* containers destroy their children here */
     if (w->parent && GTK_IS_CONTAINER (w->parent))
       gtk_container_remove (GTK_CONTAINER (w->parent), w);
-    for (GList *l = p->controllers; l; l = l->next)
-      g_object_unref (l->data);
-    g_list_free (p->controllers);
-    p->controllers = nullptr;
+    gtkqt_controllers_release (w);
     for (GActionGroup *g : p->action_groups) g_object_unref (g);
     p->action_groups.clear ();
     p->destroyed = true;
     if (p->bridge) p->bridge->widget = nullptr;
-    if (p->obj) {
+    if (p->obj && g_object_get_data (o, "gtkqt-borrowed")) {
+      /* a Qt object shared with its owner (a tool button's inner button):
+       * the owner deletes it */
+      p->obj->removeEventFilter (p->bridge);
+      if (p->obj->property ("_gtkqt_widget").value<void *> () == (void *) w) {
+        auto *owner = (GtkWidget *) g_object_get_data (o, "gtkqt-borrowed-from");
+        p->obj->setProperty ("_gtkqt_widget", owner ? QVariant::fromValue ((void *) owner) : QVariant ());
+      }
+      delete p->bridge;
+      p->obj = nullptr;
+    } else if (p->obj) {
       p->obj->setProperty ("_gtkqt_widget", QVariant ());
       p->obj->removeEventFilter (p->bridge);
       gtkqt_defer_delete (p->obj.data ());
