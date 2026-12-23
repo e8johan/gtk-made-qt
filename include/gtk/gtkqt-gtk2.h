@@ -317,6 +317,34 @@ void      gtk_drag_cancel (GdkDragContext *context);
 GType gtk_im_context_get_type (void) G_GNUC_CONST;
 void  gtk_im_context_get_preedit_string (GtkIMContext *context, gchar **str, PangoAttrList **attrs, gint *cursor_pos);
 void  gtk_im_context_reset (GtkIMContext *context);
+#define GTK_IM_CONTEXT(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_IM_CONTEXT, GtkIMContext))
+#define GTK_IS_IM_CONTEXT(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_IM_CONTEXT))
+typedef struct _GtkIMContextSimple { GObject parent_instance; } GtkIMContextSimple;
+typedef struct _GtkIMMulticontext { GObject parent_instance; } GtkIMMulticontext;
+typedef struct _GtkIMContextSimpleClass { GObjectClass parent_class; } GtkIMContextSimpleClass;
+typedef struct _GtkIMMulticontextClass { GObjectClass parent_class; } GtkIMMulticontextClass;
+#define GTK_TYPE_IM_CONTEXT_SIMPLE (gtk_im_context_simple_get_type ())
+#define GTK_TYPE_IM_MULTICONTEXT (gtk_im_multicontext_get_type ())
+#define GTK_IM_MULTICONTEXT(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_IM_MULTICONTEXT, GtkIMMulticontext))
+#define GTK_IS_IM_MULTICONTEXT(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_IM_MULTICONTEXT))
+#define GTK_IM_CONTEXT_SIMPLE(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_IM_CONTEXT_SIMPLE, GtkIMContextSimple))
+GType     gtk_im_context_simple_get_type (void) G_GNUC_CONST;
+GType     gtk_im_multicontext_get_type (void) G_GNUC_CONST;
+GtkIMContext *gtk_im_context_simple_new (void);
+GtkIMContext *gtk_im_multicontext_new (void);
+void      gtk_im_context_simple_add_table (GtkIMContextSimple *context_simple, guint16 *data, gint max_seq_len, gint n_seqs);
+const char *gtk_im_multicontext_get_context_id (GtkIMMulticontext *context);
+void      gtk_im_multicontext_set_context_id (GtkIMMulticontext *context, const char *context_id);
+void      gtk_im_multicontext_append_menuitems (GtkIMMulticontext *context, GtkMenuShell *menushell);
+void      gtk_im_context_set_client_window (GtkIMContext *context, GdkWindow *window);
+void      gtk_im_context_focus_in (GtkIMContext *context);
+void      gtk_im_context_focus_out (GtkIMContext *context);
+gboolean  gtk_im_context_filter_keypress (GtkIMContext *context, GdkEventKey *event);
+void      gtk_im_context_set_cursor_location (GtkIMContext *context, const GdkRectangle *area);
+void      gtk_im_context_set_use_preedit (GtkIMContext *context, gboolean use_preedit);
+void      gtk_im_context_set_surrounding (GtkIMContext *context, const gchar *text, gint len, gint cursor_index);
+gboolean  gtk_im_context_get_surrounding (GtkIMContext *context, gchar **text, gint *cursor_index);
+gboolean  gtk_im_context_delete_surrounding (GtkIMContext *context, gint offset, gint n_chars);
 
 /* ---------- GtkItemFactory (GTK 1.2 / 2.x menus from a table) ---------- */
 #if GTKQT_API_VERSION <= 2 && !defined (__cplusplus) && (!defined (__STDC_VERSION__) || __STDC_VERSION__ < 202311L)

@@ -480,6 +480,43 @@ void       gtk_gesture_single_set_button (GtkGestureSingle *gesture, guint butto
 guint      gtk_gesture_single_get_current_button (GtkGestureSingle *gesture);
 gboolean   gtk_gesture_drag_get_start_point (GtkGestureDrag *gesture, double *x, double *y);
 gboolean   gtk_gesture_drag_get_offset (GtkGestureDrag *gesture, double *x, double *y);
+/* GTK 3 gestures: made for a widget, owned by the program */
+typedef GtkEventController GtkGestureZoom;
+typedef GtkEventController GtkGestureRotate;
+typedef GtkEventController GtkGestureLongPress;
+typedef GtkEventController GtkGestureMultiPress;
+typedef GtkEventController GtkPadController;
+#define GTK_GESTURE_ZOOM(o)        ((GtkGestureZoom *) (o))
+#define GTK_GESTURE_ROTATE(o)      ((GtkGestureRotate *) (o))
+#define GTK_GESTURE_LONG_PRESS(o)  ((GtkGestureLongPress *) (o))
+#define GTK_GESTURE_MULTI_PRESS(o) ((GtkGestureMultiPress *) (o))
+#define GTK_PAD_CONTROLLER(o)      ((GtkPadController *) (o))
+#define GTK_IS_GESTURE(o)          G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_EVENT_CONTROLLER)
+typedef enum { GTK_PHASE_NONE, GTK_PHASE_CAPTURE, GTK_PHASE_BUBBLE, GTK_PHASE_TARGET } GtkPropagationPhase;
+typedef enum { GTK_EVENT_SEQUENCE_NONE, GTK_EVENT_SEQUENCE_CLAIMED, GTK_EVENT_SEQUENCE_DENIED } GtkEventSequenceState;
+typedef enum { GTK_PAD_ACTION_BUTTON, GTK_PAD_ACTION_RING, GTK_PAD_ACTION_STRIP } GtkPadActionType;
+typedef struct { GtkPadActionType type; gint index; gint mode; gchar *label; gchar *action_name; } GtkPadActionEntry;
+GtkGesture *gtkqt_gesture3_drag_new (GtkWidget *widget);
+GtkGesture *gtkqt_gesture3_multi_press_new (GtkWidget *widget);
+GtkGesture *gtk_gesture_zoom_new (GtkWidget *widget);
+GtkGesture *gtk_gesture_rotate_new (GtkWidget *widget);
+GtkGesture *gtk_gesture_long_press_new (GtkWidget *widget);
+gdouble     gtk_gesture_zoom_get_scale_delta (GtkGestureZoom *gesture);
+gdouble     gtk_gesture_rotate_get_angle_delta (GtkGestureRotate *gesture);
+GtkPadController *gtk_pad_controller_new (GtkWindow *window, GActionGroup *group, GdkDevice *pad);
+void        gtk_pad_controller_set_action (GtkPadController *controller, GtkPadActionType type, gint index, gint mode,
+                                           const gchar *label, const gchar *action_name);
+void        gtk_pad_controller_set_action_entries (GtkPadController *controller, const GtkPadActionEntry *entries, gint n_entries);
+void        gtk_event_controller_set_propagation_phase (GtkEventController *controller, GtkPropagationPhase phase);
+GtkPropagationPhase gtk_event_controller_get_propagation_phase (GtkEventController *controller);
+void        gtk_event_controller_reset (GtkEventController *controller);
+const GdkEvent *gtk_gesture_get_last_event (GtkGesture *gesture, GdkEventSequence *sequence);
+gboolean    gtk_gesture_is_active (GtkGesture *gesture);
+gboolean    gtk_gesture_is_recognized (GtkGesture *gesture);
+GdkEventSequence *gtk_gesture_get_last_updated_sequence (GtkGesture *gesture);
+gboolean    gtk_gesture_set_state (GtkGesture *gesture, GtkEventSequenceState state);
+GdkDevice  *gtk_gesture_get_device (GtkGesture *gesture);
+gboolean    gtk_gesture_get_point (GtkGesture *gesture, GdkEventSequence *sequence, gdouble *x, gdouble *y);
 
 /* GtkArrow (GTK 2/3): an arrow drawn by the Qt style */
 typedef struct _GtkArrow { GtkWidget widget; GtkArrowType arrow_type; GtkShadowType shadow_type; } GtkArrow;

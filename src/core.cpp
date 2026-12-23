@@ -1483,6 +1483,9 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
     case QEvent::MouseButtonPress: case QEvent::MouseButtonRelease: case QEvent::MouseButtonDblClick:
     case QEvent::MouseMove: case QEvent::TabletPress: case QEvent::TabletMove: case QEvent::TabletRelease: break;
     case QEvent::ToolTip: break;
+    case QEvent::NativeGesture:
+      if (w->priv->controllers) { bool c = false; gtkqt_controllers_dispatch (w, e, &c); return c; }
+      return false;
     case QEvent::Resize:
       /* scroll bars coming and going change what a scrolled list or text is
        * given (update_allocation): GTK allocates it again */

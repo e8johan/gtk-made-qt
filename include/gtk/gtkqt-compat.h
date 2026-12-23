@@ -28,6 +28,12 @@ typedef GtkWidget GtkNative;
 #endif
 #define gtk_application_new(id, flags) gtkqt_application_new ((id), (flags), GTKQT_API_VERSION)
 
+/* ---- GTK 3: gestures are made for a widget ---- */
+#if GTKQT_API_VERSION == 3
+#define gtk_gesture_drag_new(widget)        gtkqt_gesture3_drag_new (GTK_WIDGET (widget))
+#define gtk_gesture_multi_press_new(widget) gtkqt_gesture3_multi_press_new (GTK_WIDGET (widget))
+#endif
+
 /* ---- GTK 4: functions that lost or changed arguments ---- */
 #if GTKQT_API_VERSION >= 4
 #define gtk_window_new()                         gtk_window_new (GTK_WINDOW_TOPLEVEL)

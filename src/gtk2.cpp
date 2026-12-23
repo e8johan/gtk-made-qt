@@ -2972,11 +2972,94 @@ void gtk_drag_cancel (GdkDragContext *) {}
 } /* extern "C" */
 
 /* ======================================================================
- * GtkIMContext (Qt does input methods; nothing is pre-edited from here)
+ * GtkIMContext: the client window's QWidget takes Qt's input method
+ * events while the context has focus; its commits and preedit become the
+ * context's signals. Keys typed without an input method commit their
+ * character, as GtkIMContextSimple does.
  * ====================================================================== */
 struct _GtkIMContext { GObject parent_instance; };
 typedef struct { GObjectClass parent_class; } GtkIMContextClass;
 G_DEFINE_TYPE (GtkIMContext, gtk_im_context, G_TYPE_OBJECT)
+
+struct ImData;
+class GtkQtImFilter : public QObject {
+public:
+  GtkIMContext *ctx;
+  explicit GtkQtImFilter (GtkIMContext *c) : ctx (c) {}
+  bool eventFilter (QObject *o, QEvent *e) override;
+};
+
+struct ImData {
+  QPointer<QWidget> client;
+  GtkQtImFilter *filter = nullptr;
+  bool focused = false, use_preedit = true;
+  QString preedit;
+  int preedit_cursor = 0;
+  QRect cursor;
+  QString surrounding;
+  int surrounding_cursor = 0;
+  ~ImData () { delete filter; }
+};
+static ImData *imd (GtkIMContext *c)
+{
+  auto *d = static_cast<ImData *> (g_object_get_data (G_OBJECT (c), "gtkqt-im"));
+  if (!d) {
+    d = new ImData;
+    d->filter = new GtkQtImFilter (c);
+    g_object_set_data_full (G_OBJECT (c), "gtkqt-im", d, [] (gpointer p) { delete static_cast<ImData *> (p); });
+  }
+  return d;
+}
+
+bool GtkQtImFilter::eventFilter (QObject *o, QEvent *e)
+{
+  ImData *d = imd (ctx);
+  if (o != d->client || !d->focused) return false;
+  if (e->type () == QEvent::InputMethodQuery) {
+    auto *q = static_cast<QInputMethodQueryEvent *> (e);
+    if (q->queries () & Qt::ImEnabled) q->setValue (Qt::ImEnabled, true);
+    if (q->queries () & Qt::ImCursorRectangle) q->setValue (Qt::ImCursorRectangle, d->cursor);
+    if (q->queries () & Qt::ImSurroundingText) q->setValue (Qt::ImSurroundingText, d->surrounding);
+    if (q->queries () & Qt::ImCursorPosition) q->setValue (Qt::ImCursorPosition, d->surrounding_cursor);
+    if (q->queries () & Qt::ImHints) q->setValue (Qt::ImHints, (int) Qt::ImhNone);
+    q->accept ();
+    return true;
+  }
+  if (e->type () == QEvent::InputMethod) {
+    auto *ime = static_cast<QInputMethodEvent *> (e);
+    GObject *c = G_OBJECT (ctx);
+    g_object_ref (c);
+    if (ime->replacementLength ()) {
+      gboolean handled = FALSE;
+      g_signal_emit_by_name (c, "delete-surrounding", ime->replacementStart (), ime->replacementLength (), &handled);
+    }
+    if (!ime->commitString ().isEmpty ()) {
+      if (!d->preedit.isEmpty ()) {
+        d->preedit.clear ();
+        g_signal_emit_by_name (c, "preedit-changed");
+        g_signal_emit_by_name (c, "preedit-end");
+      }
+      g_signal_emit_by_name (c, "commit", ime->commitString ().toUtf8 ().constData ());
+    }
+    QString pre = ime->preeditString ();
+    if (pre != d->preedit && d->use_preedit) {
+      bool started = d->preedit.isEmpty () && !pre.isEmpty ();
+      bool ended = !d->preedit.isEmpty () && pre.isEmpty ();
+      d->preedit = pre;
+      d->preedit_cursor = pre.size ();
+      for (const QInputMethodEvent::Attribute &a : ime->attributes ())
+        if (a.type == QInputMethodEvent::Cursor) d->preedit_cursor = a.start;
+      if (started) g_signal_emit_by_name (c, "preedit-start");
+      g_signal_emit_by_name (c, "preedit-changed");
+      if (ended) g_signal_emit_by_name (c, "preedit-end");
+    }
+    g_object_unref (c);
+    ime->accept ();
+    return true;
+  }
+  return false;
+}
+
 static void gtk_im_context_init (GtkIMContext *) {}
 static void gtk_im_context_class_init (GtkIMContextClass *klass)
 {
@@ -2985,17 +3068,144 @@ static void gtk_im_context_class_init (GtkIMContextClass *klass)
   g_signal_new ("preedit-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("preedit-start", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("preedit-end", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("retrieve-surrounding", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+                G_TYPE_BOOLEAN, 0);
+  g_signal_new ("delete-surrounding", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+                G_TYPE_BOOLEAN, 2, G_TYPE_INT, G_TYPE_INT);
 }
+
+/* the input method kinds GTK programs create: one implementation */
+G_DEFINE_TYPE (GtkIMContextSimple, gtk_im_context_simple, GTK_TYPE_IM_CONTEXT)
+static void gtk_im_context_simple_init (GtkIMContextSimple *) {}
+static void gtk_im_context_simple_class_init (GtkIMContextSimpleClass *) {}
+G_DEFINE_TYPE (GtkIMMulticontext, gtk_im_multicontext, GTK_TYPE_IM_CONTEXT)
+static void gtk_im_multicontext_init (GtkIMMulticontext *) {}
+static void gtk_im_multicontext_class_init (GtkIMMulticontextClass *) {}
 
 extern "C" {
 
-void gtk_im_context_get_preedit_string (GtkIMContext *, gchar **str, PangoAttrList **attrs, gint *cursor_pos)
+GtkIMContext *gtk_im_context_simple_new (void) { return (GtkIMContext *) g_object_new (GTK_TYPE_IM_CONTEXT_SIMPLE, nullptr); }
+GtkIMContext *gtk_im_multicontext_new (void) { return (GtkIMContext *) g_object_new (GTK_TYPE_IM_MULTICONTEXT, nullptr); }
+void gtk_im_context_simple_add_table (GtkIMContextSimple *, guint16 *, gint, gint) {}
+const char *gtk_im_multicontext_get_context_id (GtkIMMulticontext *) { return "qt"; }
+void gtk_im_multicontext_set_context_id (GtkIMMulticontext *, const char *) {}
+void gtk_im_multicontext_append_menuitems (GtkIMMulticontext *, GtkMenuShell *) {}
+
+void gtk_im_context_set_client_window (GtkIMContext *context, GdkWindow *window)
 {
-  if (str) *str = g_strdup ("");
-  if (attrs) *attrs = pango_attr_list_new ();
-  if (cursor_pos) *cursor_pos = 0;
+  ImData *d = imd (context);
+  if (d->client) d->client->removeEventFilter (d->filter);
+  d->client = nullptr;
+  if (!window) return;
+  QWidget *qw = window->qw ? window->qw : window->widget ? gtkqt_qw (window->widget) : nullptr;
+  if (auto *sa = qobject_cast<QAbstractScrollArea *> (qw)) qw = sa->viewport ();
+  d->client = qw;
+  if (qw) qw->installEventFilter (d->filter);
+  if (qw && d->focused) qw->setAttribute (Qt::WA_InputMethodEnabled, true);
 }
-void gtk_im_context_reset (GtkIMContext *) {}
+
+void gtk_im_context_focus_in (GtkIMContext *context)
+{
+  ImData *d = imd (context);
+  d->focused = true;
+  if (d->client) {
+    d->client->setAttribute (Qt::WA_InputMethodEnabled, true);
+    if (QGuiApplication::focusObject () == d->client) QGuiApplication::inputMethod ()->update (Qt::ImEnabled | Qt::ImCursorRectangle);
+  }
+}
+
+void gtk_im_context_focus_out (GtkIMContext *context)
+{
+  ImData *d = imd (context);
+  if (!d->focused) return;
+  gtk_im_context_reset (context);
+  d->focused = false;
+  if (d->client) {
+    d->client->setAttribute (Qt::WA_InputMethodEnabled, false);
+    if (QGuiApplication::focusObject () == d->client) QGuiApplication::inputMethod ()->update (Qt::ImEnabled);
+  }
+}
+
+/* a key the input method is composing is taken; a printable key with no
+ * input method commits its character */
+gboolean gtk_im_context_filter_keypress (GtkIMContext *context, GdkEventKey *event)
+{
+  ImData *d = imd (context);
+  if (!event) return FALSE;
+  if (!d->preedit.isEmpty ()) return TRUE;
+  if (event->type != GDK_KEY_PRESS) return FALSE;
+  if (event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return FALSE;
+  gunichar ch = gdk_keyval_to_unicode (event->keyval);
+  if (!ch || g_unichar_iscntrl (ch)) return FALSE;
+  gchar buf[8] = { 0 };
+  g_unichar_to_utf8 (ch, buf);
+  g_signal_emit_by_name (context, "commit", buf);
+  return TRUE;
+}
+
+void gtk_im_context_get_preedit_string (GtkIMContext *context, gchar **str, PangoAttrList **attrs, gint *cursor_pos)
+{
+  ImData *d = imd (context);
+  QByteArray u = d->preedit.toUtf8 ();
+  if (str) *str = g_strdup (u.constData ());
+  if (attrs) {
+    *attrs = pango_attr_list_new ();
+    if (!u.isEmpty ()) {
+      PangoAttribute *a = pango_attr_underline_new (PANGO_UNDERLINE_SINGLE);
+      a->start_index = 0;
+      a->end_index = u.size ();
+      pango_attr_list_insert (*attrs, a);
+    }
+  }
+  if (cursor_pos) *cursor_pos = d->preedit_cursor;
+}
+
+/* the composition is dropped, as GTK's reset does */
+void gtk_im_context_reset (GtkIMContext *context)
+{
+  ImData *d = imd (context);
+  if (d->client && d->focused && QGuiApplication::focusObject () == d->client) QGuiApplication::inputMethod ()->reset ();
+  if (!d->preedit.isEmpty ()) {
+    d->preedit.clear ();
+    g_signal_emit_by_name (context, "preedit-changed");
+    g_signal_emit_by_name (context, "preedit-end");
+  }
+}
+
+void gtk_im_context_set_cursor_location (GtkIMContext *context, const GdkRectangle *area)
+{
+  ImData *d = imd (context);
+  if (area) d->cursor = QRect (area->x, area->y, area->width, area->height);
+  if (d->client && d->focused && QGuiApplication::focusObject () == d->client)
+    QGuiApplication::inputMethod ()->update (Qt::ImCursorRectangle);
+}
+
+void gtk_im_context_set_use_preedit (GtkIMContext *context, gboolean use_preedit) { imd (context)->use_preedit = use_preedit; }
+
+void gtk_im_context_set_surrounding (GtkIMContext *context, const gchar *text, gint len, gint cursor_index)
+{
+  ImData *d = imd (context);
+  QByteArray b = len < 0 ? QByteArray (text ? text : "") : QByteArray (text, len);
+  d->surrounding = QString::fromUtf8 (b);
+  d->surrounding_cursor = QString::fromUtf8 (b.left (cursor_index)).size ();
+}
+
+gboolean gtk_im_context_get_surrounding (GtkIMContext *context, gchar **text, gint *cursor_index)
+{
+  ImData *d = imd (context);
+  gboolean handled = FALSE;
+  g_signal_emit_by_name (context, "retrieve-surrounding", &handled);
+  if (text) *text = handled ? g_strdup (d->surrounding.toUtf8 ().constData ()) : nullptr;
+  if (cursor_index) *cursor_index = handled ? d->surrounding.left (d->surrounding_cursor).toUtf8 ().size () : 0;
+  return handled;
+}
+
+gboolean gtk_im_context_delete_surrounding (GtkIMContext *context, gint offset, gint n_chars)
+{
+  gboolean handled = FALSE;
+  g_signal_emit_by_name (context, "delete-surrounding", offset, n_chars, &handled);
+  return handled;
+}
 
 } /* extern "C" */
 
