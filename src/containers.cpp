@@ -1515,6 +1515,34 @@ const gchar *gtk_frame_get_label (GtkFrame *frame)
   return g && !g->title ().isEmpty () ? gtkqt_ret (GTK_WIDGET (frame), g->title ()) : nullptr;
 }
 
+/* the frame's title from its label widget: text, and bold when the
+ * label's markup or attributes make all of it bold */
+static bool attrs_bold (PangoAttrList *attrs)
+{
+  if (!attrs) return false;
+  PangoAttrIterator *it = pango_attr_list_get_iterator (attrs);
+  auto *w = (PangoAttrInt *) pango_attr_iterator_get (it, PANGO_ATTR_WEIGHT);
+  bool bold = w && w->value >= PANGO_WEIGHT_SEMIBOLD;
+  pango_attr_iterator_destroy (it);
+  return bold;
+}
+static void frame_title_sync (GtkWidget *label, GParamSpec *pspec, GtkFrame *frame)
+{
+  if (pspec && strcmp (pspec->name, "label") && strcmp (pspec->name, "attributes") && strcmp (pspec->name, "use-markup")) return;
+  if (g_object_get_data (G_OBJECT (frame), "gtkqt-frame-title") != label) return;
+  gtk_frame_set_label (frame, gtk_label_get_text (GTK_LABEL (label)));
+  auto *g = dynamic_cast<GtkQtFrame *> (gtkqt_q<QGroupBox> (GTK_WIDGET (frame)));
+  if (!g) return;
+  bool bold = attrs_bold (gtk_label_get_attributes (GTK_LABEL (label)));
+  PangoAttrList *attrs = nullptr;
+  if (!bold && gtk_label_get_use_markup (GTK_LABEL (label)) &&
+      pango_parse_markup (gtk_label_get_label (GTK_LABEL (label)), -1, 0, &attrs, nullptr, nullptr, nullptr) && attrs)
+    bold = attrs_bold (attrs);
+  if (attrs) pango_attr_list_unref (attrs);
+  g->bold_title = bold;
+  g->update ();
+}
+
 void gtk_frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
 {
   GObject *o = G_OBJECT (frame);
@@ -1530,22 +1558,9 @@ void gtk_frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
   if (!label_widget) return;
   if (GTK_IS_LABEL (label_widget)) {
     g_object_set_data (o, "gtkqt-frame-title", g_object_ref_sink (label_widget));
-    gtk_frame_set_label (frame, gtk_label_get_text (GTK_LABEL (label_widget)));
-    if (auto *g = dynamic_cast<GtkQtFrame *> (gtkqt_q<QGroupBox> (GTK_WIDGET (frame)))) {
-      /* the title in bold when the label's markup makes all of it bold */
-      bool bold = false;
-      PangoAttrList *attrs = nullptr;
-      if (gtk_label_get_use_markup (GTK_LABEL (label_widget)) &&
-          pango_parse_markup (gtk_label_get_label (GTK_LABEL (label_widget)), -1, 0, &attrs, nullptr, nullptr, nullptr) && attrs) {
-        PangoAttrIterator *it = pango_attr_list_get_iterator (attrs);
-        auto *w = (PangoAttrInt *) pango_attr_iterator_get (it, PANGO_ATTR_WEIGHT);
-        bold = w && w->value >= PANGO_WEIGHT_SEMIBOLD;
-        pango_attr_iterator_destroy (it);
-      }
-      if (attrs) pango_attr_list_unref (attrs);
-      g->bold_title = bold;
-      g->update ();
-    }
+    frame_title_sync (label_widget, nullptr, frame);
+    /* the label stays the program's: later text or attributes show too */
+    g_signal_connect_object (label_widget, "notify", G_CALLBACK (frame_title_sync), frame, (GConnectFlags) 0);
     return;
   }
   /* a child that is not the bin's child */

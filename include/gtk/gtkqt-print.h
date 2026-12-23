@@ -77,6 +77,7 @@ void   gtk_print_operation_set_export_filename (GtkPrintOperation *op, const gch
 void   gtk_print_operation_set_show_progress (GtkPrintOperation *op, gboolean show_progress);
 void   gtk_print_operation_set_allow_async (GtkPrintOperation *op, gboolean allow_async);
 void   gtk_print_operation_set_embed_page_setup (GtkPrintOperation *op, gboolean embed);
+gboolean gtk_print_operation_get_embed_page_setup (GtkPrintOperation *op);
 GtkPrintOperationResult gtk_print_operation_run (GtkPrintOperation *op, GtkPrintOperationAction action,
                                                  GtkWindow *parent, GError **error);
 void   gtk_print_operation_get_error (GtkPrintOperation *op, GError **error);
@@ -87,6 +88,8 @@ void   gtk_print_operation_set_custom_tab_label (GtkPrintOperation *op, const gc
 void   gtk_print_operation_set_track_print_status (GtkPrintOperation *op, gboolean track_status);
 void   gtk_print_operation_set_support_selection (GtkPrintOperation *op, gboolean support_selection);
 void   gtk_print_operation_set_has_selection (GtkPrintOperation *op, gboolean has_selection);
+gboolean gtk_print_operation_get_has_selection (GtkPrintOperation *op);
+gboolean gtk_print_operation_get_support_selection (GtkPrintOperation *op);
 const gchar *gtk_print_operation_get_status_string (GtkPrintOperation *op);
 gint   gtk_print_operation_get_n_pages_to_print (GtkPrintOperation *op);
 

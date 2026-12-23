@@ -1560,30 +1560,90 @@ guint16 gtk_color_button_get_alpha (GtkColorButton *b)
  * GtkFontButton: shows the font's name in the font itself (use-font) and
  * opens a QFontDialog; "font-set" when the user picks one
  * ====================================================================== */
+namespace {
+/* GTK 3's font button: the face's name, then the size in bold */
+class GtkQtFontButton : public QPushButton {
+public:
+  QLabel *name, *size;
+  GtkQtFontButton ()
+  {
+    auto *l = new QHBoxLayout (this);
+    l->setContentsMargins (12, 4, 12, 4);
+    l->setSpacing (12);
+    name = new QLabel;
+    size = new QLabel;
+    QFont bold = size->font ();
+    bold.setBold (true);
+    size->setFont (bold);
+    for (QLabel *x : { name, size }) x->setAttribute (Qt::WA_TransparentForMouseEvents);
+    l->addWidget (name, 1);
+    l->addWidget (size);
+  }
+  QSize sizeHint () const override
+  {
+    QSize s = layout ()->sizeHint ();
+    return s.expandedTo (QSize (0, QPushButton::sizeHint ().height ()));
+  }
+  QSize minimumSizeHint () const override { return sizeHint (); }
+};
+}
+
+/* Pango's generic families have capitalised names ("monospace" is shown
+ * as "Monospace") */
+static QString font_family_shown (const QString &family)
+{
+  static const char *const generic[] = { "monospace", "sans", "sans-serif", "serif", "cursive", "fantasy", "system-ui" };
+  for (const char *g : generic)
+    if (family.compare (QLatin1String (g), Qt::CaseInsensitive) == 0) {
+      QString t = QString::fromLatin1 (g);
+      t[0] = t[0].toUpper ();
+      return t;
+    }
+  return family;
+}
+
 static void font_button_update (GtkWidget *w)
 {
-  auto *b = gtkqt_q<QPushButton> (w);
+  auto *b = dynamic_cast<GtkQtFontButton *> (gtkqt_q<QPushButton> (w));
   auto *name = (const gchar *) g_object_get_data (G_OBJECT (w), "gtkqt-font-name");
   if (!b || !name) return;
   PangoFontDescription *desc = pango_font_description_from_string (name);
   QFont f = gtkqt_font_from_pango (desc);
+  PangoStyle style = pango_font_description_get_style (desc);
+  PangoWeight weight = pango_font_description_get_weight (desc);
   pango_font_description_free (desc);
   bool show_size = !g_object_get_data (G_OBJECT (w), "gtkqt-hide-size");
-  QString label = f.family ();
-  if (!f.styleName ().isEmpty ()) label += QLatin1Char (' ') + f.styleName ();
-  else if (f.bold () || f.italic ()) label += QLatin1Char (' ') + QString (f.bold () ? "Bold" : "") + (f.italic () ? (f.bold () ? " Italic" : "Italic") : "");
-  if (show_size) label += QStringLiteral (" %1").arg (f.pointSizeF ());
-  b->setText (label.replace ('&', QStringLiteral ("&&")));
+  bool show_style = !g_object_get_data (G_OBJECT (w), "gtkqt-hide-style");
+  QString label = font_family_shown (f.family ());
+  if (show_style) {
+    QString face = f.styleName ();
+    if (face.isEmpty ()) {
+      QStringList parts;
+      if (weight >= PANGO_WEIGHT_BOLD) parts << QStringLiteral ("Bold");
+      else if (weight >= PANGO_WEIGHT_SEMIBOLD) parts << QStringLiteral ("Semi-Bold");
+      else if (weight <= PANGO_WEIGHT_LIGHT) parts << QStringLiteral ("Light");
+      if (style == PANGO_STYLE_ITALIC) parts << QStringLiteral ("Italic");
+      else if (style == PANGO_STYLE_OBLIQUE) parts << QStringLiteral ("Oblique");
+      face = parts.isEmpty () ? QStringLiteral ("Regular") : parts.join (' ');
+    }
+    label += QLatin1Char (' ') + face;
+  }
+  b->name->setText (label);
+  b->size->setText (QString::number (f.pointSizeF ()));
+  b->size->setVisible (show_size);
   if (g_object_get_data (G_OBJECT (w), "gtkqt-use-font")) {
     QFont shown = f;
     if (!g_object_get_data (G_OBJECT (w), "gtkqt-use-size")) shown.setPointSizeF (QApplication::font ().pointSizeF ());
-    b->setFont (shown);
+    b->name->setFont (shown);
+  } else {
+    b->name->setFont (QFont ());
   }
+  b->updateGeometry ();
 }
 
 static QObject *font_button_create (GtkWidget *w)
 {
-  auto *b = new QPushButton;
+  auto *b = new GtkQtFontButton;
   gtkqt_connect (w, b, &QPushButton::clicked, [] (GtkWidget *fw, bool) {
     auto *name = (const gchar *) g_object_get_data (G_OBJECT (fw), "gtkqt-font-name");
     PangoFontDescription *desc = pango_font_description_from_string (name ? name : "Sans 10");
@@ -1665,7 +1725,7 @@ static void font_button_flag (GtkFontButton *b, const char *key, gboolean on)
 }
 void gtk_font_button_set_use_font (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-use-font", v); }
 void gtk_font_button_set_use_size (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-use-size", v); }
-void gtk_font_button_set_show_style (GtkFontButton *, gboolean) {}
+void gtk_font_button_set_show_style (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-hide-style", !v); }
 void gtk_font_button_set_show_size (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-hide-size", !v); }
 gchar *gtk_font_chooser_get_font (GtkFontChooser *c)
 {

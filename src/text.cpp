@@ -134,6 +134,11 @@ static bool tag_get_flag (GtkTextTag *t, const char *flag)
   for (int p : flag_properties (flag)) if (tag_fmt (t).hasProperty (p)) return true;
   return false;
 }
+static GdkRGBA tag_rgba (const QBrush &b)
+{
+  QColor c = b.color ();
+  return GdkRGBA { c.redF (), c.greenF (), c.blueF (), c.alphaF () };
+}
 #define TAG_SET(body) [] (GObject *o, const GValue *v) { QTextCharFormat &f = tag_fmt ((GtkTextTag *) o); body; tag_changed ((GtkTextTag *) o, true); }
 
 static void gtk_text_tag_class_init (GtkTextTagClass *klass)
@@ -150,18 +155,27 @@ static void gtk_text_tag_class_init (GtkTextTagClass *klass)
               TAG_SET (f.setForeground (QColor (gtkqt_str (g_value_get_string (v))))), nullptr);
   gtkqt_prop (klass, g_param_spec_string ("background", nullptr, nullptr, nullptr, G_PARAM_WRITABLE),
               TAG_SET (f.setBackground (QColor (gtkqt_str (g_value_get_string (v))))), nullptr);
-  gtkqt_prop (klass, g_param_spec_boxed ("foreground-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_WRITABLE),
-              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setForeground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))), nullptr);
-  gtkqt_prop (klass, g_param_spec_boxed ("background-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_WRITABLE),
-              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setBackground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))), nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("weight", nullptr, nullptr, 0, 1000, 400, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontWeight (g_value_get_int (v) >= 600 ? QFont::Bold : QFont::Normal)), nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("style", nullptr, nullptr, 0, 2, 0, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontItalic (g_value_get_int (v) != 0)), nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("underline", nullptr, nullptr, 0, 4, 0, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontUnderline (g_value_get_int (v) != 0)), nullptr);
-  gtkqt_prop (klass, g_param_spec_boolean ("strikethrough", nullptr, nullptr, FALSE, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontStrikeOut (g_value_get_boolean (v))), nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("foreground-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_READWRITE),
+              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setForeground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))),
+              [] (GObject *o, GValue *v) { const auto &f = tag_fmt ((GtkTextTag *) o);
+                                           if (f.hasProperty (QTextFormat::ForegroundBrush)) { GdkRGBA c = tag_rgba (f.foreground ()); g_value_set_boxed (v, &c); } });
+  gtkqt_prop (klass, g_param_spec_boxed ("background-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_READWRITE),
+              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setBackground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))),
+              [] (GObject *o, GValue *v) { const auto &f = tag_fmt ((GtkTextTag *) o);
+                                           if (f.hasProperty (QTextFormat::BackgroundBrush)) { GdkRGBA c = tag_rgba (f.background ()); g_value_set_boxed (v, &c); } });
+  gtkqt_prop (klass, g_param_spec_int ("weight", nullptr, nullptr, 0, 1000, 400, G_PARAM_READWRITE),
+              TAG_SET (f.setFontWeight (g_value_get_int (v) >= 600 ? QFont::Bold : QFont::Normal)),
+              [] (GObject *o, GValue *v) { const auto &f = tag_fmt ((GtkTextTag *) o);
+                                           g_value_set_int (v, f.hasProperty (QTextFormat::FontWeight) && f.fontWeight () >= QFont::DemiBold ? 700 : 400); });
+  gtkqt_prop (klass, g_param_spec_int ("style", nullptr, nullptr, 0, 2, 0, G_PARAM_READWRITE),
+              TAG_SET (f.setFontItalic (g_value_get_int (v) != 0)),
+              [] (GObject *o, GValue *v) { g_value_set_int (v, tag_fmt ((GtkTextTag *) o).fontItalic () ? 2 : 0); });
+  gtkqt_prop (klass, g_param_spec_int ("underline", nullptr, nullptr, 0, 4, 0, G_PARAM_READWRITE),
+              TAG_SET (f.setFontUnderline (g_value_get_int (v) != 0)),
+              [] (GObject *o, GValue *v) { g_value_set_int (v, tag_fmt ((GtkTextTag *) o).fontUnderline () ? 1 : 0); });
+  gtkqt_prop (klass, g_param_spec_boolean ("strikethrough", nullptr, nullptr, FALSE, G_PARAM_READWRITE),
+              TAG_SET (f.setFontStrikeOut (g_value_get_boolean (v))),
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, tag_fmt ((GtkTextTag *) o).fontStrikeOut ()); });
   gtkqt_prop (klass, g_param_spec_double ("size-points", nullptr, nullptr, 0, G_MAXDOUBLE, 0, G_PARAM_WRITABLE),
               TAG_SET (f.setFontPointSize (g_value_get_double (v))), nullptr);
   gtkqt_prop (klass, g_param_spec_double ("scale", nullptr, nullptr, 0, G_MAXDOUBLE, 1, G_PARAM_WRITABLE),
