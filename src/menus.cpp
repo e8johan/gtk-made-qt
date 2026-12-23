@@ -498,16 +498,27 @@ static void mt_sync (MTracker *t)
   }
 }
 
-/* hidden-when follows the action: checked again when the menu opens */
-static bool mt_refresh_hidden (MTSection *s)
+/* our widget goes, and what a program put in its place (GTK removes by position) */
+static void mt_destroy_placed (MTracker *t, GtkWidget *w, const QList<GtkWidget *> &before)
+{
+  int at = before.indexOf (w);
+  auto *actual = at >= 0 ? (GtkWidget *) g_list_nth_data (t->shell->priv->children, at) : nullptr;
+  g_object_ref (w);   /* the replacement may hold the only other reference to ours */
+  if (actual && actual != w && !before.contains (actual)) gtk_widget_destroy (actual);
+  gtk_widget_destroy (w);
+  g_object_unref (w);
+}
+
+/* hidden-when follows the action */
+static bool mt_refresh_hidden (MTSection *s, const QList<GtkWidget *> &before)
 {
   bool changed = false;
   for (size_t i = 0; i < s->entries.size (); i++) {
     MTEntry &e = s->entries[i];
-    if (e.sub) { changed |= mt_refresh_hidden (e.sub); continue; }
+    if (e.sub) { changed |= mt_refresh_hidden (e.sub, before); continue; }
     if (e.hidden_when.isEmpty ()) continue;
     bool hide = mt_hidden (s->t, e);
-    if (hide && e.item) { GtkWidget *w = e.item; e.item = nullptr; gtk_widget_destroy (w); changed = true; }
+    if (hide && e.item) { GtkWidget *w = e.item; e.item = nullptr; mt_destroy_placed (s->t, w, before); changed = true; }
     else if (!hide && !e.item) { e.item = mt_make_item (s->t, s->model, (int) i); changed = true; }
   }
   return changed;
@@ -516,7 +527,9 @@ static bool mt_refresh_hidden (MTSection *s)
 static void mt_refresh (MTracker *t)
 {
   if (t->dead) return;
-  if (mt_refresh_hidden (t->root)) mt_sync (t);
+  QList<GtkWidget *> before;
+  mt_collect (t->root, before);
+  if (mt_refresh_hidden (t->root, before)) mt_sync (t);
   /* the menu may have been attached since its items were made */
   QList<GtkWidget *> ours;
   mt_collect (t->root, ours);
@@ -605,9 +618,23 @@ static void menu_set_selected (QWidget *menu, QAction *a)
 static QObject *menu_create (GtkWidget *w)
 {
   auto *m = new QMenu;
+  /* a popup shows the menu widget: "show" before it is laid out (programs
+   * fill it then, like Mousepad's text view menu), "hide" after */
+  gtkqt_connect (w, m, &QMenu::aboutToShow, [] (GtkWidget *mw) {
+    if (mw->priv->visible) return;
+    mw->priv->visible = true;
+    mw->flags |= GTK_VISIBLE;
+    g_signal_emit_by_name (mw, "show");
+    g_object_notify (G_OBJECT (mw), "visible");
+  });
   gtkqt_connect (w, m, &QMenu::aboutToHide, [] (GtkWidget *mw) {
     if (auto *qm = gtkqt_q<QMenu> (mw)) menu_set_selected (qm, nullptr);
     g_signal_emit_by_name (mw, "deactivate");
+    if (!mw->priv->visible || mw->priv->destroyed) return;
+    mw->priv->visible = false;
+    mw->flags &= ~GTK_VISIBLE;
+    g_signal_emit_by_name (mw, "hide");
+    g_object_notify (G_OBJECT (mw), "visible");
   });
   QObject::connect (m, &QMenu::hovered, m, [m] (QAction *a) { menu_set_selected (m, a); });
   return m;

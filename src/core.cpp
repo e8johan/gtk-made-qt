@@ -1464,6 +1464,9 @@ QWidget *gtkqt_content (GtkWidget *w)
   return w->priv->content ? w->priv->content.data () : qw;
 }
 
+/* the widget GTK considers focused (menus do not take it) */
+static QPointer<QWidget> gtkqt_focus_widget;
+
 bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 {
   GtkWidget *w = widget;
@@ -1670,10 +1673,19 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
   }
   case QEvent::FocusIn:
   case QEvent::FocusOut:
+    /* a menu opening (or the menubar taking the keyboard) keeps GTK's
+     * focus where it was */
+    if (static_cast<QFocusEvent *> (e)->reason () == Qt::PopupFocusReason ||
+        static_cast<QFocusEvent *> (e)->reason () == Qt::MenuBarFocusReason) return false;
+    if (e->type () == QEvent::FocusIn) gtkqt_focus_widget = qobject_cast<QWidget *> (watched);
     ev.focus_change.type = GDK_FOCUS_CHANGE;
     ev.focus_change.window = w->window;
     ev.focus_change.in = e->type () == QEvent::FocusIn;
     gtkqt_emit_event (w, &ev, ev.focus_change.in ? "focus-in-event" : "focus-out-event");
+    if (!w->priv->destroyed) {
+      g_object_notify (G_OBJECT (w), "has-focus");
+      g_object_notify (G_OBJECT (w), "is-focus");
+    }
     return false;
   default:
     return false;
@@ -2088,7 +2100,16 @@ gboolean gtk_button_get_focus_on_click (GtkButton *button) { return gtk_widget_g
 void gtk_combo_box_set_focus_on_click (GtkComboBox *combo, gboolean focus_on_click) { gtk_widget_set_focus_on_click (GTK_WIDGET (combo), focus_on_click); }
 gboolean gtk_combo_box_get_focus_on_click (GtkComboBox *combo) { return gtk_widget_get_focus_on_click (GTK_WIDGET (combo)); }
 
-gboolean gtk_widget_has_focus (GtkWidget *widget) { QWidget *qw = gtkqt_qw (widget); return qw && qw->hasFocus (); }
+gboolean gtk_widget_has_focus (GtkWidget *widget)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  if (!qw) return FALSE;
+  if (qw->hasFocus ()) return TRUE;
+  /* while a menu is open, or the menubar has the keyboard, the widget
+   * focused before keeps GTK's focus */
+  if (!QApplication::activePopupWidget () && !qobject_cast<QMenuBar *> (QApplication::focusWidget ())) return FALSE;
+  return gtkqt_focus_widget == qw || (QApplication::focusWidget () == qw);
+}
 gboolean gtk_widget_is_focus (GtkWidget *widget) { return gtk_widget_has_focus (widget); }
 
 void gtk_widget_grab_focus (GtkWidget *widget)
