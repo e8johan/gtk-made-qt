@@ -2632,15 +2632,51 @@ void gtk_image_clear (GtkImage *image)
 GtkWidget *gtk_picture_new_for_filename (const char *filename) { return gtk_image_new_from_file (filename); }
 }
 
-static QObject *spinner_create (GtkWidget *)
-{
-  auto *p = new QProgressBar;
-  p->setTextVisible (false);
-  p->setRange (0, 1);
-  p->setValue (0);
-  p->setFixedSize (32, 12);
-  return p;
+/* GTK's spinner: a ring of fading dots turning while it spins; when
+ * stopped it draws nothing */
+namespace {
+class GtkQtSpinner : public QWidget {
+public:
+  bool spinning = false;
+  int step = 0;
+  QTimer timer;
+  GtkQtSpinner ()
+  {
+    timer.setInterval (80);
+    QObject::connect (&timer, &QTimer::timeout, this, [this] { step = (step + 1) % 12; update (); });
+  }
+  void set_spinning (bool on)
+  {
+    spinning = on;
+    if (on) timer.start (); else timer.stop ();
+    update ();
+  }
+  QSize sizeHint () const override { return QSize (16, 16); }
+  QSize minimumSizeHint () const override { return QSize (16, 16); }
+protected:
+  void paintEvent (QPaintEvent *) override
+  {
+    if (!spinning) return;
+    QPainter p (this);
+    p.setRenderHint (QPainter::Antialiasing);
+    qreal r = qMin (width (), height ()) / 2.0;
+    p.translate (width () / 2.0, height () / 2.0);
+    QColor c = palette ().color (QPalette::WindowText);
+    for (int i = 0; i < 12; i++) {
+      QColor dot = c;
+      dot.setAlphaF (0.15 + 0.85 * ((i + 12 - step) % 12) / 11.0);
+      p.save ();
+      p.rotate (i * 30.0);
+      p.setPen (Qt::NoPen);
+      p.setBrush (dot);
+      p.drawEllipse (QPointF (0, -r * 0.7), r * 0.14, r * 0.14);
+      p.restore ();
+    }
+  }
+};
 }
+
+static QObject *spinner_create (GtkWidget *) { return new GtkQtSpinner; }
 
 G_DEFINE_TYPE (GtkSpinner, gtk_spinner, GTK_TYPE_WIDGET)
 static void gtk_spinner_init (GtkSpinner *) {}
@@ -2648,16 +2684,23 @@ static void gtk_spinner_class_init (GtkSpinnerClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), spinner_create);
   gtkqt_prop (klass, g_param_spec_boolean ("spinning", nullptr, nullptr, FALSE, RW),
-              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_spinner_get_spinning (GTK_SPINNER (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("active", nullptr, nullptr, FALSE, RW),
-              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_spinner_get_spinning (GTK_SPINNER (o))); });
 }
 
 extern "C" {
 GtkWidget *gtk_spinner_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_SPINNER, nullptr); }
 void gtk_spinner_set_spinning (GtkSpinner *spinner, gboolean spinning)
 {
-  if (auto *p = gtkqt_q<QProgressBar> (GTK_WIDGET (spinner))) { p->setRange (0, spinning ? 0 : 1); p->setValue (0); }
+  if (auto *sp = dynamic_cast<GtkQtSpinner *> (gtkqt_qw (GTK_WIDGET (spinner)))) sp->set_spinning (spinning);
+}
+gboolean gtk_spinner_get_spinning (GtkSpinner *spinner)
+{
+  auto *sp = dynamic_cast<GtkQtSpinner *> (gtkqt_qw (GTK_WIDGET (spinner)));
+  return sp && sp->spinning;
 }
 void gtk_spinner_start (GtkSpinner *spinner) { gtk_spinner_set_spinning (spinner, TRUE); }
 void gtk_spinner_stop (GtkSpinner *spinner) { gtk_spinner_set_spinning (spinner, FALSE); }
