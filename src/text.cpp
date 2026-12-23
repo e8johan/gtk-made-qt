@@ -442,8 +442,8 @@ static void real_insert_text (GtkTextBuffer *b, GtkTextIter *iter, const gchar *
 static void real_delete_range (GtkTextBuffer *b, GtkTextIter *start, GtkTextIter *end);
 static void real_apply_tag (GtkTextBuffer *b, GtkTextTag *tag, const GtkTextIter *start, const GtkTextIter *end);
 static void real_remove_tag (GtkTextBuffer *b, GtkTextTag *tag, const GtkTextIter *start, const GtkTextIter *end);
-static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pixbuf);
-static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, gpointer anchor);
+static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, GdkPixbuf *pixbuf);
+static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, GtkTextChildAnchor *anchor);
 }
 
 static void buffer_take_table_tags (GtkTextBuffer *b, GtkTextTagTable *table);
@@ -1898,7 +1898,7 @@ static void view_paste (GtkTextView *v)
 }
 
 /* "move-cursor": the keyboard's motions, which key bindings emit */
-static void view_move_cursor (GtkTextView *v, gint step, gint count, gboolean extend)
+static void view_move_cursor (GtkTextView *v, GtkMovementStep step, gint count, gboolean extend)
 {
   auto *e = text_edit (v);
   if (!e || !count) return;
@@ -3036,7 +3036,7 @@ static int anchor_offset (GtkTextChildAnchor *a)
 
 extern "C" {
 
-static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pixbuf)
+static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, GdkPixbuf *pixbuf)
 {
   if (!GDK_IS_PIXBUF (pixbuf)) return;
   QString name = QStringLiteral ("gtkqt-pixbuf:%1").arg ((quintptr) pixbuf, 0, 16);
@@ -3057,7 +3057,7 @@ static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pi
   iter_init (iter, b, pos + 1);
 }
 
-static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, gpointer anchor)
+static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, GtkTextChildAnchor *anchor)
 {
   auto *a = (GtkTextChildAnchor *) anchor;
   if (ad (a)->buffer) return;
