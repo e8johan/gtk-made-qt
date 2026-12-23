@@ -3234,3 +3234,107 @@ static gboolean tree_view_move_cursor (GtkTreeView *view, gint step, gint count)
   return TRUE;
 }
 
+
+/* ======================================================================
+ * GTK 3 tree view extras
+ * ====================================================================== */
+extern "C" {
+
+/* attributes then the data function, for one row: what drawing does */
+void gtk_tree_view_column_cell_set_cell_data (GtkTreeViewColumn *column, GtkTreeModel *model, GtkTreeIter *iter,
+                                              gboolean, gboolean)
+{
+  for (Cell &c : cd (column)->cells) {
+    for (auto &a : c.attrs) {
+      GParamSpec *ps = g_object_class_find_property (G_OBJECT_GET_CLASS (c.renderer), a.first.constData ());
+      if (!ps || a.second < 0) continue;
+      GValue mv = G_VALUE_INIT, v = G_VALUE_INIT;
+      gtk_tree_model_get_value (model, iter, a.second, &mv);
+      if (!G_IS_VALUE (&mv)) continue;
+      g_value_init (&v, ps->value_type);
+      if (g_value_type_transformable (G_VALUE_TYPE (&mv), ps->value_type) && g_value_transform (&mv, &v))
+        g_object_set_property (G_OBJECT (c.renderer), a.first.constData (), &v);
+      g_value_unset (&v);
+      g_value_unset (&mv);
+    }
+    if (c.func) c.func (column, c.renderer, model, iter, c.func_data);
+  }
+}
+
+gint gtk_tree_view_insert_column_with_data_func (GtkTreeView *view, gint position, const gchar *title, GtkCellRenderer *cell,
+                                                 GtkTreeCellDataFunc func, gpointer data, GDestroyNotify dnotify)
+{
+  GtkTreeViewColumn *c = gtk_tree_view_column_new ();
+  gtk_tree_view_column_set_title (c, title);
+  gtk_tree_view_column_pack_start (c, cell, TRUE);
+  gtk_tree_view_column_set_cell_data_func (c, cell, func, data, dnotify);
+  return gtk_tree_view_insert_column (view, c, position);
+}
+
+/* the editing starts on the given cell (the column's first otherwise) */
+void gtk_tree_view_set_cursor_on_cell (GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *focus_column,
+                                       GtkCellRenderer *focus_cell, gboolean start_editing)
+{
+  if (focus_column && focus_cell) g_object_set_data (G_OBJECT (focus_column), "gtkqt-focus-cell", focus_cell);
+  gtk_tree_view_set_cursor (view, path, focus_column, start_editing);
+}
+
+/* blank: no row there, or outside every cell's content in it */
+gboolean gtk_tree_view_is_blank_at_pos (GtkTreeView *view, gint x, gint y, GtkTreePath **path, GtkTreeViewColumn **column,
+                                        gint *cell_x, gint *cell_y)
+{
+  GtkTreePath *p = nullptr;
+  GtkTreeViewColumn *col = nullptr;
+  gint cx = 0, cy = 0;
+  gboolean row = gtk_tree_view_get_path_at_pos (view, x, y, &p, &col, &cx, &cy);
+  gboolean blank = !row;
+  if (row && col) {
+    /* past the last cell's natural width is blank, as in GTK */
+    GtkTreeModel *model = gtk_tree_view_get_model (view);
+    GtkTreeIter it;
+    int width = 0;
+    if (model && gtk_tree_model_get_iter (model, &it, p)) {
+      gtk_tree_view_column_cell_set_cell_data (col, model, &it, FALSE, FALSE);
+      for (Cell &c : cd (col)->cells) {
+        gint w = 0;
+        gtk_cell_renderer_get_preferred_width (c.renderer, GTK_WIDGET (view), nullptr, &w);
+        width += w;
+      }
+    }
+    blank = width > 0 && cx > width;
+  }
+  if (path) *path = p; else if (p) gtk_tree_path_free (p);
+  if (column) *column = col;
+  if (cell_x) *cell_x = cx;
+  if (cell_y) *cell_y = cy;
+  return blank;
+}
+
+/* typing in the program's entry searches the rows, as GTK's own popup does */
+void gtk_tree_view_set_search_entry (GtkTreeView *view, GtkEntry *entry)
+{
+  auto *old = (GtkEntry *) g_object_get_data (G_OBJECT (view), "gtkqt-search-entry");
+  if (old) g_signal_handlers_disconnect_by_data (old, view);
+  g_object_set_data (G_OBJECT (view), "gtkqt-search-entry", entry);
+  if (!entry) return;
+  g_signal_connect (entry, "changed", G_CALLBACK (+[] (GtkEditable *e, gpointer v) {
+    GtkWidget *w = GTK_WIDGET (v);
+    ViewData *d = vd (w);
+    auto *tv = dynamic_cast<GtkQtTreeView *> (gtkqt_q<QTreeView> (w));
+    if (!d || !tv || !d->adapter || !d->model) return;
+    QByteArray key = QByteArray (gtk_entry_get_text (GTK_ENTRY (e)));
+    if (key.isEmpty ()) return;
+    if (d->search_column < 0 && !d->search_func) { tv->keyboardSearch (QString::fromUtf8 (key)); return; }
+    for (QModelIndex i = tv->model ()->index (0, 0); i.isValid (); i = tv->indexBelow (i)) {
+      GtkTreeIter it;
+      if (d->adapter->iter_of (d->adapter->node (i), &it) && GtkQtTreeView::row_matches (d, key, &it)) {
+        tv->setCurrentIndex (i);
+        tv->scrollTo (i);
+        return;
+      }
+    }
+  }), view);
+}
+GtkEntry *gtk_tree_view_get_search_entry (GtkTreeView *view) { return (GtkEntry *) g_object_get_data (G_OBJECT (view), "gtkqt-search-entry"); }
+
+} /* extern "C" */

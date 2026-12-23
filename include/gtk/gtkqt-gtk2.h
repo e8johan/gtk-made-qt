@@ -158,6 +158,12 @@ void          gtk_icon_theme_append_search_path (GtkIconTheme *icon_theme, const
 void          gtk_icon_theme_prepend_search_path (GtkIconTheme *icon_theme, const gchar *path);
 void          gtk_icon_theme_add_resource_path (GtkIconTheme *icon_theme, const gchar *path);
 void          gtk_icon_theme_set_custom_theme (GtkIconTheme *icon_theme, const gchar *theme_name);
+void          gtk_icon_theme_set_search_path (GtkIconTheme *icon_theme, const gchar *path[], gint n_elements);
+void          gtk_icon_theme_get_search_path (GtkIconTheme *icon_theme, gchar **path[], gint *n_elements);
+GList        *gtk_icon_theme_list_icons (GtkIconTheme *icon_theme, const gchar *context);
+gchar        *gtk_icon_theme_get_example_icon_name (GtkIconTheme *icon_theme);
+cairo_surface_t *gtk_icon_theme_load_surface (GtkIconTheme *icon_theme, const gchar *icon_name, gint size, gint scale,
+                                              GdkWindow *for_window, GtkIconLookupFlags flags, GError **error);
 gboolean      gtk_icon_theme_rescan_if_needed (GtkIconTheme *icon_theme);
 gint         *gtk_icon_theme_get_icon_sizes (GtkIconTheme *icon_theme, const gchar *icon_name);
 const gchar  *gtk_icon_info_get_filename (GtkIconInfo *icon_info);

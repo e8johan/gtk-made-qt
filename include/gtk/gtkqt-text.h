@@ -161,6 +161,7 @@ gboolean       gtk_text_buffer_delete_selection (GtkTextBuffer *buffer, gboolean
 gboolean       gtk_text_buffer_get_has_selection (GtkTextBuffer *buffer);
 gboolean       gtk_text_buffer_get_modified (GtkTextBuffer *buffer);
 void           gtk_text_buffer_set_modified (GtkTextBuffer *buffer, gboolean setting);
+GtkTextTag    *gtk_text_tag_new (const gchar *name);
 GtkTextTag    *gtk_text_buffer_create_tag (GtkTextBuffer *buffer, const gchar *tag_name, const gchar *first_property_name, ...);
 void           gtk_text_buffer_apply_tag (GtkTextBuffer *buffer, GtkTextTag *tag, const GtkTextIter *start, const GtkTextIter *end);
 void           gtk_text_buffer_apply_tag_by_name (GtkTextBuffer *buffer, const gchar *name, const GtkTextIter *start, const GtkTextIter *end);
@@ -429,6 +430,26 @@ typedef void (*GtkTextTagTableForeach) (GtkTextTag *tag, gpointer data);
 GType            gtk_text_tag_table_get_type (void) G_GNUC_CONST;
 GtkTextTagTable *gtk_text_tag_table_new (void);
 GtkTextTagTable *gtk_text_buffer_get_tag_table (GtkTextBuffer *buffer);
+gboolean gtk_text_buffer_backspace (GtkTextBuffer *buffer, GtkTextIter *iter, gboolean interactive, gboolean default_editable);
+void     gtk_text_buffer_insert_markup (GtkTextBuffer *buffer, GtkTextIter *iter, const gchar *markup, gint len);
+typedef guint8 *(*GtkTextBufferSerializeFunc) (GtkTextBuffer *register_buffer, GtkTextBuffer *content_buffer, const GtkTextIter *start,
+                                               const GtkTextIter *end, gsize *length, gpointer user_data);
+typedef gboolean (*GtkTextBufferDeserializeFunc) (GtkTextBuffer *register_buffer, GtkTextBuffer *content_buffer, GtkTextIter *iter,
+                                                  const guint8 *data, gsize length, gboolean create_tags, gpointer user_data, GError **error);
+GdkAtom  gtk_text_buffer_register_serialize_format (GtkTextBuffer *buffer, const gchar *mime_type, GtkTextBufferSerializeFunc function,
+                                                    gpointer user_data, GDestroyNotify user_data_destroy);
+GdkAtom  gtk_text_buffer_register_deserialize_format (GtkTextBuffer *buffer, const gchar *mime_type, GtkTextBufferDeserializeFunc function,
+                                                      gpointer user_data, GDestroyNotify user_data_destroy);
+void     gtk_text_buffer_unregister_serialize_format (GtkTextBuffer *buffer, GdkAtom format);
+void     gtk_text_buffer_unregister_deserialize_format (GtkTextBuffer *buffer, GdkAtom format);
+GdkAtom *gtk_text_buffer_get_serialize_formats (GtkTextBuffer *buffer, gint *n_formats);
+GdkAtom *gtk_text_buffer_get_deserialize_formats (GtkTextBuffer *buffer, gint *n_formats);
+guint8  *gtk_text_buffer_serialize (GtkTextBuffer *register_buffer, GtkTextBuffer *content_buffer, GdkAtom format,
+                                    const GtkTextIter *start, const GtkTextIter *end, gsize *length);
+gboolean gtk_text_buffer_deserialize (GtkTextBuffer *register_buffer, GtkTextBuffer *content_buffer, GdkAtom format,
+                                      GtkTextIter *iter, const guint8 *data, gsize length, GError **error);
+void     gtk_text_buffer_deserialize_set_can_create_tags (GtkTextBuffer *buffer, GdkAtom format, gboolean can_create_tags);
+gboolean gtk_text_buffer_deserialize_get_can_create_tags (GtkTextBuffer *buffer, GdkAtom format);
 gboolean         gtk_text_tag_table_add (GtkTextTagTable *table, GtkTextTag *tag);
 void             gtk_text_tag_table_remove (GtkTextTagTable *table, GtkTextTag *tag);
 GtkTextTag      *gtk_text_tag_table_lookup (GtkTextTagTable *table, const gchar *name);

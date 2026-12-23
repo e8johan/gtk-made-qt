@@ -1008,6 +1008,32 @@ gboolean gtk_file_chooser_remove_shortcut_folder (GtkFileChooser *c, const char 
   return had;
 }
 
+gboolean gtk_file_chooser_add_shortcut_folder_uri (GtkFileChooser *c, const char *uri, GError **error)
+{
+  QUrl u (QString::fromUtf8 (uri ? uri : ""));
+  if (u.isLocalFile ()) return gtk_file_chooser_add_shortcut_folder (c, u.toLocalFile ().toUtf8 ().constData (), error);
+  QFileDialog *fd = chooser (c);
+  if (!fd) return FALSE;
+  QList<QUrl> urls = fd->sidebarUrls ();
+  if (!urls.contains (u)) { urls << u; fd->setSidebarUrls (urls); }
+  return TRUE;
+}
+
+GFile *gtk_file_chooser_get_current_folder_file (GtkFileChooser *c)
+{
+  gchar *f = gtk_file_chooser_get_current_folder (c);
+  GFile *file = f ? g_file_new_for_path (f) : nullptr;
+  g_free (f);
+  return file;
+}
+
+void gtk_file_chooser_unselect_file (GtkFileChooser *c, GFile *file)
+{
+  gchar *p = file ? g_file_get_path (file) : nullptr;
+  if (p) gtk_file_chooser_unselect_filename (c, p);
+  g_free (p);
+}
+
 gboolean gtk_file_chooser_set_current_folder_file (GtkFileChooser *c, GFile *file, GError **)
 {
   gchar *p = file ? g_file_get_path (file) : nullptr;

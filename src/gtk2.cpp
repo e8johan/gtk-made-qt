@@ -1179,6 +1179,13 @@ static void settings_set_property (GObject *o, guint, const GValue *v, GParamSpe
 {
   QHash<QByteArray, QVariant> &h = *((GtkSettings *) o)->values;
   if (G_VALUE_HOLDS_STRING (v)) h.insert (pspec->name, QString::fromUtf8 (g_value_get_string (v)));
+  if (G_VALUE_HOLDS_STRING (v) && !strcmp (pspec->name, "gtk-icon-theme-name") && g_value_get_string (v)) {
+    /* the program picks the icon theme (GIMP its own): Qt's icons follow */
+    gtkqt_ensure_app ();
+    QIcon::setThemeName (QString::fromUtf8 (g_value_get_string (v)));
+    g_signal_emit_by_name (gtk_icon_theme_get_default (), "changed");
+  }
+  if (G_VALUE_HOLDS_STRING (v)) {}
   else if (G_VALUE_HOLDS_INT (v)) h.insert (pspec->name, g_value_get_int (v));
   else if (G_VALUE_HOLDS_BOOLEAN (v)) h.insert (pspec->name, (bool) g_value_get_boolean (v));
   else if (G_VALUE_HOLDS_ENUM (v)) h.insert (pspec->name, g_value_get_enum (v));
@@ -1560,8 +1567,85 @@ void gtk_icon_theme_add_resource_path (GtkIconTheme *theme, const gchar *path)
 {
   if (path) gtk_icon_theme_append_search_path (theme, (QByteArray (":") + path).constData ());
 }
-/* the theme is the desktop's */
-void gtk_icon_theme_set_custom_theme (GtkIconTheme *, const gchar *) {}
+/* a custom theme replaces the desktop's for this program */
+void gtk_icon_theme_set_custom_theme (GtkIconTheme *theme, const gchar *name)
+{
+  gtkqt_ensure_app ();
+  static QString desktop = QIcon::themeName ();
+  QIcon::setThemeName (name ? gtkqt_str (name) : desktop);
+  g_signal_emit_by_name (theme, "changed");
+}
+
+void gtk_icon_theme_set_search_path (GtkIconTheme *theme, const gchar *path[], gint n_elements)
+{
+  gtkqt_ensure_app ();
+  QStringList p;
+  for (gint i = 0; path && (n_elements < 0 ? path[i] != nullptr : i < n_elements); i++) p << gtkqt_str (path[i]);
+  QIcon::setThemeSearchPaths (p);
+  g_signal_emit_by_name (theme, "changed");
+}
+
+void gtk_icon_theme_get_search_path (GtkIconTheme *, gchar **path[], gint *n_elements)
+{
+  gtkqt_ensure_app ();
+  QStringList p = QIcon::themeSearchPaths ();
+  if (n_elements) *n_elements = p.size ();
+  if (!path) return;
+  *path = g_new0 (gchar *, p.size () + 1);
+  for (int i = 0; i < p.size (); i++) (*path)[i] = g_strdup (p[i].toUtf8 ().constData ());
+}
+
+/* the names in the current theme (and its fallbacks), optionally in one
+ * context directory ("Actions", "Apps" ...: index.theme's Context=) */
+GList *gtk_icon_theme_list_icons (GtkIconTheme *, const gchar *context)
+{
+  gtkqt_ensure_app ();
+  QSet<QString> names;
+  QStringList themes { QIcon::themeName () };
+#if QT_VERSION >= QT_VERSION_CHECK (5, 12, 0)
+  if (!QIcon::fallbackThemeName ().isEmpty ()) themes << QIcon::fallbackThemeName ();
+#endif
+  themes << QStringLiteral ("hicolor");
+  for (const QString &theme : themes)
+    for (const QString &dir : QIcon::themeSearchPaths ()) {
+      QString root = dir + QLatin1Char ('/') + theme;
+      QSettings index (root + QStringLiteral ("/index.theme"), QSettings::IniFormat);
+      QStringList dirs = index.value (QStringLiteral ("Icon Theme/Directories")).toStringList ();
+      for (const QString &d : dirs) {
+        if (context && index.value (d + QStringLiteral ("/Context")).toString () != gtkqt_str (context)) continue;
+        QDirIterator it (root + QLatin1Char ('/') + d, { "*.png", "*.svg", "*.svgz", "*.xpm" }, QDir::Files);
+        while (it.hasNext ()) names.insert (QFileInfo (it.next ()).completeBaseName ());
+      }
+    }
+  if (!context) for (auto it = builtin_icons ().constBegin (); it != builtin_icons ().constEnd (); ++it) names.insert (it.key ());
+  GList *l = nullptr;
+  for (const QString &n : names) l = g_list_prepend (l, g_strdup (n.toUtf8 ().constData ()));
+  return l;
+}
+
+/* the theme's Example= icon */
+gchar *gtk_icon_theme_get_example_icon_name (GtkIconTheme *)
+{
+  gtkqt_ensure_app ();
+  for (const QString &dir : QIcon::themeSearchPaths ()) {
+    QSettings index (dir + QLatin1Char ('/') + QIcon::themeName () + QStringLiteral ("/index.theme"), QSettings::IniFormat);
+    QString ex = index.value (QStringLiteral ("Icon Theme/Example")).toString ();
+    if (!ex.isEmpty ()) return g_strdup (ex.toUtf8 ().constData ());
+  }
+  return nullptr;
+}
+
+/* an icon at size x scale, as an image surface with that device scale */
+cairo_surface_t *gtk_icon_theme_load_surface (GtkIconTheme *theme, const gchar *icon_name, gint size, gint scale,
+                                              GdkWindow *, GtkIconLookupFlags flags, GError **error)
+{
+  if (scale < 1) scale = 1;
+  GdkPixbuf *pb = gtk_icon_theme_load_icon (theme, icon_name, size * scale, flags, error);
+  if (!pb) return nullptr;
+  cairo_surface_t *s = gdk_cairo_surface_create_from_pixbuf (pb, scale, nullptr);
+  g_object_unref (pb);
+  return s;
+}
 gboolean gtk_icon_theme_rescan_if_needed (GtkIconTheme *) { return FALSE; }
 gint *gtk_icon_theme_get_icon_sizes (GtkIconTheme *, const gchar *icon_name)
 {
@@ -3580,6 +3664,159 @@ void gtk_file_chooser_set_extra_widget (GtkFileChooser *chooser, GtkWidget *extr
 GtkWidget *gtk_file_chooser_get_extra_widget (GtkFileChooser *chooser)
 {
   return (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-extra-widget");
+}
+
+/* the preview widget goes to the right of the file list, shown while the
+ * program says it is active (gtk_file_chooser_set_preview_widget_active) */
+static void preview_sync (GtkFileChooser *chooser)
+{
+  auto *pw = (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-widget");
+  QWidget *pq = pw ? gtkqt_qw (pw) : nullptr;
+  if (!pq) return;
+  bool active = !g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-inactive");
+  pq->setVisible (active && gtk_widget_get_visible (pw));
+}
+
+void gtk_file_chooser_set_preview_widget (GtkFileChooser *chooser, GtkWidget *preview)
+{
+  auto *fd = gtkqt_q<QFileDialog> (GTK_WIDGET (chooser));
+  if (auto *old = (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-widget"))
+    if (QWidget *oq = gtkqt_qw (old)) { oq->hide (); oq->setParent (nullptr); }
+  if (preview) g_object_ref_sink (preview);
+  g_object_set_data_full (G_OBJECT (chooser), "gtkqt-preview-widget", preview, preview ? g_object_unref : nullptr);
+  if (!preview || !fd) return;
+  QWidget *pq = gtkqt_qw (preview);
+  auto *splitter = fd->findChild<QSplitter *> (QStringLiteral ("splitter"));
+  if (!pq) return;
+  if (splitter) {
+    splitter->addWidget (pq);
+    splitter->setCollapsible (splitter->indexOf (pq), false);
+  } else if (auto *grid = qobject_cast<QGridLayout *> (fd->layout ())) {
+    grid->addWidget (pq, 1, grid->columnCount (), 1, 1);
+  }
+  preview_sync (chooser);
+  g_signal_connect_object (preview, "notify::visible", G_CALLBACK (+[] (GObject *, GParamSpec *, gpointer c) {
+    preview_sync (GTK_FILE_CHOOSER (c));
+  }), chooser, (GConnectFlags) 0);
+}
+GtkWidget *gtk_file_chooser_get_preview_widget (GtkFileChooser *chooser)
+{
+  return (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-widget");
+}
+void gtk_file_chooser_set_preview_widget_active (GtkFileChooser *chooser, gboolean active)
+{
+  g_object_set_data (G_OBJECT (chooser), "gtkqt-preview-inactive", GINT_TO_POINTER (!active));
+  preview_sync (chooser);
+}
+gboolean gtk_file_chooser_get_preview_widget_active (GtkFileChooser *chooser)
+{
+  return !g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-inactive");
+}
+/* the file name GTK puts under the preview: Qt's dialog shows the
+ * selection in its name field already */
+void gtk_file_chooser_set_use_preview_label (GtkFileChooser *chooser, gboolean use_label)
+{
+  g_object_set_data (G_OBJECT (chooser), "gtkqt-no-preview-label", GINT_TO_POINTER (!use_label));
+}
+gboolean gtk_file_chooser_get_use_preview_label (GtkFileChooser *chooser)
+{
+  return !g_object_get_data (G_OBJECT (chooser), "gtkqt-no-preview-label");
+}
+GFile *gtk_file_chooser_get_preview_file (GtkFileChooser *chooser)
+{
+  gchar *f = gtk_file_chooser_get_preview_filename (chooser);
+  GFile *file = f ? g_file_new_for_path (f) : nullptr;
+  g_free (f);
+  return file;
+}
+
+/* choices: a combo box per choice (a check box when it has no options),
+ * in a row under the file list, as GTK puts them */
+struct ChooserChoice {
+  QPointer<QComboBox> combo;
+  QPointer<QCheckBox> check;
+  QStringList ids;
+};
+static QHash<QString, ChooserChoice> *chooser_choices (GtkFileChooser *chooser)
+{
+  auto *h = static_cast<QHash<QString, ChooserChoice> *> (g_object_get_data (G_OBJECT (chooser), "gtkqt-choices"));
+  if (!h) {
+    h = new QHash<QString, ChooserChoice>;
+    g_object_set_data_full (G_OBJECT (chooser), "gtkqt-choices", h, [] (gpointer p) { delete static_cast<QHash<QString, ChooserChoice> *> (p); });
+  }
+  return h;
+}
+static QHBoxLayout *chooser_choice_row (QFileDialog *fd)
+{
+  auto *row = fd->findChild<QWidget *> (QStringLiteral ("gtkqt-choices"));
+  if (!row) {
+    row = new QWidget (fd);
+    row->setObjectName (QStringLiteral ("gtkqt-choices"));
+    auto *hl = new QHBoxLayout (row);
+    hl->setContentsMargins (0, 0, 0, 0);
+    hl->addStretch (1);
+    if (auto *grid = qobject_cast<QGridLayout *> (fd->layout ())) grid->addWidget (row, grid->rowCount (), 0, 1, grid->columnCount ());
+    row->show ();
+  }
+  return static_cast<QHBoxLayout *> (row->layout ());
+}
+
+void gtk_file_chooser_add_choice (GtkFileChooser *chooser, const char *id, const char *label, const char **options,
+                                  const char **option_labels)
+{
+  auto *fd = gtkqt_q<QFileDialog> (GTK_WIDGET (chooser));
+  if (!fd || !id) return;
+  gtk_file_chooser_remove_choice (chooser, id);
+  QHBoxLayout *row = chooser_choice_row (fd);
+  ChooserChoice c;
+  if (options) {
+    auto *lab = new QLabel (gtkqt_str (label));
+    lab->setObjectName (QStringLiteral ("gtkqt-choice-label-") + QString::fromUtf8 (id));
+    c.combo = new QComboBox;
+    for (int i = 0; options[i]; i++) {
+      c.ids << QString::fromUtf8 (options[i]);
+      c.combo->addItem (gtkqt_str (option_labels ? option_labels[i] : options[i]));
+    }
+    lab->setBuddy (c.combo);
+    row->insertWidget (row->count () - 1, lab);
+    row->insertWidget (row->count () - 1, c.combo);
+  } else {
+    c.check = new QCheckBox (gtkqt_str (label));
+    row->insertWidget (row->count () - 1, c.check);
+  }
+  chooser_choices (chooser)->insert (QString::fromUtf8 (id), c);
+}
+
+void gtk_file_chooser_remove_choice (GtkFileChooser *chooser, const char *id)
+{
+  auto *h = chooser_choices (chooser);
+  auto it = h->find (QString::fromUtf8 (id));
+  if (it == h->end ()) return;
+  delete it->combo.data ();
+  delete it->check.data ();
+  if (auto *fd = gtkqt_q<QFileDialog> (GTK_WIDGET (chooser)))
+    delete fd->findChild<QLabel *> (QStringLiteral ("gtkqt-choice-label-") + QString::fromUtf8 (id));
+  h->erase (it);
+}
+
+void gtk_file_chooser_set_choice (GtkFileChooser *chooser, const char *id, const char *option)
+{
+  auto *h = chooser_choices (chooser);
+  auto it = h->find (QString::fromUtf8 (id));
+  if (it == h->end ()) return;
+  if (it->combo) { int i = it->ids.indexOf (QString::fromUtf8 (option)); if (i >= 0) it->combo->setCurrentIndex (i); }
+  if (it->check) it->check->setChecked (g_strcmp0 (option, "true") == 0);
+}
+
+const char *gtk_file_chooser_get_choice (GtkFileChooser *chooser, const char *id)
+{
+  auto *h = chooser_choices (chooser);
+  auto it = h->find (QString::fromUtf8 (id));
+  if (it == h->end ()) return nullptr;
+  QString v;
+  if (it->combo) v = it->ids.value (it->combo->currentIndex ());
+  if (it->check) v = it->check->isChecked () ? QStringLiteral ("true") : QStringLiteral ("false");
+  return gtkqt_ret (GTK_WIDGET (chooser), v);
 }
 
 } /* extern "C" */

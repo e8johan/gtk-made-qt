@@ -364,6 +364,10 @@ GtkCellRenderer *gtk_cell_renderer_spin_new (void);
 GtkCellRenderer *gtk_cell_renderer_combo_new (void);
 void             gtk_cell_renderer_toggle_set_radio (GtkCellRendererToggle *toggle, gboolean radio);
 void             gtk_cell_renderer_toggle_set_active (GtkCellRendererToggle *toggle, gboolean setting);
+gboolean         gtk_cell_renderer_toggle_get_active (GtkCellRendererToggle *toggle);
+gboolean         gtk_cell_renderer_toggle_get_radio (GtkCellRendererToggle *toggle);
+void             gtk_cell_renderer_toggle_set_activatable (GtkCellRendererToggle *toggle, gboolean setting);
+gboolean         gtk_cell_renderer_toggle_get_activatable (GtkCellRendererToggle *toggle);
 void             gtk_cell_renderer_set_alignment (GtkCellRenderer *cell, gfloat xalign, gfloat yalign);
 void             gtk_cell_renderer_set_padding (GtkCellRenderer *cell, gint xpad, gint ypad);
 void             gtk_cell_renderer_set_visible (GtkCellRenderer *cell, gboolean visible);
@@ -588,6 +592,17 @@ void               gtk_tree_view_expand_all (GtkTreeView *tree_view);
 void               gtk_tree_view_collapse_all (GtkTreeView *tree_view);
 gboolean           gtk_tree_view_expand_row (GtkTreeView *tree_view, GtkTreePath *path, gboolean open_all);
 void               gtk_tree_view_set_cursor (GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *focus_column, gboolean start_editing);
+void               gtk_tree_view_set_cursor_on_cell (GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *focus_column,
+                                                     GtkCellRenderer *focus_cell, gboolean start_editing);
+gboolean           gtk_tree_view_is_blank_at_pos (GtkTreeView *tree_view, gint x, gint y, GtkTreePath **path, GtkTreeViewColumn **column,
+                                                  gint *cell_x, gint *cell_y);
+void               gtk_tree_view_set_search_entry (GtkTreeView *tree_view, GtkEntry *entry);
+GtkEntry          *gtk_tree_view_get_search_entry (GtkTreeView *tree_view);
+gint               gtk_tree_view_insert_column_with_data_func (GtkTreeView *tree_view, gint position, const gchar *title,
+                                                               GtkCellRenderer *cell, GtkTreeCellDataFunc func, gpointer data,
+                                                               GDestroyNotify dnotify);
+void               gtk_tree_view_column_cell_set_cell_data (GtkTreeViewColumn *tree_column, GtkTreeModel *tree_model,
+                                                            GtkTreeIter *iter, gboolean is_expander, gboolean is_expanded);
 void               gtk_tree_view_get_cursor (GtkTreeView *tree_view, GtkTreePath **path, GtkTreeViewColumn **focus_column);
 void               gtk_tree_view_scroll_to_cell (GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *column,
                                                  gboolean use_align, gfloat row_align, gfloat col_align);

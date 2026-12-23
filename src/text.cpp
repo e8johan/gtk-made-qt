@@ -854,6 +854,8 @@ void gtk_text_buffer_set_modified (GtkTextBuffer *b, gboolean setting)
   buffer_set_modified (b, setting);
 }
 
+GtkTextTag *gtk_text_tag_new (const gchar *name) { return (GtkTextTag *) g_object_new (GTK_TYPE_TEXT_TAG, "name", name, nullptr); }
+
 GtkTextTag *gtk_text_buffer_create_tag (GtkTextBuffer *b, const gchar *tag_name, const gchar *first_property_name, ...)
 {
   va_list ap;
@@ -3409,3 +3411,187 @@ void gtk_main_do_event (GdkEvent *event)
   QApplication::sendEvent (target, &ev);
 }
 }
+
+/* ======================================================================
+ * GTK 3 text buffer extras: backspace, markup, (de)serialization formats
+ * ====================================================================== */
+namespace {
+struct TextFormat {
+  GdkAtom atom;
+  gpointer func;
+  gpointer user_data;
+  GDestroyNotify destroy;
+};
+struct TextFormats {
+  QList<TextFormat> serialize, deserialize;
+  ~TextFormats ()
+  {
+    for (const TextFormat &f : serialize + deserialize) if (f.destroy) f.destroy (f.user_data);
+  }
+};
+TextFormats *text_formats (GtkTextBuffer *b)
+{
+  auto *f = static_cast<TextFormats *> (g_object_get_data (G_OBJECT (b), "gtkqt-text-formats"));
+  if (!f) {
+    f = new TextFormats;
+    g_object_set_data_full (G_OBJECT (b), "gtkqt-text-formats", f, [] (gpointer p) { delete static_cast<TextFormats *> (p); });
+  }
+  return f;
+}
+GdkAtom *formats_array (const QList<TextFormat> &l, gint *n)
+{
+  if (n) *n = l.size ();
+  GdkAtom *a = g_new0 (GdkAtom, l.size () + 1);
+  for (int i = 0; i < l.size (); i++) a[i] = l[i].atom;
+  return a;
+}
+}
+
+extern "C" {
+
+/* deletes the cursor position before iter (a whole grapheme, a \r\n
+ * pair); iter ends where the text was */
+gboolean gtk_text_buffer_backspace (GtkTextBuffer *buffer, GtkTextIter *iter, gboolean interactive, gboolean default_editable)
+{
+  GtkTextIter start = *iter, end = *iter;
+  if (!gtk_text_iter_backward_cursor_position (&start)) return FALSE;
+  if (interactive && !gtk_text_iter_can_insert (&start, default_editable)) return FALSE;
+  gtk_text_buffer_begin_user_action (buffer);
+  gboolean ok = interactive ? gtk_text_buffer_delete_interactive (buffer, &start, &end, default_editable)
+                            : (gtk_text_buffer_delete (buffer, &start, &end), TRUE);
+  gtk_text_buffer_end_user_action (buffer);
+  *iter = start;
+  return ok;
+}
+
+/* Pango markup: the text goes in with anonymous tags for its attributes */
+void gtk_text_buffer_insert_markup (GtkTextBuffer *buffer, GtkTextIter *iter, const gchar *markup, gint len)
+{
+  PangoAttrList *attrs = nullptr;
+  gchar *text = nullptr;
+  GError *err = nullptr;
+  if (!pango_parse_markup (markup, len, 0, &attrs, &text, nullptr, &err)) {
+    g_warning ("Invalid markup string: %s", err ? err->message : "");
+    g_clear_error (&err);
+    return;
+  }
+  gint start_off = gtk_text_iter_get_offset (iter);
+  GtkTextMark *mark = gtk_text_buffer_create_mark (buffer, nullptr, iter, TRUE);
+  gtk_text_buffer_insert (buffer, iter, text, -1);
+  PangoAttrIterator *it = pango_attr_list_get_iterator (attrs);
+  do {
+    gint bs, be;
+    pango_attr_iterator_range (it, &bs, &be);
+    if (be == G_MAXINT) be = (gint) strlen (text);
+    if (bs >= be) continue;
+    GSList *list = pango_attr_iterator_get_attrs (it);
+    if (!list) continue;
+    GtkTextTag *tag = gtk_text_buffer_create_tag (buffer, nullptr, nullptr);
+    for (GSList *l = list; l; l = l->next) {
+      auto *a = (PangoAttribute *) l->data;
+      switch (a->klass->type) {
+      case PANGO_ATTR_WEIGHT: g_object_set (tag, "weight", ((PangoAttrInt *) a)->value, nullptr); break;
+      case PANGO_ATTR_STYLE: g_object_set (tag, "style", ((PangoAttrInt *) a)->value, nullptr); break;
+      case PANGO_ATTR_UNDERLINE: g_object_set (tag, "underline", ((PangoAttrInt *) a)->value, nullptr); break;
+      case PANGO_ATTR_STRIKETHROUGH: g_object_set (tag, "strikethrough", (gboolean) ((PangoAttrInt *) a)->value, nullptr); break;
+      case PANGO_ATTR_RISE: g_object_set (tag, "rise", ((PangoAttrInt *) a)->value, nullptr); break;
+      case PANGO_ATTR_SIZE: g_object_set (tag, "size", ((PangoAttrInt *) a)->value, nullptr); break;
+      case PANGO_ATTR_SCALE: g_object_set (tag, "scale", ((PangoAttrFloat *) a)->value, nullptr); break;
+      case PANGO_ATTR_FAMILY: g_object_set (tag, "family", ((PangoAttrString *) a)->value, nullptr); break;
+      case PANGO_ATTR_FONT_DESC: g_object_set (tag, "font-desc", ((PangoAttrFontDesc *) a)->desc, nullptr); break;
+      case PANGO_ATTR_FOREGROUND:
+      case PANGO_ATTR_BACKGROUND: {
+        PangoColor c = ((PangoAttrColor *) a)->color;
+        GdkRGBA rgba = { c.red / 65535.0, c.green / 65535.0, c.blue / 65535.0, 1.0 };
+        g_object_set (tag, a->klass->type == PANGO_ATTR_FOREGROUND ? "foreground-rgba" : "background-rgba", &rgba, nullptr);
+        break;
+      }
+      default: break;
+      }
+    }
+    g_slist_free_full (list, (GDestroyNotify) pango_attribute_destroy);
+    GtkTextIter s, e;
+    gtk_text_buffer_get_iter_at_offset (buffer, &s, start_off + (gint) g_utf8_pointer_to_offset (text, text + bs));
+    gtk_text_buffer_get_iter_at_offset (buffer, &e, start_off + (gint) g_utf8_pointer_to_offset (text, text + be));
+    gtk_text_buffer_apply_tag (buffer, tag, &s, &e);
+  } while (pango_attr_iterator_next (it));
+  pango_attr_iterator_destroy (it);
+  pango_attr_list_unref (attrs);
+  g_free (text);
+  gtk_text_buffer_delete_mark (buffer, mark);
+}
+
+GdkAtom gtk_text_buffer_register_serialize_format (GtkTextBuffer *buffer, const gchar *mime_type, GtkTextBufferSerializeFunc function,
+                                                   gpointer user_data, GDestroyNotify user_data_destroy)
+{
+  GdkAtom atom = gdk_atom_intern (mime_type, FALSE);
+  gtk_text_buffer_unregister_serialize_format (buffer, atom);
+  text_formats (buffer)->serialize << TextFormat { atom, (gpointer) function, user_data, user_data_destroy };
+  return atom;
+}
+
+GdkAtom gtk_text_buffer_register_deserialize_format (GtkTextBuffer *buffer, const gchar *mime_type, GtkTextBufferDeserializeFunc function,
+                                                     gpointer user_data, GDestroyNotify user_data_destroy)
+{
+  GdkAtom atom = gdk_atom_intern (mime_type, FALSE);
+  gtk_text_buffer_unregister_deserialize_format (buffer, atom);
+  text_formats (buffer)->deserialize << TextFormat { atom, (gpointer) function, user_data, user_data_destroy };
+  return atom;
+}
+
+void gtk_text_buffer_unregister_serialize_format (GtkTextBuffer *buffer, GdkAtom format)
+{
+  auto &l = text_formats (buffer)->serialize;
+  for (int i = 0; i < l.size (); i++)
+    if (l[i].atom == format) { if (l[i].destroy) l[i].destroy (l[i].user_data); l.removeAt (i); return; }
+}
+
+void gtk_text_buffer_unregister_deserialize_format (GtkTextBuffer *buffer, GdkAtom format)
+{
+  auto &l = text_formats (buffer)->deserialize;
+  for (int i = 0; i < l.size (); i++)
+    if (l[i].atom == format) { if (l[i].destroy) l[i].destroy (l[i].user_data); l.removeAt (i); return; }
+}
+
+GdkAtom *gtk_text_buffer_get_serialize_formats (GtkTextBuffer *buffer, gint *n_formats)
+{
+  return formats_array (text_formats (buffer)->serialize, n_formats);
+}
+
+GdkAtom *gtk_text_buffer_get_deserialize_formats (GtkTextBuffer *buffer, gint *n_formats)
+{
+  return formats_array (text_formats (buffer)->deserialize, n_formats);
+}
+
+guint8 *gtk_text_buffer_serialize (GtkTextBuffer *register_buffer, GtkTextBuffer *content_buffer, GdkAtom format,
+                                   const GtkTextIter *start, const GtkTextIter *end, gsize *length)
+{
+  if (length) *length = 0;
+  for (const TextFormat &f : text_formats (register_buffer)->serialize)
+    if (f.atom == format)
+      return ((GtkTextBufferSerializeFunc) f.func) (register_buffer, content_buffer, start, end, length, f.user_data);
+  return nullptr;
+}
+
+gboolean gtk_text_buffer_deserialize (GtkTextBuffer *register_buffer, GtkTextBuffer *content_buffer, GdkAtom format,
+                                      GtkTextIter *iter, const guint8 *data, gsize length, GError **error)
+{
+  for (const TextFormat &f : text_formats (register_buffer)->deserialize)
+    if (f.atom == format) {
+      gboolean create_tags = !g_object_get_data (G_OBJECT (register_buffer), "gtkqt-no-create-tags");
+      return ((GtkTextBufferDeserializeFunc) f.func) (register_buffer, content_buffer, iter, data, length, create_tags, f.user_data, error);
+    }
+  g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "No deserialize function found for format %s", "?");
+  return FALSE;
+}
+
+void gtk_text_buffer_deserialize_set_can_create_tags (GtkTextBuffer *buffer, GdkAtom, gboolean can_create_tags)
+{
+  g_object_set_data (G_OBJECT (buffer), "gtkqt-no-create-tags", GINT_TO_POINTER (!can_create_tags));
+}
+gboolean gtk_text_buffer_deserialize_get_can_create_tags (GtkTextBuffer *buffer, GdkAtom)
+{
+  return !g_object_get_data (G_OBJECT (buffer), "gtkqt-no-create-tags");
+}
+
+} /* extern "C" */
