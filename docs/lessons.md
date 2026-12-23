@@ -296,3 +296,17 @@ Things that cost time once; check here before debugging something similar.
   the inline destructors are merged and one file's objects are destroyed
   with the other's layout (a crash far away, in gtk_action_group_add_action).
   Give per-file structs distinct names or put them in an anonymous namespace.
+- Order of widget teardown matters to programs: GTK takes a widget out of
+  its parent first and emits "destroy" after (so containers destroy the
+  children later). The other way round, a notebook's page-removed handler
+  sees a page whose children are already gone (GIMP's statusbar).
+- gtk_menu_attach_to_widget hands the menu to the attach widget (it sinks
+  the floating reference) and gtk_menu_detach drops it: programs free
+  their popup menus by detaching them. A detach that only forgets the
+  widget leaks the menu and everything its items hold.
+- Some programs (GIMP) wait for a widget's first "draw" before they treat
+  it as on screen: emit "draw" for every widget with handlers, not only
+  for the ones the program paints.
+- GTK 3 changed some GDK signatures from GdkRegion to cairo_region_t
+  (gdk_window_invalidate_region, shape_combine_region): the real symbol is
+  GTK 3's, older generations reach theirs through gtkqt-compat.h.
