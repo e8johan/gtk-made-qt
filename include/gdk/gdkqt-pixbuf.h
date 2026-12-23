@@ -102,6 +102,7 @@ gchar      *gdk_pixbuf_format_get_description (GdkPixbufFormat *format);
 gchar     **gdk_pixbuf_format_get_mime_types (GdkPixbufFormat *format);
 gchar     **gdk_pixbuf_format_get_extensions (GdkPixbufFormat *format);
 gboolean    gdk_pixbuf_format_is_writable (GdkPixbufFormat *format);
+gboolean    gdk_pixbuf_format_is_save_option_supported (GdkPixbufFormat *format, const gchar *option_key);
 gboolean    gdk_pixbuf_format_is_scalable (GdkPixbufFormat *format);
 gboolean    gdk_pixbuf_format_is_disabled (GdkPixbufFormat *format);
 void        gdk_pixbuf_format_set_disabled (GdkPixbufFormat *format, gboolean disabled);

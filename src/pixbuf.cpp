@@ -12,6 +12,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QImageWriter>
+#include <QColorSpace>
 #include <QBuffer>
 #include <QPainter>
 #include <QFile>
@@ -134,12 +135,25 @@ static bool save_to (GdkPixbuf *pixbuf, QIODevice *dev, const char *type, char *
 {
   QImage *img = img_of (pixbuf);
   QImageWriter writer (dev, qt_type (type));
-  for (int i = 0; keys && keys[i]; i++)
-    if (!strcmp (keys[i], "quality") || !strcmp (keys[i], "compression")) {
-      int v = atoi (values[i]);
-      writer.setQuality (!strcmp (keys[i], "compression") ? 100 - v * 10 : v);
+  QImage out = img ? *img : QImage ();
+  for (int i = 0; keys && keys[i]; i++) {
+    const char *k = keys[i], *v = values[i] ? values[i] : "";
+    if (!strcmp (k, "quality") || !strcmp (k, "compression")) {
+      int n = atoi (v);
+      writer.setQuality (!strcmp (k, "compression") ? 100 - n * 10 : n);
+    } else if (!strcmp (k, "x-dpi") || !strcmp (k, "y-dpi")) {
+      /* dots per inch, kept as Qt's dots per metre */
+      int m = qRound (atoi (v) / 0.0254);
+      if (k[0] == 'x') out.setDotsPerMeterX (m); else out.setDotsPerMeterY (m);
+    } else if (!strcmp (k, "icc-profile")) {
+      /* base64, as gdk-pixbuf takes it */
+      QColorSpace cs = QColorSpace::fromIccProfile (QByteArray::fromBase64 (v));
+      if (cs.isValid ()) out.setColorSpace (cs);
+    } else if (!strncmp (k, "tEXt::", 6)) {
+      out.setText (QString::fromUtf8 (k + 6), QString::fromUtf8 (v));
     }
-  if (!img || !writer.write (*img)) {
+  }
+  if (!img || !writer.write (out)) {
     g_set_error (error, GDK_PIXBUF_ERROR, writer.error () == QImageWriter::UnsupportedFormatError ? GDK_PIXBUF_ERROR_UNKNOWN_TYPE : GDK_PIXBUF_ERROR_FAILED,
                  "Could not save image: %s", qPrintable (writer.errorString ()));
     return false;
@@ -866,6 +880,18 @@ gchar *gdk_pixbuf_format_get_description (GdkPixbufFormat *f) { return f ? g_str
 gchar **gdk_pixbuf_format_get_mime_types (GdkPixbufFormat *f) { return f ? strv_of (f->mime_types) : nullptr; }
 gchar **gdk_pixbuf_format_get_extensions (GdkPixbufFormat *f) { return f ? strv_of (f->extensions) : nullptr; }
 gboolean gdk_pixbuf_format_is_writable (GdkPixbufFormat *f) { return f && f->writable; }
+/* the options save_to understands, per format, as gdk-pixbuf's savers */
+gboolean gdk_pixbuf_format_is_save_option_supported (GdkPixbufFormat *f, const gchar *option_key)
+{
+  if (!f || !f->writable || !option_key) return FALSE;
+  const QByteArray &n = f->name;
+  bool png = n == "png", jpeg = n == "jpeg";
+  if (!strcmp (option_key, "x-dpi") || !strcmp (option_key, "y-dpi") || !strcmp (option_key, "icc-profile")) return png || jpeg;
+  if (!strcmp (option_key, "compression")) return png;
+  if (!strcmp (option_key, "quality")) return jpeg || n == "webp";
+  if (!strncmp (option_key, "tEXt::", 6)) return png;
+  return FALSE;
+}
 gboolean gdk_pixbuf_format_is_scalable (GdkPixbufFormat *f) { return f && f->scalable; }
 gboolean gdk_pixbuf_format_is_disabled (GdkPixbufFormat *f) { return f && f->disabled; }
 void gdk_pixbuf_format_set_disabled (GdkPixbufFormat *f, gboolean disabled) { if (f) f->disabled = disabled; }
