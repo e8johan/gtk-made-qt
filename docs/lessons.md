@@ -268,3 +268,26 @@ Things that cost time once; check here before debugging something similar.
 - GtkSourceView draws through `draw_layer` (buffer coordinates) and the
   `draw` signal once per GdkWindow (`gtk_cairo_should_draw_window`): the
   gutter only draws when the cairo context names its border window.
+- Menus from GMenuModel (GTK 3's GtkMenuTracker): programs walk the
+  resulting GtkMenu and expect real GtkMenuItems, GtkCheckMenuItems even
+  for plain actions (Mousepad binds "active"), with separators only
+  between non-empty sections and submenu-action state flipped on open and
+  close. Removal in items-changed is by position: a program may have
+  replaced the item at that position with its own.
+- GTK's focus does not move to a popup menu or the menubar: Cut/Copy
+  sensitivity in a text view's context menu reads `gtk_widget_has_focus`
+  of the view. Qt reports Popup/MenuBar focus reasons; ignore them.
+- `gtkqt_ret` strings must outlive the next call on the same widget:
+  programs read two labels before using either (a ring of buffers).
+- A GtkFileFilter mime type matches the file's content type and what it
+  inherits (text/plain takes C sources); Qt's name filters only know
+  globs, so the dialog filters through a proxy model. With
+  HideNameFilterDetails, `selectedNameFilter` is the name alone.
+- A model reset in a QComboBox drops its current row: setting a row
+  separator function or cells must keep it.
+- QTabBar sizes a tab from its buttons' current sizes: a stretched tab
+  label fed back into the next layout (scroll arrows after a page was
+  removed). QTabBar::removeTab also deletes the tab's buttons: unhook a
+  GTK tab label first.
+- A script `key` that opens a modal dialog (gtk_dialog_run) would stall
+  the script: the rest is queued before the key is sent.
