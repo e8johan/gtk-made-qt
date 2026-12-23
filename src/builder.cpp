@@ -241,9 +241,17 @@ static GtkWidget *internal_child (GObject *parent, const QString &name)
   return nullptr;
 }
 
+/* what gtk_container_add gives a box child: GTK 2 expands, GTK 3 only in
+ * the old GtkVBox / GtkHBox; <packing> then changes what it lists */
+static bool box_default_expand (GtkWidget *box)
+{
+  return gtkqt_api < 3 || (gtkqt_api == 3 && (GTK_IS_VBOX (box) || GTK_IS_HBOX (box)));
+}
+
 static void apply_packing (GtkWidget *parent, GtkWidget *child, Node *packing, Node *layout)
 {
   GtkWidgetPrivate *p = child->priv;
+  if (GTK_IS_BOX (parent)) { p->pack_expand = box_default_expand (parent); p->pack_fill = TRUE; p->pack_padding = 0; }
   for (Node *src : { packing, layout }) {
     if (!src) continue;
     for (Node *prop : src->kids) {
@@ -328,7 +336,7 @@ static void add_child (GtkBuilder *b, GObject *parent, GObject *child, const QSt
   if (GTK_IS_GRID (parent) || GTK_IS_TABLE (parent)) { gtkqt_container_adopt (GTK_CONTAINER (parent), cw); return; }
   if (GTK_IS_BOX (parent)) {
     if (gtkqt_api >= 4 && !packing) gtk_box_append (GTK_BOX (parent), cw);
-    else gtk_box_pack_start (GTK_BOX (parent), cw, packing ? cw->priv->pack_expand : TRUE, cw->priv->pack_fill, cw->priv->pack_padding);
+    else gtk_box_pack_start (GTK_BOX (parent), cw, packing ? cw->priv->pack_expand : box_default_expand (GTK_WIDGET (parent)), cw->priv->pack_fill, cw->priv->pack_padding);
     return;
   }
   if (GTK_IS_CONTAINER (parent)) { gtk_container_add (GTK_CONTAINER (parent), cw); return; }

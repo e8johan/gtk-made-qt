@@ -1875,6 +1875,7 @@ static QObject *combo_create (GtkWidget *w)
     gtkqt_connect (w, c, QOverload<int>::of (&QComboBox::currentIndexChanged), [] (GtkWidget *cw, int) {
       g_signal_emit_by_name (cw, "changed");
       g_object_notify (G_OBJECT (cw), "active");
+      g_object_notify (G_OBJECT (cw), "active-id");
     });
   return c;
 }
@@ -1926,9 +1927,11 @@ static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
   gtkqt_prop (klass, g_param_spec_int ("entry-text-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_entry_text_column (GTK_COMBO_BOX (o), g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("id-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
-              [] (GObject *o, const GValue *v) { gtk_combo_box_set_id_column (GTK_COMBO_BOX (o), g_value_get_int (v)); }, nullptr);
-  gtkqt_prop (klass, g_param_spec_pointer ("model", nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) { gtk_combo_box_set_model (GTK_COMBO_BOX (o), (GtkTreeModel *) g_value_get_pointer (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_combo_box_set_id_column (GTK_COMBO_BOX (o), g_value_get_int (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_combo_box_get_id_column (GTK_COMBO_BOX (o))); });
+  gtkqt_prop (klass, g_param_spec_object ("model", nullptr, nullptr, gtk_tree_model_get_type (), RW),
+              [] (GObject *o, const GValue *v) { gtk_combo_box_set_model (GTK_COMBO_BOX (o), (GtkTreeModel *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_combo_box_get_model (GTK_COMBO_BOX (o))); });
 }
 
 static void gtk_combo_box_text_init (GtkComboBoxText *) {}
@@ -2030,6 +2033,18 @@ const gchar *gtk_combo_box_get_active_id (GtkComboBox *combo)
     g_free (id);
     return r;
   }
+  /* a program's model: the id column */
+  GtkTreeModel *m = (GtkTreeModel *) g_object_get_data (G_OBJECT (combo), "gtkqt-tree-model");
+  int col = gtk_combo_box_get_id_column (combo);
+  if (m && col >= 0) {
+    GtkTreeIter it;
+    gchar *id = nullptr;
+    if (!gtk_tree_model_iter_nth_child (m, &it, nullptr, c->currentIndex ())) return nullptr;
+    gtk_tree_model_get (m, &it, col, &id, -1);
+    const gchar *r = id ? gtkqt_ret (GTK_WIDGET (combo), gtkqt_str (id)) : nullptr;
+    g_free (id);
+    return r;
+  }
   QVariant v = c->currentData ();
   return v.isValid () ? gtkqt_ret (GTK_WIDGET (combo), v.toString ()) : nullptr;
 }
@@ -2052,7 +2067,20 @@ gboolean gtk_combo_box_set_active_id (GtkComboBox *combo, const gchar *active_id
     c->setCurrentIndex (i);
     return i >= 0 || !active_id;
   }
-  i = active_id ? c->findData (gtkqt_str (active_id)) : -1;
+  GtkTreeModel *m = (GtkTreeModel *) g_object_get_data (G_OBJECT (combo), "gtkqt-tree-model");
+  int col = gtk_combo_box_get_id_column (combo);
+  if (m && col >= 0) {
+    GtkTreeIter it;
+    int n = 0;
+    for (gboolean ok = gtk_tree_model_get_iter_first (m, &it); ok && active_id && i < 0; ok = gtk_tree_model_iter_next (m, &it), n++) {
+      gchar *id = nullptr;
+      gtk_tree_model_get (m, &it, col, &id, -1);
+      if (id && !strcmp (id, active_id)) i = n;
+      g_free (id);
+    }
+  } else {
+    i = active_id ? c->findData (gtkqt_str (active_id)) : -1;
+  }
   c->setCurrentIndex (i);
   return i >= 0 || !active_id;
 }

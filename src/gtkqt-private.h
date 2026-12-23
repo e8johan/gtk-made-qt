@@ -210,6 +210,7 @@ void     gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *event, bool *con
 /* ---------- actions (GAction lookup from a widget, "app."/"win."/custom prefixes) ---------- */
 gboolean gtkqt_activate_action (GtkWidget *widget, const gchar *detailed_name, GVariant *target);
 GActionGroup *gtkqt_find_action_group (GtkWidget *widget, const QByteArray &prefix);
+void gtkqt_grid_update_stretch (GtkWidget *grid);   /* after a child's visibility or expand changed */
 extern "C" void gtkqt_action_helper_sync (GtkWidget *w);   /* a widget with an action name shows its state */
 QMenu *gtkqt_menu_from_model (GMenuModel *model, GtkWidget *context, QWidget *parent);
 void   gtkqt_menubar_fill_from_model (QWidget *menubar, GMenuModel *model, GtkWidget *context);

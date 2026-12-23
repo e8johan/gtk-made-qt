@@ -1044,6 +1044,7 @@ void gtkqt_sync_visible (GtkWidget *w)
       gtkqt_window_before_show (w);
     if (qw->isVisible () != vis || qw->isHidden () == vis)
       qw->setVisible (vis);
+    if (w->parent && GTK_IS_GRID (w->parent)) gtkqt_grid_update_stretch (w->parent);
   } else if (QAction *a = qobject_cast<QAction *> (o)) {
     a->setVisible (vis);
   }
@@ -2104,6 +2105,7 @@ gboolean gtk_widget_get_has_window (GtkWidget *widget) { return !(widget->flags 
 static void expand_changed (GtkWidget *widget)
 {
   if (widget->parent) gtkqt_box_relayout (widget->parent);
+  for (GtkWidget *p = widget->parent; p; p = p->parent) if (GTK_IS_GRID (p)) gtkqt_grid_update_stretch (p);
   if (QWidget *qw = gtkqt_qw (widget)) {
     QSizePolicy sp = qw->sizePolicy ();
     if (widget->priv->hexpand) sp.setHorizontalPolicy (QSizePolicy::Expanding);

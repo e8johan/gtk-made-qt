@@ -740,6 +740,8 @@ static bool child_wants_space (GtkWidget *child, Qt::Orientation o)
   if (o == Qt::Horizontal ? child->priv->hexpand : child->priv->vexpand) return true;
   QWidget *cw = gtkqt_qw (child);
   if (!cw || cw->isHidden ()) return false;
+  /* GTK 3/4: expand set on the child or on something inside it */
+  if (gtkqt_api >= 3) return gtk_widget_compute_expand (child, o == Qt::Horizontal ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
   QSizePolicy sp = cw->sizePolicy ();
   if (o == Qt::Horizontal ? (sp.horizontalPolicy () & QSizePolicy::ExpandFlag) : (sp.verticalPolicy () & QSizePolicy::ExpandFlag))
     return true;
@@ -840,8 +842,10 @@ static void box_remove (GtkContainer *c, GtkWidget *child)
 
 static void box_add (GtkContainer *c, GtkWidget *child)
 {
-  /* gtk_container_add on a box == pack_start (expand=TRUE, fill=TRUE) in GTK 2/3 */
-  child->priv->pack_expand = gtkqt_api < 4;
+  /* gtk_container_add on a box: pack_start (expand, fill=TRUE) where expand
+   * is GTK 2's TRUE; GTK 3 keeps that "old default" only for GtkVBox /
+   * GtkHBox, a plain GtkBox does not expand its children */
+  child->priv->pack_expand = gtkqt_api < 3 || (gtkqt_api == 3 && (GTK_IS_VBOX (c) || GTK_IS_HBOX (c)));
   child->priv->pack_fill = TRUE;
   child->priv->pack_padding = 0;
   child->priv->pack_type = GTK_PACK_START;
@@ -1053,6 +1057,29 @@ static QGridLayout *grid_layout (GtkWidget *w)
   return qw ? qobject_cast<QGridLayout *> (qw->layout ()) : nullptr;
 }
 
+/* GtkGrid gives spare room only to lines with an expanding child; with
+ * none, it stays at the end (a stretch line past the last one) */
+void gtkqt_grid_update_stretch (GtkWidget *grid)
+{
+  QGridLayout *l = grid_layout (grid);
+  if (!l || GTK_IS_TABLE (grid)) return;
+  int cols = 0, rows = 0;
+  QSet<int> hx, vx;
+  for (GList *k = grid->priv->children; k; k = k->next) {
+    auto *ch = (GtkWidget *) k->data;
+    GtkWidgetPrivate *p = ch->priv;
+    cols = qMax (cols, p->grid_left + p->grid_width);
+    rows = qMax (rows, p->grid_top + p->grid_height);
+    if (!gtk_widget_get_visible (ch)) continue;
+    if (gtk_widget_compute_expand (ch, GTK_ORIENTATION_HORIZONTAL)) for (int i = 0; i < p->grid_width; i++) hx << p->grid_left + i;
+    if (gtk_widget_compute_expand (ch, GTK_ORIENTATION_VERTICAL)) for (int i = 0; i < p->grid_height; i++) vx << p->grid_top + i;
+  }
+  for (int i = 0; i < qMax (cols + 1, l->columnCount ()); i++)
+    l->setColumnStretch (i, i == cols ? (hx.isEmpty () ? 1 : 0) : (hx.contains (i) ? 1 : 0));
+  for (int i = 0; i < qMax (rows + 1, l->rowCount ()); i++)
+    l->setRowStretch (i, i == rows ? (vx.isEmpty () ? 1 : 0) : (vx.contains (i) ? 1 : 0));
+}
+
 static void grid_place (GtkContainer *c, GtkWidget *child)
 {
   QGridLayout *l = grid_layout (GTK_WIDGET (c));
@@ -1073,6 +1100,7 @@ static void grid_place (GtkContainer *c, GtkWidget *child)
   if (!(a & Qt::AlignHorizontal_Mask) && sp.horizontalPolicy () == QSizePolicy::Fixed) sp.setHorizontalPolicy (QSizePolicy::Preferred);
   if (sp != cw->sizePolicy ()) cw->setSizePolicy (sp);
   l->addWidget (cw, p->grid_top, p->grid_left, p->grid_height, p->grid_width, a);
+  gtkqt_grid_update_stretch (GTK_WIDGET (c));
 }
 
 static void grid_unplace (GtkContainer *c, GtkWidget *child)

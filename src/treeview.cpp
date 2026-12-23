@@ -2534,7 +2534,15 @@ void gtk_combo_box_set_entry_text_column (GtkComboBox *combo, gint text_column)
   combo_refresh (combo);
 }
 
-void gtk_combo_box_set_id_column (GtkComboBox *, gint) {}
+void gtk_combo_box_set_id_column (GtkComboBox *combo, gint id_column)
+{
+  g_object_set_data (G_OBJECT (combo), "gtkqt-id-column", GINT_TO_POINTER (id_column + 1));
+  g_object_notify (G_OBJECT (combo), "id-column");
+}
+gint gtk_combo_box_get_id_column (GtkComboBox *combo)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (combo), "gtkqt-id-column")) - 1;
+}
 
 } /* extern "C" */
 
