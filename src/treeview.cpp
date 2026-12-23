@@ -2372,9 +2372,17 @@ struct SeparatorFunc {
   ~SeparatorFunc () { if (destroy) destroy (data); }
 };
 
+/* a new look for the rows (cells, attributes, separators) keeps the
+ * active row; it is not a change of the selection */
 static void combo_refresh (GtkComboBox *combo)
 {
-  if (auto *c = gtkqt_q<QComboBox> (GTK_WIDGET (combo))) if (auto *a = dynamic_cast<GtkQtItemModel *> (c->model ())) a->reset ();
+  auto *c = gtkqt_q<QComboBox> (GTK_WIDGET (combo));
+  auto *a = c ? dynamic_cast<GtkQtItemModel *> (c->model ()) : nullptr;
+  if (!a) return;
+  int idx = c->currentIndex ();
+  QSignalBlocker block (c);
+  a->reset ();
+  c->setCurrentIndex (idx < c->count () ? idx : -1);
 }
 
 extern "C" {
@@ -2534,7 +2542,15 @@ void gtk_combo_box_set_entry_text_column (GtkComboBox *combo, gint text_column)
   combo_refresh (combo);
 }
 
-void gtk_combo_box_set_id_column (GtkComboBox *, gint) {}
+void gtk_combo_box_set_id_column (GtkComboBox *combo, gint id_column)
+{
+  g_object_set_data (G_OBJECT (combo), "gtkqt-id-column", GINT_TO_POINTER (id_column + 1));
+  g_object_notify (G_OBJECT (combo), "id-column");
+}
+gint gtk_combo_box_get_id_column (GtkComboBox *combo)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (combo), "gtkqt-id-column")) - 1;
+}
 
 } /* extern "C" */
 

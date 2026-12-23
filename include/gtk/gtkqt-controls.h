@@ -36,6 +36,7 @@ void         gtk_label_set_markup_with_mnemonic (GtkLabel *label, const gchar *s
 void         gtk_label_set_text_with_mnemonic (GtkLabel *label, const gchar *str);
 void         gtk_label_set_use_markup (GtkLabel *label, gboolean setting);
 void         gtk_label_set_use_underline (GtkLabel *label, gboolean setting);
+gboolean     gtk_label_get_use_underline (GtkLabel *label);
 void         gtk_label_set_mnemonic_widget (GtkLabel *label, GtkWidget *widget);
 void         gtk_label_set_justify (GtkLabel *label, GtkJustification jtype);
 void         gtk_label_set_xalign (GtkLabel *label, gfloat xalign);
@@ -410,6 +411,7 @@ GtkWidget *gtk_spinner_new (void);
 void       gtk_spinner_start (GtkSpinner *spinner);
 void       gtk_spinner_stop (GtkSpinner *spinner);
 void       gtk_spinner_set_spinning (GtkSpinner *spinner, gboolean spinning);
+gboolean   gtk_spinner_get_spinning (GtkSpinner *spinner);
 
 /* GtkDrawingArea: drawn through cairo ("expose-event" in GTK 2, "draw"
  * in GTK 3, a draw function in GTK 4) */

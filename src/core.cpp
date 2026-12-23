@@ -162,6 +162,8 @@ GTKQT_ENUM (gtk_scroll_type_get_type, "GtkScrollType", EV (GTK_SCROLL_NONE, "non
 GTKQT_ENUM (gtk_corner_type_get_type, "GtkCornerType", EV (GTK_CORNER_TOP_LEFT, "top-left"),
             EV (GTK_CORNER_BOTTOM_LEFT, "bottom-left"), EV (GTK_CORNER_TOP_RIGHT, "top-right"),
             EV (GTK_CORNER_BOTTOM_RIGHT, "bottom-right"))
+GTKQT_ENUM (gtk_toolbar_style_get_type, "GtkToolbarStyle", EV (GTK_TOOLBAR_ICONS, "icons"), EV (GTK_TOOLBAR_TEXT, "text"),
+            EV (GTK_TOOLBAR_BOTH, "both"), EV (GTK_TOOLBAR_BOTH_HORIZ, "both-horiz"))
 GTKQT_ENUM (gtk_icon_size_get_type, "GtkIconSize", EV (GTK_ICON_SIZE_INVALID, "invalid"), EV (GTK_ICON_SIZE_MENU, "menu"),
             EV (GTK_ICON_SIZE_SMALL_TOOLBAR, "small-toolbar"), EV (GTK_ICON_SIZE_LARGE_TOOLBAR, "large-toolbar"),
             EV (GTK_ICON_SIZE_BUTTON, "button"), EV (GTK_ICON_SIZE_DND, "dnd"), EV (GTK_ICON_SIZE_DIALOG, "dialog"))
@@ -404,10 +406,19 @@ const gchar *gtk_check_version (guint major, guint, guint)
  * ====================================================================== */
 QString gtkqt_str (const gchar *s) { return s ? QString::fromUtf8 (s) : QString (); }
 
+/* GTK's getters return strings that stay valid until the property
+ * changes; programs read two (text, label) and keep both. The last few
+ * distinct strings are kept, and the same string comes back at the same
+ * address. */
 const char *gtkqt_ret (GtkWidget *w, const QString &s)
 {
-  w->priv->scratch = s.toUtf8 ();
-  return w->priv->scratch.constData ();
+  QByteArray b = s.toUtf8 ();
+  QList<QByteArray> &ring = w->priv->scratch_ring;
+  for (const QByteArray &r : ring)
+    if (r == b) return r.constData ();
+  if (ring.size () >= 8) ring.removeFirst ();
+  ring.append (b);
+  return ring.last ().constData ();
 }
 
 QString gtkqt_mnemonic (const gchar *s)
@@ -1044,6 +1055,7 @@ void gtkqt_sync_visible (GtkWidget *w)
       gtkqt_window_before_show (w);
     if (qw->isVisible () != vis || qw->isHidden () == vis)
       qw->setVisible (vis);
+    if (w->parent && GTK_IS_GRID (w->parent)) gtkqt_grid_update_stretch (w->parent);
   } else if (QAction *a = qobject_cast<QAction *> (o)) {
     a->setVisible (vis);
   }
@@ -1277,7 +1289,7 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   gtkqt_prop (klass, g_param_spec_string ("tooltip-text", nullptr, nullptr, nullptr, RW),
               WSET (gtk_widget_set_tooltip_text, g_value_get_string), WGET (g_value_take_string, gtk_widget_get_tooltip_text));
   gtkqt_prop (klass, g_param_spec_string ("tooltip-markup", nullptr, nullptr, nullptr, RW),
-              WSET (gtk_widget_set_tooltip_markup, g_value_get_string), nullptr);
+              WSET (gtk_widget_set_tooltip_markup, g_value_get_string), WGET (g_value_take_string, gtk_widget_get_tooltip_markup));
   gtkqt_prop (klass, g_param_spec_boolean ("has-tooltip", nullptr, nullptr, FALSE, RW),
               WSET (gtk_widget_set_has_tooltip, g_value_get_boolean), WGET (g_value_set_boolean, gtk_widget_get_has_tooltip));
   gtkqt_prop (klass, g_param_spec_int ("width-request", nullptr, nullptr, -1, G_MAXINT, -1, RW),
@@ -1451,6 +1463,9 @@ QWidget *gtkqt_content (GtkWidget *w)
   QWidget *qw = gtkqt_qw (w);
   return w->priv->content ? w->priv->content.data () : qw;
 }
+
+/* the widget GTK considers focused (menus do not take it) */
+static QPointer<QWidget> gtkqt_focus_widget;
 
 bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 {
@@ -1658,10 +1673,19 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
   }
   case QEvent::FocusIn:
   case QEvent::FocusOut:
+    /* a menu opening (or the menubar taking the keyboard) keeps GTK's
+     * focus where it was */
+    if (static_cast<QFocusEvent *> (e)->reason () == Qt::PopupFocusReason ||
+        static_cast<QFocusEvent *> (e)->reason () == Qt::MenuBarFocusReason) return false;
+    if (e->type () == QEvent::FocusIn) gtkqt_focus_widget = qobject_cast<QWidget *> (watched);
     ev.focus_change.type = GDK_FOCUS_CHANGE;
     ev.focus_change.window = w->window;
     ev.focus_change.in = e->type () == QEvent::FocusIn;
     gtkqt_emit_event (w, &ev, ev.focus_change.in ? "focus-in-event" : "focus-out-event");
+    if (!w->priv->destroyed) {
+      g_object_notify (G_OBJECT (w), "has-focus");
+      g_object_notify (G_OBJECT (w), "is-focus");
+    }
     return false;
   default:
     return false;
@@ -1880,28 +1904,54 @@ int gtk_widget_get_scale_factor (GtkWidget *widget)
   return qw ? qMax (1, (int) qw->devicePixelRatioF ()) : 1;
 }
 
+/* the tooltip as the program set it (text and markup) is kept; Qt shows
+ * it while has-tooltip is on (programs turn it off to show the text
+ * elsewhere, like Mousepad's statusbar hints) */
+static void tooltip_apply (GtkWidget *widget)
+{
+  const char *markup = (const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-markup");
+  const char *text = (const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-text");
+  bool show = widget->priv->has_tooltip;
+  QObject *o = gtkqt_obj (widget);
+  if (QWidget *qw = qobject_cast<QWidget *> (o)) qw->setToolTip (show && markup ? gtkqt_markup_to_html (markup) : QString ());
+  else if (QAction *a = qobject_cast<QAction *> (o)) a->setToolTip (show && text ? gtkqt_str (text) : QString ());
+}
+
 void gtk_widget_set_tooltip_text (GtkWidget *widget, const gchar *text)
 {
-  QObject *o = gtkqt_obj (widget);
-  if (QWidget *qw = qobject_cast<QWidget *> (o)) qw->setToolTip (gtkqt_str (text).toHtmlEscaped ());
-  else if (QAction *a = qobject_cast<QAction *> (o)) a->setToolTip (gtkqt_str (text));
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-text", g_strdup (text), g_free);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-markup", text ? g_markup_escape_text (text, -1) : nullptr, g_free);
+  widget->priv->has_tooltip = text != nullptr;
+  tooltip_apply (widget);
+  g_object_notify (G_OBJECT (widget), "tooltip-text");
 }
 
 gchar *gtk_widget_get_tooltip_text (GtkWidget *widget)
 {
-  QWidget *qw = gtkqt_qw (widget);
-  return qw && !qw->toolTip ().isEmpty () ? g_strdup (qw->toolTip ().toUtf8 ().constData ()) : nullptr;
+  return g_strdup ((const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-text"));
 }
 
 void gtk_widget_set_tooltip_markup (GtkWidget *widget, const gchar *markup)
 {
-  if (QWidget *qw = gtkqt_qw (widget)) qw->setToolTip (markup ? gtkqt_markup_to_html (markup) : QString ());
+  gchar *text = nullptr;
+  if (markup && !pango_parse_markup (markup, -1, 0, nullptr, &text, nullptr, nullptr)) text = g_strdup (markup);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-text", text, g_free);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-markup", g_strdup (markup), g_free);
+  widget->priv->has_tooltip = markup != nullptr;
+  tooltip_apply (widget);
+  g_object_notify (G_OBJECT (widget), "tooltip-markup");
+}
+
+gchar *gtk_widget_get_tooltip_markup (GtkWidget *widget)
+{
+  return g_strdup ((const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-markup"));
 }
 
 void gtk_widget_set_has_tooltip (GtkWidget *widget, gboolean has_tooltip)
 {
   if (!widget->priv || widget->priv->has_tooltip == (bool) has_tooltip) return;
   widget->priv->has_tooltip = has_tooltip;
+  tooltip_apply (widget);
   g_object_notify (G_OBJECT (widget), "has-tooltip");
 }
 gboolean gtk_widget_get_has_tooltip (GtkWidget *widget) { return widget->priv && widget->priv->has_tooltip; }
@@ -2050,7 +2100,16 @@ gboolean gtk_button_get_focus_on_click (GtkButton *button) { return gtk_widget_g
 void gtk_combo_box_set_focus_on_click (GtkComboBox *combo, gboolean focus_on_click) { gtk_widget_set_focus_on_click (GTK_WIDGET (combo), focus_on_click); }
 gboolean gtk_combo_box_get_focus_on_click (GtkComboBox *combo) { return gtk_widget_get_focus_on_click (GTK_WIDGET (combo)); }
 
-gboolean gtk_widget_has_focus (GtkWidget *widget) { QWidget *qw = gtkqt_qw (widget); return qw && qw->hasFocus (); }
+gboolean gtk_widget_has_focus (GtkWidget *widget)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  if (!qw) return FALSE;
+  if (qw->hasFocus ()) return TRUE;
+  /* while a menu is open, or the menubar has the keyboard, the widget
+   * focused before keeps GTK's focus */
+  if (!QApplication::activePopupWidget () && !qobject_cast<QMenuBar *> (QApplication::focusWidget ())) return FALSE;
+  return gtkqt_focus_widget == qw || (QApplication::focusWidget () == qw);
+}
 gboolean gtk_widget_is_focus (GtkWidget *widget) { return gtk_widget_has_focus (widget); }
 
 void gtk_widget_grab_focus (GtkWidget *widget)
@@ -2104,6 +2163,7 @@ gboolean gtk_widget_get_has_window (GtkWidget *widget) { return !(widget->flags 
 static void expand_changed (GtkWidget *widget)
 {
   if (widget->parent) gtkqt_box_relayout (widget->parent);
+  for (GtkWidget *p = widget->parent; p; p = p->parent) if (GTK_IS_GRID (p)) gtkqt_grid_update_stretch (p);
   if (QWidget *qw = gtkqt_qw (widget)) {
     QSizePolicy sp = qw->sizePolicy ();
     if (widget->priv->hexpand) sp.setHorizontalPolicy (QSizePolicy::Expanding);

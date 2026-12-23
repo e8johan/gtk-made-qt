@@ -408,6 +408,7 @@ gboolean      gtk_combo_box_get_active_iter (GtkComboBox *combo_box, GtkTreeIter
 void          gtk_combo_box_set_active_iter (GtkComboBox *combo_box, GtkTreeIter *iter);
 void          gtk_combo_box_set_entry_text_column (GtkComboBox *combo_box, gint text_column);
 void          gtk_combo_box_set_id_column (GtkComboBox *combo_box, gint id_column);
+gint          gtk_combo_box_get_id_column (GtkComboBox *combo_box);
 
 /* GtkTreeViewColumn: GTK 2's public fields (programs read ->button,
  * ->sort_column_id ...); the header button emits "clicked" and

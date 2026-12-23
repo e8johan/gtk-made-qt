@@ -142,6 +142,9 @@ static void run_steps (QStringList steps)
     QStringList a = rest.split (' ', Qt::SkipEmptyParts);
     if (cmd == "wait") { next (steps, a.value (0).toInt ()); return; }
     if (cmd == "key") {
+      /* the key may open a modal dialog: the rest of the script runs from inside it */
+      next (steps, 50);
+      steps.clear ();
       QKeySequence seq (rest, QKeySequence::PortableText);
       if (!trigger_shortcut (seq)) {
         QWidget *t = focus_target ();
@@ -299,8 +302,9 @@ static void run_steps (QStringList steps)
           QString text;
           if (auto *b = qobject_cast<QAbstractButton *> (w)) text = b->text ();
           else if (auto *l = qobject_cast<QLabel *> (w)) text = l->text ();
-          printf ("%*s%s %s%s%s %dx%d+%d+%d\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
-                  text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y ());
+          printf ("%*s%s %s%s%s %dx%d+%d+%d%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
+                  text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (),
+                  QApplication::focusWidget () == w ? " [focus]" : "");
           for (QObject *c : w->children ()) if (auto *cw = qobject_cast<QWidget *> (c); cw && !cw->isWindow ()) dump (cw, depth + 1);
         };
         dump (top, 0);

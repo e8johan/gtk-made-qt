@@ -12,6 +12,8 @@
 #include <QtWidgets>
 #include <QPrinter>
 #include <QPrintDialog>
+#include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QPrintPreviewDialog>
 #include <QPageSetupDialog>
@@ -136,6 +138,7 @@ struct PrintOpPriv {
   bool cancelled;
   gchar *custom_tab_label;
   GtkWidget *custom_widget;
+  gboolean embed_page_setup, support_selection, has_selection, show_progress, allow_async, track_status;
 };
 typedef PrintOpPriv GtkPrintOperationPrivate;
 #define P(op) (static_cast<PrintOpPriv *> ((op)->priv))
@@ -183,6 +186,49 @@ static void gtk_print_operation_class_init (GtkPrintOperationClass *klass)
   g_signal_new ("update-custom-widget", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkPrintOperationClass, update_custom_widget),
                 nullptr, nullptr, nullptr, G_TYPE_NONE, 3, GTK_TYPE_WIDGET, gtk_page_setup_get_type (), gtk_print_settings_get_type ());
   g_signal_new ("status-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkPrintOperationClass, status_changed), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+
+  /* GTK's properties (Mousepad sets them in g_object_new) */
+  auto RWP = (GParamFlags) (G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+#define OP(o) ((GtkPrintOperation *) (o))
+#define BOOL_PROP(name, field) \
+  gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, FALSE, RWP), \
+              [] (GObject *o, const GValue *v) { P(OP (o))->field = g_value_get_boolean (v); }, \
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, P(OP (o))->field); })
+  BOOL_PROP ("embed-page-setup", embed_page_setup);
+  BOOL_PROP ("support-selection", support_selection);
+  BOOL_PROP ("has-selection", has_selection);
+  BOOL_PROP ("show-progress", show_progress);
+  BOOL_PROP ("allow-async", allow_async);
+  BOOL_PROP ("track-print-status", track_status);
+  BOOL_PROP ("use-full-page", full_page);
+#undef BOOL_PROP
+  gtkqt_prop (klass, g_param_spec_string ("job-name", nullptr, nullptr, "", RWP),
+              [] (GObject *o, const GValue *v) { gtk_print_operation_set_job_name (OP (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, P(OP (o))->job_name); });
+  gtkqt_prop (klass, g_param_spec_string ("export-filename", nullptr, nullptr, nullptr, RWP),
+              [] (GObject *o, const GValue *v) { gtk_print_operation_set_export_filename (OP (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, P(OP (o))->export_filename); });
+  gtkqt_prop (klass, g_param_spec_string ("custom-tab-label", nullptr, nullptr, nullptr, RWP),
+              [] (GObject *o, const GValue *v) { gtk_print_operation_set_custom_tab_label (OP (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, P(OP (o))->custom_tab_label); });
+  gtkqt_prop (klass, g_param_spec_int ("n-pages", nullptr, nullptr, -1, G_MAXINT, -1, RWP),
+              [] (GObject *o, const GValue *v) { P(OP (o))->n_pages = g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, P(OP (o))->n_pages); });
+  gtkqt_prop (klass, g_param_spec_int ("current-page", nullptr, nullptr, -1, G_MAXINT, -1, RWP),
+              [] (GObject *o, const GValue *v) { P(OP (o))->current_page = g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, P(OP (o))->current_page); });
+  gtkqt_prop (klass, g_param_spec_int ("unit", nullptr, nullptr, 0, 3, GTK_UNIT_NONE, RWP),
+              [] (GObject *o, const GValue *v) { P(OP (o))->unit = (GtkUnit) g_value_get_int (v); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, P(OP (o))->unit); });
+  gtkqt_prop (klass, g_param_spec_object ("default-page-setup", nullptr, nullptr, gtk_page_setup_get_type (), RWP),
+              [] (GObject *o, const GValue *v) { gtk_print_operation_set_default_page_setup (OP (o), (GtkPageSetup *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, P(OP (o))->default_setup); });
+  gtkqt_prop (klass, g_param_spec_object ("print-settings", nullptr, nullptr, gtk_print_settings_get_type (), RWP),
+              [] (GObject *o, const GValue *v) { gtk_print_operation_set_print_settings (OP (o), (GtkPrintSettings *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, P(OP (o))->settings); });
+  gtkqt_prop (klass, g_param_spec_int ("status", nullptr, nullptr, 0, GTK_PRINT_STATUS_FINISHED_ABORTED, 0, G_PARAM_READABLE), nullptr,
+              [] (GObject *o, GValue *v) { g_value_set_int (v, P(OP (o))->status); });
+#undef OP
 }
 
 static void set_status (GtkPrintOperation *op, GtkPrintStatus s)
@@ -563,9 +609,10 @@ void gtk_print_operation_set_current_page (GtkPrintOperation *op, gint p) { P(op
 void gtk_print_operation_set_use_full_page (GtkPrintOperation *op, gboolean f) { P(op)->full_page = f; }
 void gtk_print_operation_set_unit (GtkPrintOperation *op, GtkUnit u) { P(op)->unit = u; }
 void gtk_print_operation_set_export_filename (GtkPrintOperation *op, const gchar *f) { g_free (P(op)->export_filename); P(op)->export_filename = g_strdup (f); }
-void gtk_print_operation_set_show_progress (GtkPrintOperation *, gboolean) {}
-void gtk_print_operation_set_allow_async (GtkPrintOperation *, gboolean) {}
-void gtk_print_operation_set_embed_page_setup (GtkPrintOperation *, gboolean) {}
+void gtk_print_operation_set_show_progress (GtkPrintOperation *op, gboolean s) { P(op)->show_progress = s; }
+void gtk_print_operation_set_allow_async (GtkPrintOperation *op, gboolean a) { P(op)->allow_async = a; }
+void gtk_print_operation_set_embed_page_setup (GtkPrintOperation *op, gboolean e) { P(op)->embed_page_setup = e; }
+gboolean gtk_print_operation_get_embed_page_setup (GtkPrintOperation *op) { return P(op)->embed_page_setup; }
 GtkPrintStatus gtk_print_operation_get_status (GtkPrintOperation *op) { return P(op)->status; }
 gboolean gtk_print_operation_is_finished (GtkPrintOperation *op)
 {
@@ -576,9 +623,11 @@ void gtk_print_operation_set_custom_tab_label (GtkPrintOperation *op, const gcha
   g_free (P(op)->custom_tab_label);
   P(op)->custom_tab_label = g_strdup (label);
 }
-void gtk_print_operation_set_track_print_status (GtkPrintOperation *, gboolean) {}
-void gtk_print_operation_set_support_selection (GtkPrintOperation *, gboolean) {}
-void gtk_print_operation_set_has_selection (GtkPrintOperation *, gboolean) {}
+void gtk_print_operation_set_track_print_status (GtkPrintOperation *op, gboolean t) { P(op)->track_status = t; }
+void gtk_print_operation_set_support_selection (GtkPrintOperation *op, gboolean s) { P(op)->support_selection = s; }
+gboolean gtk_print_operation_get_support_selection (GtkPrintOperation *op) { return P(op)->support_selection; }
+void gtk_print_operation_set_has_selection (GtkPrintOperation *op, gboolean s) { P(op)->has_selection = s; }
+gboolean gtk_print_operation_get_has_selection (GtkPrintOperation *op) { return P(op)->has_selection; }
 const gchar *gtk_print_operation_get_status_string (GtkPrintOperation *op)
 {
   switch (P(op)->status) {
@@ -624,6 +673,8 @@ GtkPrintOperationResult gtk_print_operation_run (GtkPrintOperation *op, GtkPrint
   if (action == GTK_PRINT_OPERATION_ACTION_PRINT_DIALOG) {
     QPrintDialog dlg (&printer, pw);
     dlg.setOption (QAbstractPrintDialog::PrintCurrentPage, P(op)->current_page >= 0);
+    dlg.setOption (QAbstractPrintDialog::PrintSelection, P(op)->support_selection);
+    if (P(op)->support_selection && !P(op)->has_selection) dlg.setOption (QAbstractPrintDialog::PrintSelection, false);
     /* the program's own tab ("create-custom-widget"), applied on OK */
     GObject *custom = nullptr;
     g_signal_emit_by_name (op, "create-custom-widget", &custom);
@@ -635,6 +686,7 @@ GtkPrintOperationResult gtk_print_operation_run (GtkPrintOperation *op, GtkPrint
       gtk_widget_show (GTK_WIDGET (custom));
       tab = new QWidget;
       auto *l = new QVBoxLayout (tab);
+      l->setContentsMargins (0, 0, 0, 0);   /* the program's widget has its own borders */
       if (QWidget *cw = gtkqt_qw (GTK_WIDGET (custom))) { l->addWidget (cw); cw->show (); }
       tab->setWindowTitle (QString::fromUtf8 (P(op)->custom_tab_label ? P(op)->custom_tab_label
                                                                      : (g_get_application_name () ? g_get_application_name () : "Application")));
@@ -643,6 +695,12 @@ GtkPrintOperationResult gtk_print_operation_run (GtkPrintOperation *op, GtkPrint
     } else if (custom) {
       g_object_unref (custom);
     }
+    /* GTK's print dialog shows its tabs at once; Qt's hides its option
+     * tabs (and the program's) behind "Options >>" */
+    QTimer::singleShot (0, &dlg, [&dlg] {
+      for (QPushButton *b : dlg.findChildren<QPushButton *> ())
+        if (b->text ().contains (QLatin1String (">>"))) { b->click (); break; }
+    });
     const bool accepted = dlg.exec () == QDialog::Accepted;
     if (tab) {
       if (accepted) g_signal_emit_by_name (op, "custom-widget-apply", P(op)->custom_widget);
@@ -653,6 +711,13 @@ GtkPrintOperationResult gtk_print_operation_run (GtkPrintOperation *op, GtkPrint
       g_signal_emit_by_name (op, "done", (int) GTK_PRINT_OPERATION_RESULT_CANCEL);
       return GTK_PRINT_OPERATION_RESULT_CANCEL;
     }
+    /* the chosen range, where GTK programs read it (begin-print) */
+    static const char *const range_names[] = { "all", "selection", "ranges", "current" };
+    int r = printer.printRange ();   /* AllPages, Selection, PageRange, CurrentPage */
+    gtk_print_settings_set (gtk_print_operation_get_print_settings (op), "print-pages", range_names[qBound (0, r, 3)]);
+    if (r == QPrinter::PageRange)
+      gtk_print_settings_set (gtk_print_operation_get_print_settings (op), "page-ranges",
+                              QStringLiteral ("%1-%2").arg (printer.fromPage () - 1).arg (printer.toPage () - 1).toUtf8 ().constData ());
     ok = render (op, &printer);
   } else if (action == GTK_PRINT_OPERATION_ACTION_PREVIEW) {
     QPrintPreviewDialog dlg (&printer, pw);

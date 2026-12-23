@@ -331,6 +331,8 @@ void gtk_label_set_use_underline (GtkLabel *label, gboolean setting)
   label_refresh (GTK_WIDGET (label));
 }
 
+gboolean gtk_label_get_use_underline (GtkLabel *label) { return label_data (GTK_WIDGET (label))->underline; }
+
 void gtk_label_set_mnemonic_widget (GtkLabel *label, GtkWidget *widget)
 {
   label_data (GTK_WIDGET (label))->mnemonic_widget = widget;
@@ -850,10 +852,12 @@ static void button_update_text (GtkButton *button)
   syncing_button_label = false;
 }
 
+static void button_apply_image (GtkButton *button);
 void gtk_button_set_label (GtkButton *button, const gchar *label)
 {
   g_object_set_data_full (G_OBJECT (button), "gtkqt-label", g_strdup (label), g_free);
   button_update_text (button);
+  button_apply_image (button);
   g_object_notify (G_OBJECT (button), "label");
 }
 
@@ -883,24 +887,38 @@ void gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name)
   }
 }
 
+/* GTK 3 shows an image beside a label only with always-show-image (its
+ * gtk-button-images setting is off); an image alone always shows */
+static void button_apply_image (GtkButton *button)
+{
+  auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (button));
+  auto *image = (GtkWidget *) g_object_get_data (G_OBJECT (button), "gtkqt-image");
+  if (!b || !image) return;
+  const char *label = (const char *) g_object_get_data (G_OBJECT (button), "gtkqt-label");
+  bool show = gtkqt_api != 3 || !label || !*label || g_object_get_data (G_OBJECT (button), "gtkqt-always-show-image");
+  auto *l = gtkqt_q<QLabel> (image);
+  if (show && l && !l->pixmap (Qt::ReturnByValue).isNull ()) {
+    b->setIcon (QIcon (l->pixmap (Qt::ReturnByValue)));
+    b->setIconSize (l->pixmap (Qt::ReturnByValue).size ());
+  } else if (!show) {
+    b->setIcon (QIcon ());
+  }
+}
+
 void gtk_button_set_image (GtkButton *button, GtkWidget *image)
 {
   auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (button));
   if (!b || !image) return;
-  auto *l = gtkqt_q<QLabel> (image);
-  if (l && !l->pixmap (Qt::ReturnByValue).isNull ()) {
-    b->setIcon (QIcon (l->pixmap (Qt::ReturnByValue)));
-    b->setIconSize (l->pixmap (Qt::ReturnByValue).size ());
-  }
   g_object_ref_sink (image);
   g_object_set_data_full (G_OBJECT (button), "gtkqt-image", image, g_object_unref);
   g_object_set_data (G_OBJECT (image), "gtkqt-image-button", button);   /* the button holds the image */
+  button_apply_image (button);
 }
 
-/* Qt buttons always show their icon; kept for the getter */
 void gtk_button_set_always_show_image (GtkButton *button, gboolean always_show)
 {
-  g_object_set_data (G_OBJECT (button), "gtkqt-always-show-image", GINT_TO_POINTER (always_show ? 1 : 0));
+  g_object_set_data (G_OBJECT (button), "gtkqt-always-show-image", always_show ? GINT_TO_POINTER (1) : nullptr);
+  button_apply_image (button);
 }
 gboolean gtk_button_get_always_show_image (GtkButton *button) { return g_object_get_data (G_OBJECT (button), "gtkqt-always-show-image") != nullptr; }
 /* above or below the text: a tool button style; beside it: a push button */
@@ -979,14 +997,22 @@ static void helper_sync (ActionHelper *h)
   const char *a = h->action.constData ();
   if (!g_action_group_has_action (h->g, a)) return;
   gtk_widget_set_sensitive (h->w, g_action_group_get_action_enabled (h->g, a));
-  if (!GTK_IS_TOGGLE_BUTTON (h->w)) return;
+  bool menu_item = GTK_IS_MENU_ITEM (h->w);
+  if (!GTK_IS_TOGGLE_BUTTON (h->w) && !menu_item) return;
   GVariant *st = g_action_group_get_action_state (h->g, a);
   if (!st) return;
   auto *target = (GVariant *) g_object_get_data (G_OBJECT (h->w), "gtkqt-action-target");
   gboolean active;
+  bool is_bool = g_variant_is_of_type (st, G_VARIANT_TYPE_BOOLEAN);
   if (target) active = g_variant_equal (st, target);
-  else active = g_variant_is_of_type (st, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (st);
+  else active = is_bool && g_variant_get_boolean (st);
   g_variant_unref (st);
+  if (menu_item) {
+    /* a check mark for a boolean state, a radio mark for a state compared
+     * with the item's target (GTK's model menu items) */
+    if (target || is_bool) gtkqt_menu_item_show_state (h->w, target != nullptr, active);
+    return;
+  }
   if (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (h->w)) != active)
     gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (h->w), active);
 }
@@ -1022,6 +1048,11 @@ static void helper_bind (GtkWidget *w)
     }
   }
   helper_sync (h);
+}
+
+void gtkqt_action_helper_rebind (GtkWidget *w)
+{
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-action-name")) helper_bind (w);
 }
 
 void gtkqt_action_helper_sync (GtkWidget *w)
@@ -1382,6 +1413,7 @@ static QObject *entry_create (GtkWidget *w)
     if (GTK_IS_ENTRY (ew)) entry_sync_fields (GTK_ENTRY (ew), t);
     g_signal_emit_by_name (ew, "changed");
     g_object_notify (G_OBJECT (ew), "text");
+    if (GTK_IS_ENTRY (ew)) g_object_notify (G_OBJECT (ew), "text-length");
   });
   gtkqt_connect (w, e, &QLineEdit::returnPressed, [] (GtkWidget *ew) { g_signal_emit_by_name (ew, "activate"); });
   auto cursor = [] (GtkWidget *ew) {
@@ -1595,6 +1627,8 @@ static void gtk_entry_class_init (GtkEntryClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("invisible-char-set", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { if (!g_value_get_boolean (v)) gtk_entry_unset_invisible_char (GTK_ENTRY (o)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-invisible-char") != nullptr); });
+  gtkqt_prop (klass, g_param_spec_uint ("text-length", nullptr, nullptr, 0, G_MAXUINT16, 0, G_PARAM_READABLE), nullptr,
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, gtk_entry_get_text_length (GTK_ENTRY (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("visibility", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_visibility (GTK_ENTRY (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("max-length", nullptr, nullptr, 0, 65535, 0, RW),
@@ -1875,6 +1909,7 @@ static QObject *combo_create (GtkWidget *w)
     gtkqt_connect (w, c, QOverload<int>::of (&QComboBox::currentIndexChanged), [] (GtkWidget *cw, int) {
       g_signal_emit_by_name (cw, "changed");
       g_object_notify (G_OBJECT (cw), "active");
+      g_object_notify (G_OBJECT (cw), "active-id");
     });
   return c;
 }
@@ -1926,9 +1961,11 @@ static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
   gtkqt_prop (klass, g_param_spec_int ("entry-text-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_entry_text_column (GTK_COMBO_BOX (o), g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("id-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
-              [] (GObject *o, const GValue *v) { gtk_combo_box_set_id_column (GTK_COMBO_BOX (o), g_value_get_int (v)); }, nullptr);
-  gtkqt_prop (klass, g_param_spec_pointer ("model", nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) { gtk_combo_box_set_model (GTK_COMBO_BOX (o), (GtkTreeModel *) g_value_get_pointer (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_combo_box_set_id_column (GTK_COMBO_BOX (o), g_value_get_int (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_combo_box_get_id_column (GTK_COMBO_BOX (o))); });
+  gtkqt_prop (klass, g_param_spec_object ("model", nullptr, nullptr, gtk_tree_model_get_type (), RW),
+              [] (GObject *o, const GValue *v) { gtk_combo_box_set_model (GTK_COMBO_BOX (o), (GtkTreeModel *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_combo_box_get_model (GTK_COMBO_BOX (o))); });
 }
 
 static void gtk_combo_box_text_init (GtkComboBoxText *) {}
@@ -2030,6 +2067,18 @@ const gchar *gtk_combo_box_get_active_id (GtkComboBox *combo)
     g_free (id);
     return r;
   }
+  /* a program's model: the id column */
+  GtkTreeModel *m = (GtkTreeModel *) g_object_get_data (G_OBJECT (combo), "gtkqt-tree-model");
+  int col = gtk_combo_box_get_id_column (combo);
+  if (m && col >= 0) {
+    GtkTreeIter it;
+    gchar *id = nullptr;
+    if (!gtk_tree_model_iter_nth_child (m, &it, nullptr, c->currentIndex ())) return nullptr;
+    gtk_tree_model_get (m, &it, col, &id, -1);
+    const gchar *r = id ? gtkqt_ret (GTK_WIDGET (combo), gtkqt_str (id)) : nullptr;
+    g_free (id);
+    return r;
+  }
   QVariant v = c->currentData ();
   return v.isValid () ? gtkqt_ret (GTK_WIDGET (combo), v.toString ()) : nullptr;
 }
@@ -2052,7 +2101,20 @@ gboolean gtk_combo_box_set_active_id (GtkComboBox *combo, const gchar *active_id
     c->setCurrentIndex (i);
     return i >= 0 || !active_id;
   }
-  i = active_id ? c->findData (gtkqt_str (active_id)) : -1;
+  GtkTreeModel *m = (GtkTreeModel *) g_object_get_data (G_OBJECT (combo), "gtkqt-tree-model");
+  int col = gtk_combo_box_get_id_column (combo);
+  if (m && col >= 0) {
+    GtkTreeIter it;
+    int n = 0;
+    for (gboolean ok = gtk_tree_model_get_iter_first (m, &it); ok && active_id && i < 0; ok = gtk_tree_model_iter_next (m, &it), n++) {
+      gchar *id = nullptr;
+      gtk_tree_model_get (m, &it, col, &id, -1);
+      if (id && !strcmp (id, active_id)) i = n;
+      g_free (id);
+    }
+  } else {
+    i = active_id ? c->findData (gtkqt_str (active_id)) : -1;
+  }
   c->setCurrentIndex (i);
   return i >= 0 || !active_id;
 }
@@ -2601,15 +2663,51 @@ void gtk_image_clear (GtkImage *image)
 GtkWidget *gtk_picture_new_for_filename (const char *filename) { return gtk_image_new_from_file (filename); }
 }
 
-static QObject *spinner_create (GtkWidget *)
-{
-  auto *p = new QProgressBar;
-  p->setTextVisible (false);
-  p->setRange (0, 1);
-  p->setValue (0);
-  p->setFixedSize (32, 12);
-  return p;
+/* GTK's spinner: a ring of fading dots turning while it spins; when
+ * stopped it draws nothing */
+namespace {
+class GtkQtSpinner : public QWidget {
+public:
+  bool spinning = false;
+  int step = 0;
+  QTimer timer;
+  GtkQtSpinner ()
+  {
+    timer.setInterval (80);
+    QObject::connect (&timer, &QTimer::timeout, this, [this] { step = (step + 1) % 12; update (); });
+  }
+  void set_spinning (bool on)
+  {
+    spinning = on;
+    if (on) timer.start (); else timer.stop ();
+    update ();
+  }
+  QSize sizeHint () const override { return QSize (16, 16); }
+  QSize minimumSizeHint () const override { return QSize (16, 16); }
+protected:
+  void paintEvent (QPaintEvent *) override
+  {
+    if (!spinning) return;
+    QPainter p (this);
+    p.setRenderHint (QPainter::Antialiasing);
+    qreal r = qMin (width (), height ()) / 2.0;
+    p.translate (width () / 2.0, height () / 2.0);
+    QColor c = palette ().color (QPalette::WindowText);
+    for (int i = 0; i < 12; i++) {
+      QColor dot = c;
+      dot.setAlphaF (0.15 + 0.85 * ((i + 12 - step) % 12) / 11.0);
+      p.save ();
+      p.rotate (i * 30.0);
+      p.setPen (Qt::NoPen);
+      p.setBrush (dot);
+      p.drawEllipse (QPointF (0, -r * 0.7), r * 0.14, r * 0.14);
+      p.restore ();
+    }
+  }
+};
 }
+
+static QObject *spinner_create (GtkWidget *) { return new GtkQtSpinner; }
 
 G_DEFINE_TYPE (GtkSpinner, gtk_spinner, GTK_TYPE_WIDGET)
 static void gtk_spinner_init (GtkSpinner *) {}
@@ -2617,16 +2715,23 @@ static void gtk_spinner_class_init (GtkSpinnerClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), spinner_create);
   gtkqt_prop (klass, g_param_spec_boolean ("spinning", nullptr, nullptr, FALSE, RW),
-              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_spinner_get_spinning (GTK_SPINNER (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("active", nullptr, nullptr, FALSE, RW),
-              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_spinner_set_spinning (GTK_SPINNER (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_spinner_get_spinning (GTK_SPINNER (o))); });
 }
 
 extern "C" {
 GtkWidget *gtk_spinner_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_SPINNER, nullptr); }
 void gtk_spinner_set_spinning (GtkSpinner *spinner, gboolean spinning)
 {
-  if (auto *p = gtkqt_q<QProgressBar> (GTK_WIDGET (spinner))) { p->setRange (0, spinning ? 0 : 1); p->setValue (0); }
+  if (auto *sp = dynamic_cast<GtkQtSpinner *> (gtkqt_qw (GTK_WIDGET (spinner)))) sp->set_spinning (spinning);
+}
+gboolean gtk_spinner_get_spinning (GtkSpinner *spinner)
+{
+  auto *sp = dynamic_cast<GtkQtSpinner *> (gtkqt_qw (GTK_WIDGET (spinner)));
+  return sp && sp->spinning;
 }
 void gtk_spinner_start (GtkSpinner *spinner) { gtk_spinner_set_spinning (spinner, TRUE); }
 void gtk_spinner_stop (GtkSpinner *spinner) { gtk_spinner_set_spinning (spinner, FALSE); }

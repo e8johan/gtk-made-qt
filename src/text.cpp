@@ -134,6 +134,11 @@ static bool tag_get_flag (GtkTextTag *t, const char *flag)
   for (int p : flag_properties (flag)) if (tag_fmt (t).hasProperty (p)) return true;
   return false;
 }
+static GdkRGBA tag_rgba (const QBrush &b)
+{
+  QColor c = b.color ();
+  return GdkRGBA { c.redF (), c.greenF (), c.blueF (), c.alphaF () };
+}
 #define TAG_SET(body) [] (GObject *o, const GValue *v) { QTextCharFormat &f = tag_fmt ((GtkTextTag *) o); body; tag_changed ((GtkTextTag *) o, true); }
 
 static void gtk_text_tag_class_init (GtkTextTagClass *klass)
@@ -150,18 +155,27 @@ static void gtk_text_tag_class_init (GtkTextTagClass *klass)
               TAG_SET (f.setForeground (QColor (gtkqt_str (g_value_get_string (v))))), nullptr);
   gtkqt_prop (klass, g_param_spec_string ("background", nullptr, nullptr, nullptr, G_PARAM_WRITABLE),
               TAG_SET (f.setBackground (QColor (gtkqt_str (g_value_get_string (v))))), nullptr);
-  gtkqt_prop (klass, g_param_spec_boxed ("foreground-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_WRITABLE),
-              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setForeground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))), nullptr);
-  gtkqt_prop (klass, g_param_spec_boxed ("background-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_WRITABLE),
-              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setBackground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))), nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("weight", nullptr, nullptr, 0, 1000, 400, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontWeight (g_value_get_int (v) >= 600 ? QFont::Bold : QFont::Normal)), nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("style", nullptr, nullptr, 0, 2, 0, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontItalic (g_value_get_int (v) != 0)), nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("underline", nullptr, nullptr, 0, 4, 0, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontUnderline (g_value_get_int (v) != 0)), nullptr);
-  gtkqt_prop (klass, g_param_spec_boolean ("strikethrough", nullptr, nullptr, FALSE, G_PARAM_WRITABLE),
-              TAG_SET (f.setFontStrikeOut (g_value_get_boolean (v))), nullptr);
+  gtkqt_prop (klass, g_param_spec_boxed ("foreground-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_READWRITE),
+              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setForeground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))),
+              [] (GObject *o, GValue *v) { const auto &f = tag_fmt ((GtkTextTag *) o);
+                                           if (f.hasProperty (QTextFormat::ForegroundBrush)) { GdkRGBA c = tag_rgba (f.foreground ()); g_value_set_boxed (v, &c); } });
+  gtkqt_prop (klass, g_param_spec_boxed ("background-rgba", nullptr, nullptr, GDK_TYPE_RGBA, G_PARAM_READWRITE),
+              TAG_SET (if (auto *c = (GdkRGBA *) g_value_get_boxed (v)) f.setBackground (QColor::fromRgbF (c->red, c->green, c->blue, c->alpha))),
+              [] (GObject *o, GValue *v) { const auto &f = tag_fmt ((GtkTextTag *) o);
+                                           if (f.hasProperty (QTextFormat::BackgroundBrush)) { GdkRGBA c = tag_rgba (f.background ()); g_value_set_boxed (v, &c); } });
+  gtkqt_prop (klass, g_param_spec_int ("weight", nullptr, nullptr, 0, 1000, 400, G_PARAM_READWRITE),
+              TAG_SET (f.setFontWeight (g_value_get_int (v) >= 600 ? QFont::Bold : QFont::Normal)),
+              [] (GObject *o, GValue *v) { const auto &f = tag_fmt ((GtkTextTag *) o);
+                                           g_value_set_int (v, f.hasProperty (QTextFormat::FontWeight) && f.fontWeight () >= QFont::DemiBold ? 700 : 400); });
+  gtkqt_prop (klass, g_param_spec_int ("style", nullptr, nullptr, 0, 2, 0, G_PARAM_READWRITE),
+              TAG_SET (f.setFontItalic (g_value_get_int (v) != 0)),
+              [] (GObject *o, GValue *v) { g_value_set_int (v, tag_fmt ((GtkTextTag *) o).fontItalic () ? 2 : 0); });
+  gtkqt_prop (klass, g_param_spec_int ("underline", nullptr, nullptr, 0, 4, 0, G_PARAM_READWRITE),
+              TAG_SET (f.setFontUnderline (g_value_get_int (v) != 0)),
+              [] (GObject *o, GValue *v) { g_value_set_int (v, tag_fmt ((GtkTextTag *) o).fontUnderline () ? 1 : 0); });
+  gtkqt_prop (klass, g_param_spec_boolean ("strikethrough", nullptr, nullptr, FALSE, G_PARAM_READWRITE),
+              TAG_SET (f.setFontStrikeOut (g_value_get_boolean (v))),
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, tag_fmt ((GtkTextTag *) o).fontStrikeOut ()); });
   gtkqt_prop (klass, g_param_spec_double ("size-points", nullptr, nullptr, 0, G_MAXDOUBLE, 0, G_PARAM_WRITABLE),
               TAG_SET (f.setFontPointSize (g_value_get_double (v))), nullptr);
   gtkqt_prop (klass, g_param_spec_double ("scale", nullptr, nullptr, 0, G_MAXDOUBLE, 1, G_PARAM_WRITABLE),
@@ -428,8 +442,8 @@ static void real_insert_text (GtkTextBuffer *b, GtkTextIter *iter, const gchar *
 static void real_delete_range (GtkTextBuffer *b, GtkTextIter *start, GtkTextIter *end);
 static void real_apply_tag (GtkTextBuffer *b, GtkTextTag *tag, const GtkTextIter *start, const GtkTextIter *end);
 static void real_remove_tag (GtkTextBuffer *b, GtkTextTag *tag, const GtkTextIter *start, const GtkTextIter *end);
-static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pixbuf);
-static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, gpointer anchor);
+static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, GdkPixbuf *pixbuf);
+static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, GtkTextChildAnchor *anchor);
 }
 
 static void buffer_take_table_tags (GtkTextBuffer *b, GtkTextTagTable *table);
@@ -1709,26 +1723,48 @@ protected:
     if (source && source->hasText () && view ()) commit (source->text ());
   }
 
+  /* GTK's popup: a GtkMenu with the standard items, attached to the view;
+   * programs add to it or replace its items in populate-popup (and when
+   * it shows), so it is a real GtkMenu kept until the next popup */
   void contextMenuEvent (QContextMenuEvent *e) override
   {
     GtkTextView *v = view ();
     if (!v) return;
     GtkTextBuffer *b = view_buffer (v);
     bool sel = gtk_text_buffer_get_has_selection (b), ro = isReadOnly ();
-    QMenu menu (this);
-    QPointer<GtkQtTextEdit> self (this);
-    GtkWidget *gwid = gw;
-    g_object_ref (gwid);
-    menu.addAction (QIcon::fromTheme ("edit-cut"), QStringLiteral ("Cu&t"), [gwid] { g_signal_emit_by_name (gwid, "cut-clipboard"); })->setEnabled (sel && !ro);
-    menu.addAction (QIcon::fromTheme ("edit-copy"), QStringLiteral ("&Copy"), [gwid] { g_signal_emit_by_name (gwid, "copy-clipboard"); })->setEnabled (sel);
-    menu.addAction (QIcon::fromTheme ("edit-paste"), QStringLiteral ("&Paste"), [gwid] { g_signal_emit_by_name (gwid, "paste-clipboard"); })
-        ->setEnabled (!ro && QGuiApplication::clipboard ()->mimeData () && QGuiApplication::clipboard ()->mimeData ()->hasText ());
-    menu.addAction (QIcon::fromTheme ("edit-delete"), QStringLiteral ("&Delete"), [self] { if (self) self->delete_from_cursor (true, false); })
-        ->setEnabled (sel && !ro);
-    menu.addSeparator ();
-    menu.addAction (QIcon::fromTheme ("edit-select-all"), QStringLiteral ("Select &All"), [self] { if (self) self->selectAll (); });
-    menu.exec (e->globalPos ());
-    g_object_unref (gwid);
+    GtkWidget *menu = gtk_menu_new ();
+    g_object_ref_sink (menu);
+    gtk_menu_attach_to_widget (GTK_MENU (menu), gw, nullptr);
+    auto add = [&] (const char *label, const char *signal, bool sensitive) {
+      GtkWidget *item = gtk_menu_item_new_with_mnemonic (label);
+      gtk_widget_set_sensitive (item, sensitive);
+      g_object_set_data_full (G_OBJECT (item), "gtkqt-view-signal", g_strdup (signal), g_free);
+      g_signal_connect (item, "activate", G_CALLBACK (+[] (GtkWidget *it, GtkWidget *view) {
+        const char *sig = (const char *) g_object_get_data (G_OBJECT (it), "gtkqt-view-signal");
+        GtkTextBuffer *buf = view_buffer (GTK_TEXT_VIEW (view));
+        if (!strcmp (sig, "delete")) gtk_text_buffer_delete_selection (buf, TRUE, gtk_text_view_get_editable (GTK_TEXT_VIEW (view)));
+        else if (!strcmp (sig, "select-all")) g_signal_emit_by_name (view, "select-all", TRUE);
+        else g_signal_emit_by_name (view, sig);
+      }), gw);
+      gtk_widget_show (item);
+      gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+    };
+    const QMimeData *clip = QGuiApplication::clipboard ()->mimeData ();
+    add ("Cu_t", "cut-clipboard", sel && !ro);
+    add ("_Copy", "copy-clipboard", sel);
+    add ("_Paste", "paste-clipboard", !ro && clip && clip->hasText ());
+    add ("_Delete", "delete", sel && !ro);
+    GtkWidget *sep = gtk_separator_menu_item_new ();
+    gtk_widget_show (sep);
+    gtk_menu_shell_append (GTK_MENU_SHELL (menu), sep);
+    add ("Select _All", "select-all", gtk_text_buffer_get_char_count (b) > 0);
+    g_signal_emit_by_name (gw, "populate-popup", menu);
+    /* the previous popup goes now; this one stays while it may be open */
+    g_object_set_data_full (G_OBJECT (gw), "gtkqt-popup-menu", menu, [] (gpointer m) {
+      gtk_widget_destroy (GTK_WIDGET (m));
+      g_object_unref (m);
+    });
+    if (auto *qm = gtkqt_q<QMenu> (menu)) qm->popup (e->globalPos ());
   }
 
   void resizeEvent (QResizeEvent *e) override
@@ -1862,7 +1898,7 @@ static void view_paste (GtkTextView *v)
 }
 
 /* "move-cursor": the keyboard's motions, which key bindings emit */
-static void view_move_cursor (GtkTextView *v, gint step, gint count, gboolean extend)
+static void view_move_cursor (GtkTextView *v, GtkMovementStep step, gint count, gboolean extend)
 {
   auto *e = text_edit (v);
   if (!e || !count) return;
@@ -2017,6 +2053,16 @@ static void view_delete_from_cursor (GtkTextView *v, GtkDeleteType type, gint co
 static void text_view_place (GtkContainer *c, GtkWidget *child);
 static void text_view_unplace (GtkContainer *c, GtkWidget *child);
 
+/* "select-all": the whole buffer, or none (the selection collapses at the cursor) */
+static void view_select_all (GtkTextView *v, gboolean select)
+{
+  GtkTextBuffer *b = view_buffer (v);
+  GtkTextIter start, end;
+  gtk_text_buffer_get_bounds (b, &start, &end);
+  if (!select) { gtk_text_buffer_get_iter_at_mark (b, &start, gtk_text_buffer_get_insert (b)); end = start; }
+  gtk_text_buffer_select_range (b, &start, &end);
+}
+
 static void gtk_text_view_class_init (GtkTextViewClass *klass)
 {
   G_OBJECT_CLASS (klass)->constructed = text_view_constructed;
@@ -2032,7 +2078,7 @@ static void gtk_text_view_class_init (GtkTextViewClass *klass)
   g_signal_new ("backspace", t, action, G_STRUCT_OFFSET (GtkTextViewClass, backspace), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("insert-at-cursor", t, action, G_STRUCT_OFFSET (GtkTextViewClass, insert_at_cursor), nullptr, nullptr, nullptr,
                 G_TYPE_NONE, 1, G_TYPE_STRING);
-  g_signal_new ("select-all", t, action, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
+  g_signal_new_class_handler ("select-all", t, action, G_CALLBACK (view_select_all), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
   g_signal_new ("set-anchor", t, action, G_STRUCT_OFFSET (GtkTextViewClass, set_anchor), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("move-cursor", t, action, G_STRUCT_OFFSET (GtkTextViewClass, move_cursor), nullptr, nullptr, nullptr,
                 G_TYPE_NONE, 3, GTK_TYPE_MOVEMENT_STEP, G_TYPE_INT, G_TYPE_BOOLEAN);
@@ -2990,7 +3036,7 @@ static int anchor_offset (GtkTextChildAnchor *a)
 
 extern "C" {
 
-static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pixbuf)
+static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, GdkPixbuf *pixbuf)
 {
   if (!GDK_IS_PIXBUF (pixbuf)) return;
   QString name = QStringLiteral ("gtkqt-pixbuf:%1").arg ((quintptr) pixbuf, 0, 16);
@@ -3011,7 +3057,7 @@ static void real_insert_pixbuf (GtkTextBuffer *b, GtkTextIter *iter, gpointer pi
   iter_init (iter, b, pos + 1);
 }
 
-static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, gpointer anchor)
+static void real_insert_child_anchor (GtkTextBuffer *b, GtkTextIter *iter, GtkTextChildAnchor *anchor)
 {
   auto *a = (GtkTextChildAnchor *) anchor;
   if (ad (a)->buffer) return;

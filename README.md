@@ -146,6 +146,20 @@ display and global hotkey plugins, which talk to the X server directly.
 ![Audacious on GTK made Qt: settings](docs/screenshots/audacious-prefs-qt.png)
 ![Audacious on GTK made Qt: equalizer](docs/screenshots/audacious-equalizer-qt.png)
 
+[Mousepad 0.5.10](https://docs.xfce.org/apps/mousepad/start), the Xfce
+text editor, with [GtkSourceView 4.8.4](https://wiki.gnome.org/Projects/GtkSourceView)
+built on GTK made Qt as well: GtkSourceView subclasses GtkTextView,
+GtkTextBuffer, its marks and tags, draws its own gutter, current line and
+margin through the text view's drawing hooks and highlights with stacked
+tags. Mousepad builds its menus from GMenuModel (Open Recent and the
+documents list change while it runs), keeps its settings in GSettings
+bound to dialog widgets through GtkBuilder, and detaches tabs into new
+windows by dragging. Both unmodified.
+
+| Mousepad, real GTK 3 | Mousepad on GTK made Qt |
+| --- | --- |
+| ![Mousepad on GTK 3](docs/screenshots/mousepad-gtk3.png) | ![Mousepad on Qt](docs/screenshots/mousepad-qt.png) |
+
 ## Quick start
 
 ```bash
@@ -228,7 +242,7 @@ cairo, Pango, CMake. GLib, cairo and Pango are plain C libraries, not GTK.
 
 Tests: `tests/` (run at all API levels) and every example, headless, via
 ctest. Real programs: Leafpad, Asunder, Galculator, Sylpheed and Xournal (GTK 2),
-Transmission (GTK 3),
+Transmission, Mousepad (with GtkSourceView) and Audacious (GTK 3),
 XMMS 1.2.11 and the GTK 1.2 tutorial programs;
 [docs/testing.md](docs/testing.md) explains the comparisons with real GTK.
 

@@ -104,8 +104,8 @@ struct _GtkTextBuffer { GObject parent_instance; gpointer priv; };
 struct _GtkTextBufferClass {
   GObjectClass parent_class;
   void (*insert_text) (GtkTextBuffer *buffer, GtkTextIter *pos, const gchar *text, gint length);
-  void (*insert_pixbuf) (GtkTextBuffer *buffer, GtkTextIter *pos, gpointer pixbuf);
-  void (*insert_child_anchor) (GtkTextBuffer *buffer, GtkTextIter *pos, gpointer anchor);
+  void (*insert_pixbuf) (GtkTextBuffer *buffer, GtkTextIter *pos, GdkPixbuf *pixbuf);
+  void (*insert_child_anchor) (GtkTextBuffer *buffer, GtkTextIter *pos, GtkTextChildAnchor *anchor);
   void (*delete_range) (GtkTextBuffer *buffer, GtkTextIter *start, GtkTextIter *end);
   void (*changed) (GtkTextBuffer *buffer);
   void (*modified_changed) (GtkTextBuffer *buffer);
@@ -309,7 +309,7 @@ typedef struct _GtkTextViewClass {
   GtkContainerClass parent_class;
   void (*set_scroll_adjustments) (GtkTextView *text_view, GtkAdjustment *hadjustment, GtkAdjustment *vadjustment);
   void (*populate_popup) (GtkTextView *text_view, GtkWidget *menu);
-  void (*move_cursor) (GtkTextView *text_view, gint step, gint count, gboolean extend_selection);
+  void (*move_cursor) (GtkTextView *text_view, GtkMovementStep step, gint count, gboolean extend_selection);
   void (*page_horizontally) (GtkTextView *text_view, gint count, gboolean extend_selection);
   void (*set_anchor) (GtkTextView *text_view);
   void (*insert_at_cursor) (GtkTextView *text_view, const gchar *str);
