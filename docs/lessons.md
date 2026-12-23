@@ -291,3 +291,8 @@ Things that cost time once; check here before debugging something similar.
   GTK tab label first.
 - A script `key` that opens a modal dialog (gtk_dialog_run) would stall
   the script: the rest is queued before the key is sent.
+- Two source files each with a `struct GroupData` (one for action groups,
+  one for tool item groups) is an ODR violation the linker does not report:
+  the inline destructors are merged and one file's objects are destroyed
+  with the other's layout (a crash far away, in gtk_action_group_add_action).
+  Give per-file structs distinct names or put them in an anonymous namespace.

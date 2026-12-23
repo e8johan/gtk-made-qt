@@ -379,7 +379,7 @@ public:
   }
 };
 
-struct GroupData {
+struct ToolGroupData {
   QString label;
   GtkWidget *label_widget = nullptr;
   bool collapsed = false, label_set = false;
@@ -387,24 +387,24 @@ struct GroupData {
   GtkReliefStyle relief = GTK_RELIEF_NORMAL;
   QPointer<QToolButton> header;
   QPointer<QWidget> body;
-  ~GroupData () { if (label_widget) g_object_unref (label_widget); }
+  ~ToolGroupData () { if (label_widget) g_object_unref (label_widget); }
 };
-static GroupData *grd (GtkToolItemGroup *g)
+static ToolGroupData *grd (GtkToolItemGroup *g)
 {
-  auto *d = static_cast<GroupData *> (g_object_get_data (G_OBJECT (g), "gtkqt-group"));
+  auto *d = static_cast<ToolGroupData *> (g_object_get_data (G_OBJECT (g), "gtkqt-group"));
   if (!d) {
-    d = new GroupData;
-    g_object_set_data_full (G_OBJECT (g), "gtkqt-group", d, [] (gpointer p) { delete static_cast<GroupData *> (p); });
+    d = new ToolGroupData;
+    g_object_set_data_full (G_OBJECT (g), "gtkqt-group", d, [] (gpointer p) { delete static_cast<ToolGroupData *> (p); });
   }
   return d;
 }
-struct PaletteData { GtkIconSize icon_size = GTK_ICON_SIZE_SMALL_TOOLBAR; GtkToolbarStyle style = GTK_TOOLBAR_ICONS; };
-static PaletteData *pd (GtkToolPalette *p)
+struct ToolPaletteData { GtkIconSize icon_size = GTK_ICON_SIZE_SMALL_TOOLBAR; GtkToolbarStyle style = GTK_TOOLBAR_ICONS; };
+static ToolPaletteData *pd (GtkToolPalette *p)
 {
-  auto *d = static_cast<PaletteData *> (g_object_get_data (G_OBJECT (p), "gtkqt-palette"));
+  auto *d = static_cast<ToolPaletteData *> (g_object_get_data (G_OBJECT (p), "gtkqt-palette"));
   if (!d) {
-    d = new PaletteData;
-    g_object_set_data_full (G_OBJECT (p), "gtkqt-palette", d, [] (gpointer x) { delete static_cast<PaletteData *> (x); });
+    d = new ToolPaletteData;
+    g_object_set_data_full (G_OBJECT (p), "gtkqt-palette", d, [] (gpointer x) { delete static_cast<ToolPaletteData *> (x); });
   }
   return d;
 }
@@ -431,7 +431,7 @@ static void group_style_item (GtkToolItemGroup *g, GtkWidget *item)
 }
 static void group_update_header (GtkToolItemGroup *g)
 {
-  GroupData *d = grd (g);
+  ToolGroupData *d = grd (g);
   if (!d->header) return;
   d->header->setArrowType (d->collapsed ? Qt::RightArrow : Qt::DownArrow);
   d->header->setAutoRaise (d->relief == GTK_RELIEF_NONE);
@@ -446,7 +446,7 @@ static void group_update_header (GtkToolItemGroup *g)
 static QObject *group_create (GtkWidget *w)
 {
   auto *g = GTK_TOOL_ITEM_GROUP (w);
-  GroupData *d = grd (g);
+  ToolGroupData *d = grd (g);
   auto *q = new QWidget;
   auto *v = new QVBoxLayout (q);
   v->setContentsMargins (0, 0, 0, 0);
@@ -468,7 +468,7 @@ static QObject *group_create (GtkWidget *w)
 }
 static void group_place (GtkContainer *c, GtkWidget *child)
 {
-  GroupData *d = grd (GTK_TOOL_ITEM_GROUP (c));
+  ToolGroupData *d = grd (GTK_TOOL_ITEM_GROUP (c));
   QWidget *cw = gtkqt_qw (child);
   if (!cw || !d->body) return;
   cw->setParent (d->body);
@@ -481,7 +481,7 @@ static void group_place (GtkContainer *c, GtkWidget *child)
 }
 static void group_unplace (GtkContainer *c, GtkWidget *child)
 {
-  GroupData *d = grd (GTK_TOOL_ITEM_GROUP (c));
+  ToolGroupData *d = grd (GTK_TOOL_ITEM_GROUP (c));
   QWidget *cw = gtkqt_qw (child);
   if (!cw || !d->body) return;
   d->body->layout ()->removeWidget (cw);
@@ -491,7 +491,7 @@ static void group_unplace (GtkContainer *c, GtkWidget *child)
 /* the items in the children's order */
 static void group_reorder (GtkToolItemGroup *g)
 {
-  GroupData *d = grd (g);
+  ToolGroupData *d = grd (g);
   if (!d->body) return;
   auto *l = static_cast<GtkQtWrapLayout *> (d->body->layout ());
   QList<QLayoutItem *> sorted;
@@ -580,7 +580,7 @@ GtkWidget *gtk_tool_item_group_new (const gchar *label)
 }
 void gtk_tool_item_group_set_label (GtkToolItemGroup *g, const gchar *label)
 {
-  GroupData *d = grd (g);
+  ToolGroupData *d = grd (g);
   d->label = QString::fromUtf8 (label ? label : "");
   d->label_set = true;
   if (d->label_widget) { g_object_unref (d->label_widget); d->label_widget = nullptr; }
@@ -589,13 +589,13 @@ void gtk_tool_item_group_set_label (GtkToolItemGroup *g, const gchar *label)
 }
 const gchar *gtk_tool_item_group_get_label (GtkToolItemGroup *g)
 {
-  GroupData *d = grd (g);
+  ToolGroupData *d = grd (g);
   if (d->label_widget && GTK_IS_LABEL (d->label_widget)) return gtk_label_get_label (GTK_LABEL (d->label_widget));
   return nullptr;
 }
 void gtk_tool_item_group_set_label_widget (GtkToolItemGroup *g, GtkWidget *label_widget)
 {
-  GroupData *d = grd (g);
+  ToolGroupData *d = grd (g);
   if (label_widget) g_object_ref_sink (label_widget);
   if (d->label_widget) g_object_unref (d->label_widget);
   d->label_widget = label_widget;
@@ -606,7 +606,7 @@ void gtk_tool_item_group_set_label_widget (GtkToolItemGroup *g, GtkWidget *label
 GtkWidget *gtk_tool_item_group_get_label_widget (GtkToolItemGroup *g) { return grd (g)->label_widget; }
 void gtk_tool_item_group_set_collapsed (GtkToolItemGroup *g, gboolean collapsed)
 {
-  GroupData *d = grd (g);
+  ToolGroupData *d = grd (g);
   if (d->collapsed == !!collapsed) return;
   d->collapsed = collapsed;
   group_update_header (g);
