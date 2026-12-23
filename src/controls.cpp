@@ -118,14 +118,31 @@ struct LabelData {
   GtkWidget *mnemonic_widget = nullptr;
   PangoAttrList *attrs = nullptr;     /* gtk_label_set_attributes */
   PangoWrapMode wrap_mode = PANGO_WRAP_WORD;
-  ~LabelData () { if (attrs) pango_attr_list_unref (attrs); }
+  GtkWidget *self = nullptr;
+  ~LabelData ();
 };
+
+/* the mnemonic widget is held weakly, as in GTK: when it goes, the label
+ * forgets it; when the label goes, it leaves the widget's mnemonic labels */
+static void label_mnemonic_widget_gone (gpointer label, GObject *)
+{
+  if (auto *d = static_cast<LabelData *> (g_object_get_data (G_OBJECT (label), "gtkqt-label"))) d->mnemonic_widget = nullptr;
+}
+LabelData::~LabelData ()
+{
+  if (attrs) pango_attr_list_unref (attrs);
+  if (mnemonic_widget) {
+    g_object_weak_unref (G_OBJECT (mnemonic_widget), label_mnemonic_widget_gone, self);
+    gtk_widget_remove_mnemonic_label (mnemonic_widget, self);
+  }
+}
 
 static LabelData *label_data (GtkWidget *w)
 {
   auto *d = static_cast<LabelData *> (g_object_get_data (G_OBJECT (w), "gtkqt-label"));
   if (!d) {
     d = new LabelData;
+    d->self = w;
     g_object_set_data_full (G_OBJECT (w), "gtkqt-label", d, [] (gpointer p) { delete static_cast<LabelData *> (p); });
   }
   return d;
@@ -337,9 +354,15 @@ void gtk_label_set_mnemonic_widget (GtkLabel *label, GtkWidget *widget)
 {
   LabelData *d = label_data (GTK_WIDGET (label));
   if (d->mnemonic_widget == widget) return;
-  if (d->mnemonic_widget) gtk_widget_remove_mnemonic_label (d->mnemonic_widget, GTK_WIDGET (label));
+  if (d->mnemonic_widget) {
+    g_object_weak_unref (G_OBJECT (d->mnemonic_widget), label_mnemonic_widget_gone, label);
+    gtk_widget_remove_mnemonic_label (d->mnemonic_widget, GTK_WIDGET (label));
+  }
   d->mnemonic_widget = widget;
-  if (widget) gtk_widget_add_mnemonic_label (widget, GTK_WIDGET (label));
+  if (widget) {
+    g_object_weak_ref (G_OBJECT (widget), label_mnemonic_widget_gone, label);
+    gtk_widget_add_mnemonic_label (widget, GTK_WIDGET (label));
+  }
   label_refresh (GTK_WIDGET (label));
 }
 

@@ -58,6 +58,7 @@ typedef GtkWidget GtkNative;
 #if GTKQT_API_VERSION <= 2
 void gtkqt_window_shape_combine_gdkregion (GdkWindow *window, const GdkRegion *region, gint offset_x, gint offset_y);
 #define gdk_window_shape_combine_region gtkqt_window_shape_combine_gdkregion
+#define gdk_window_invalidate_region gtkqt_window_invalidate_gdkregion
 #endif
 
 #if GTKQT_API_VERSION <= 2

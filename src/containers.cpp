@@ -2911,15 +2911,46 @@ static void gtk_expander_class_init (GtkExpanderClass *klass)
               [] (GObject *o, const GValue *v) { gtk_expander_set_expanded (GTK_EXPANDER (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_expander_get_expanded (GTK_EXPANDER (o))); });
   gtkqt_prop (klass, g_param_spec_string ("label", nullptr, nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) { if (auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (o))) b->setText (gtkqt_mnemonic (g_value_get_string (v))); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_expander_set_label (GTK_EXPANDER (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_expander_get_label (GTK_EXPANDER (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("use-markup", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_expander_set_use_markup (GTK_EXPANDER (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_expander_get_use_markup (GTK_EXPANDER (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("use-underline", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_expander_set_use_underline (GTK_EXPANDER (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_expander_get_use_underline (GTK_EXPANDER (o))); });
+}
+
+/* the label text: on the arrow button as plain text, or with use-markup in
+ * a GtkLabel of the expander's own as its label widget (as GTK does) */
+static void expander_apply_label (GtkExpander *e)
+{
+  GObject *o = G_OBJECT (e);
+  const char *text = (const char *) g_object_get_data (o, "gtkqt-label-text");
+  bool markup = g_object_get_data (o, "gtkqt-use-markup"), underline = g_object_get_data (o, "gtkqt-use-underline");
+  auto *lw = gtk_expander_get_label_widget (e);
+  bool internal = lw && g_object_get_data (G_OBJECT (lw), "gtkqt-expander-label");
+  if (markup && text) {
+    if (!internal) {
+      lw = gtk_label_new (nullptr);
+      g_object_set_data (G_OBJECT (lw), "gtkqt-expander-label", GINT_TO_POINTER (1));
+      gtk_widget_show (lw);
+      gtk_expander_set_label_widget (e, lw);
+    }
+    if (underline) gtk_label_set_markup_with_mnemonic (GTK_LABEL (lw), text);
+    else gtk_label_set_markup (GTK_LABEL (lw), text);
+    if (auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e))) b->setText (QString ());
+    return;
+  }
+  if (internal) gtk_expander_set_label_widget (e, nullptr);
+  if (auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e)))
+    b->setText (underline ? gtkqt_mnemonic (text) : gtkqt_str (text).replace (QLatin1Char ('&'), QLatin1String ("&&")));
 }
 
 extern "C" {
 GtkWidget *gtk_expander_new (const gchar *label)
 {
-  GtkWidget *w = (GtkWidget *) g_object_new (GTK_TYPE_EXPANDER, nullptr);
-  if (auto *b = gtkqt_inner<QToolButton> (w)) b->setText (gtkqt_str (label));
-  return w;
+  return (GtkWidget *) g_object_new (GTK_TYPE_EXPANDER, "label", label, nullptr);
 }
 void gtk_expander_set_expanded (GtkExpander *e, gboolean expanded)
 {
@@ -2932,22 +2963,34 @@ gboolean gtk_expander_get_expanded (GtkExpander *e)
 }
 GtkWidget *gtk_expander_new_with_mnemonic (const gchar *label)
 {
-  GtkWidget *w = (GtkWidget *) g_object_new (GTK_TYPE_EXPANDER, nullptr);
-  if (auto *b = gtkqt_inner<QToolButton> (w)) b->setText (gtkqt_mnemonic (label));
-  return w;
+  return (GtkWidget *) g_object_new (GTK_TYPE_EXPANDER, "use-underline", TRUE, "label", label, nullptr);
 }
 
 void gtk_expander_set_label (GtkExpander *e, const gchar *label)
 {
-  gtk_expander_set_label_widget (e, nullptr);
-  if (auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e))) b->setText (gtkqt_mnemonic (label));
+  auto *lw = gtk_expander_get_label_widget (e);
+  if (lw && !g_object_get_data (G_OBJECT (lw), "gtkqt-expander-label")) gtk_expander_set_label_widget (e, nullptr);
+  g_object_set_data_full (G_OBJECT (e), "gtkqt-label-text", g_strdup (label), g_free);
+  expander_apply_label (e);
 }
 
 const gchar *gtk_expander_get_label (GtkExpander *e)
 {
-  auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e));
-  return gtkqt_ret (GTK_WIDGET (e), b ? b->text ().remove (QLatin1Char ('&')) : QString ());
+  return (const gchar *) g_object_get_data (G_OBJECT (e), "gtkqt-label-text");
 }
+
+void gtk_expander_set_use_markup (GtkExpander *e, gboolean use_markup)
+{
+  g_object_set_data (G_OBJECT (e), "gtkqt-use-markup", GINT_TO_POINTER (use_markup ? 1 : 0));
+  expander_apply_label (e);
+}
+gboolean gtk_expander_get_use_markup (GtkExpander *e) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (e), "gtkqt-use-markup")); }
+void gtk_expander_set_use_underline (GtkExpander *e, gboolean use_underline)
+{
+  g_object_set_data (G_OBJECT (e), "gtkqt-use-underline", GINT_TO_POINTER (use_underline ? 1 : 0));
+  expander_apply_label (e);
+}
+gboolean gtk_expander_get_use_underline (GtkExpander *e) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (e), "gtkqt-use-underline")); }
 
 /* the label widget goes beside the arrow; it is the expander's child in
  * GTK's sense (parent set), not the bin's child */

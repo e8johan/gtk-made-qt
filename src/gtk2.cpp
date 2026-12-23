@@ -5196,11 +5196,22 @@ void gdk_cairo_region (cairo_t *cr, const GdkRegion *region)
   for (const QRect &r : region->r) cairo_rectangle (cr, r.x (), r.y (), r.width (), r.height ());
 }
 
-void gdk_window_invalidate_region (GdkWindow *window, const GdkRegion *region, gboolean children)
+/* GTK 2 invalidates a GdkRegion, GTK 3 a cairo region */
+void gtkqt_window_invalidate_gdkregion (GdkWindow *window, const GdkRegion *region, gboolean children)
 {
   if (!window || !region) return;
   for (const QRect &r : region->r) {
     GdkRectangle g = grect (r);
+    gdk_window_invalidate_rect (window, &g, children);
+  }
+}
+void gdk_window_invalidate_region (GdkWindow *window, const cairo_region_t *region, gboolean children)
+{
+  if (!window || !region) return;
+  for (int i = 0, n = cairo_region_num_rectangles (region); i < n; i++) {
+    cairo_rectangle_int_t c;
+    cairo_region_get_rectangle (region, i, &c);
+    GdkRectangle g = { c.x, c.y, c.width, c.height };
     gdk_window_invalidate_rect (window, &g, children);
   }
 }

@@ -753,7 +753,8 @@ void           gdk_region_subtract (GdkRegion *source1, const GdkRegion *source2
 void           gdk_region_xor (GdkRegion *source1, const GdkRegion *source2);
 void           gdk_region_spans_intersect_foreach (GdkRegion *region, const GdkSpan *spans, int n_spans, gboolean sorted,
                                                    GdkSpanFunc function, gpointer data);
-void           gdk_window_invalidate_region (GdkWindow *window, const GdkRegion *region, gboolean invalidate_children);
+void           gdk_window_invalidate_region (GdkWindow *window, const cairo_region_t *region, gboolean invalidate_children);
+void           gtkqt_window_invalidate_gdkregion (GdkWindow *window, const GdkRegion *region, gboolean invalidate_children);
 GdkRegion     *gdk_window_get_update_area (GdkWindow *window);
 void           gdk_window_process_updates (GdkWindow *window, gboolean update_children);
 void           gdk_window_process_all_updates (void);
