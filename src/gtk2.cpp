@@ -1244,7 +1244,9 @@ static void gtk_settings_class_init (GtkSettingsClass *klass)
     { "gtk-button-images", TRUE }, { "gtk-enable-animations", TRUE }, { "gtk-show-input-method-menu", FALSE },
     { "gtk-show-unicode-menu", FALSE }, { "gtk-enable-mnemonics", TRUE }, { "gtk-enable-accels", TRUE },
     { "gtk-application-prefer-dark-theme", FALSE }, { "gtk-alternative-button-order", FALSE },
-    { "gtk-keynav-cursor-only", FALSE }, { "gtk-error-bell", TRUE }, { "gtk-touchscreen-mode", FALSE } };
+    { "gtk-keynav-cursor-only", FALSE }, { "gtk-error-bell", TRUE }, { "gtk-touchscreen-mode", FALSE },
+    { "gtk-dialogs-use-header", FALSE }, { "gtk-shell-shows-app-menu", FALSE }, { "gtk-shell-shows-menubar", FALSE },
+    { "gtk-primary-button-warps-slider", TRUE }, { "gtk-overlay-scrolling", FALSE } };
   for (auto &b : bools) g_object_class_install_property (oc, id++, g_param_spec_boolean (b.n, nullptr, nullptr, b.d, rw));
 }
 

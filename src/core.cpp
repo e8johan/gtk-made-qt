@@ -1284,6 +1284,12 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_FOCUS_OUT] = sigev ("focus-out-event", G_STRUCT_OFFSET (GtkWidgetClass, focus_out_event));
   widget_signals[SIG_EXPOSE] = sigev ("expose-event", G_STRUCT_OFFSET (GtkWidgetClass, expose_event));
   sigev ("client-event", 0);   /* X client messages: never delivered without X */
+  sigev ("damage-event", 0);   /* GDK_DAMAGE: offscreen windows, which Qt does not report */
+  /* keyboard help (F1, Ctrl+F1, Shift+F1 through binding sets) */
+  g_signal_new ("show-help", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, g_signal_accumulator_true_handled,
+                nullptr, nullptr, G_TYPE_BOOLEAN, 1, gtk_widget_help_type_get_type ());
+  /* FALSE when another widget's grab shadows this one, TRUE when it ends */
+  g_signal_new ("grab-notify", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
   /* answer to gtk_selection_convert (GtkSelectionData *, guint time) */
   g_signal_new ("selection-received", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, selection_received), nullptr, nullptr, nullptr, G_TYPE_NONE, 2,
                 G_TYPE_POINTER, G_TYPE_UINT);
@@ -2702,6 +2708,10 @@ static void gtk_container_class_init (GtkContainerClass *klass)
   klass->forall = container_real_forall;
   gtkqt_set_place (klass, container_place_default, container_unplace_default);
   GType t = G_TYPE_FROM_CLASS (klass);
+  gtkqt_prop (klass, g_param_spec_int ("resize-mode", nullptr, nullptr, GTK_RESIZE_PARENT, GTK_RESIZE_IMMEDIATE, GTK_RESIZE_PARENT,
+                                       G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) { gtk_container_set_resize_mode (GTK_CONTAINER (o), g_value_get_int (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_container_get_resize_mode (GTK_CONTAINER (o))); });
   container_signals[SIG_ADD] = g_signal_new ("add", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkContainerClass, add),
                                              nullptr, nullptr, nullptr, G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
   container_signals[SIG_REMOVE] = g_signal_new ("remove", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkContainerClass, remove),

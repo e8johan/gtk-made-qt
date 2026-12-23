@@ -510,7 +510,19 @@ void gtk_combo_set_use_arrows_always (GtkCombo *, gboolean) {}
 void gtk_spin_button_set_shadow_type (GtkSpinButton *, GtkShadowType) {}
 void gtk_spin_button_set_snap_to_ticks (GtkSpinButton *, gboolean) {}
 gfloat gtk_spin_button_get_value_as_float (GtkSpinButton *spin) { return (gfloat) gtk_spin_button_get_value (spin); }
-void gtk_container_set_resize_mode (GtkContainer *, gint) {}
+/* GTK 3 sizes every container the same way whatever the mode; the
+ * value is kept for programs that read it back */
+void gtk_container_set_resize_mode (GtkContainer *container, gint resize_mode)
+{
+  if (gtk_container_get_resize_mode (container) == resize_mode) return;
+  g_object_set_data (G_OBJECT (container), "gtkqt-resize-mode", GINT_TO_POINTER (resize_mode + 1));
+  g_object_notify (G_OBJECT (container), "resize-mode");
+}
+gint gtk_container_get_resize_mode (GtkContainer *container)
+{
+  gint m = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (container), "gtkqt-resize-mode"));
+  return m ? m - 1 : (GTK_IS_WINDOW (container) ? GTK_RESIZE_QUEUE : GTK_RESIZE_PARENT);
+}
 void gtk_container_set_focus_vadjustment (GtkContainer *, GtkAdjustment *) {}
 void gtk_container_set_focus_hadjustment (GtkContainer *, GtkAdjustment *) {}
 } /* extern "C" */
@@ -549,20 +561,56 @@ public:
 
 extern "C" {
 
+/* "grab-notify" to every widget whose shadowing changed: a widget is
+ * shadowed while the innermost grab is a widget outside its ancestry */
+static bool grab_shadows (GtkWidget *grab, GtkWidget *w)
+{
+  if (!grab) return false;
+  for (GtkWidget *p = w; p; p = p->parent) if (p == grab) return false;
+  return true;
+}
+static void grab_notify_walk (GtkWidget *w, GtkWidget *old_grab, GtkWidget *new_grab)
+{
+  if (!w->priv || w->priv->destroyed) return;
+  bool was = grab_shadows (old_grab, w), now = grab_shadows (new_grab, w);
+  g_object_ref (w);
+  if (was != now) g_signal_emit_by_name (w, "grab-notify", (gboolean) !now);
+  if (GTK_IS_CONTAINER (w)) {
+    GtkWidget *grabs[2] = { old_grab, new_grab };
+    gtk_container_forall (GTK_CONTAINER (w), [] (GtkWidget *c, gpointer d) {
+      auto **g = (GtkWidget **) d;
+      grab_notify_walk (c, g[0], g[1]);
+    }, grabs);
+  }
+  g_object_unref (w);
+}
+static void grab_notify (GtkWidget *old_grab, GtkWidget *new_grab)
+{
+  if (old_grab == new_grab) return;
+  GList *tops = gtk_window_list_toplevels ();
+  g_list_foreach (tops, (GFunc) g_object_ref, nullptr);
+  for (GList *l = tops; l; l = l->next) grab_notify_walk ((GtkWidget *) l->data, old_grab, new_grab);
+  g_list_free_full (tops, g_object_unref);
+}
+
 void gtk_grab_add (GtkWidget *widget)
 {
+  GtkWidget *old_grab = grab_stack ().isEmpty () ? nullptr : grab_stack ().last ();
   static GtkQtGrabFilter *filter;
   gtkqt_ensure_app ();
   if (!filter) { filter = new GtkQtGrabFilter (qApp); qApp->installEventFilter (filter); }
   grab_stack ().removeAll (widget);
   grab_stack ().append (widget);
   g_object_weak_ref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+  grab_notify (old_grab, widget);
 }
 
 void gtk_grab_remove (GtkWidget *widget)
 {
+  GtkWidget *old_grab = grab_stack ().isEmpty () ? nullptr : grab_stack ().last ();
   if (!grab_stack ().removeAll (widget)) return;
   g_object_weak_unref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+  grab_notify (old_grab, grab_stack ().isEmpty () ? nullptr : grab_stack ().last ());
 }
 
 GtkWidget *gtk_grab_get_current (void) { return grab_stack ().isEmpty () ? nullptr : grab_stack ().last (); }

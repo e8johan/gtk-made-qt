@@ -69,6 +69,14 @@ static void gtk_dialog_class_init (GtkDialogClass *klass)
   g_signal_new ("close", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION),
                 G_STRUCT_OFFSET (GtkDialogClass, close), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   klass->close = [] (GtkDialog *d) { gtk_window_close (GTK_WINDOW (d)); };
+  /* the buttons stay in the action area: Qt dialogs have no header bar */
+  gtkqt_prop (klass, g_param_spec_int ("use-header-bar", nullptr, nullptr, -1, 1, -1,
+                                       (GParamFlags) (G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY)),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-use-header-bar", GINT_TO_POINTER (g_value_get_int (v) + 2)); },
+              [] (GObject *o, GValue *v) {
+                gint s = GPOINTER_TO_INT (g_object_get_data (o, "gtkqt-use-header-bar"));
+                g_value_set_int (v, s ? s - 2 : -1);
+              });
 }
 
 static const char *response_key = "gtkqt-response-id";

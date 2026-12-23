@@ -154,6 +154,9 @@ static void gtk_window_class_init (GtkWindowClass *klass)
   gtkqt_prop (klass, g_param_spec_string ("title", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_window_set_title (GTK_WINDOW (o), g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, GTK_WINDOW (o)->title); });
+  gtkqt_prop (klass, g_param_spec_string ("role", nullptr, nullptr, nullptr, RW),
+              [] (GObject *o, const GValue *v) { gtk_window_set_role (GTK_WINDOW (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_window_get_role (GTK_WINDOW (o))); });
   gtkqt_prop (klass, g_param_spec_int ("default-width", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { auto *w = GTK_WINDOW (o); gtk_window_set_default_size (w, g_value_get_int (v), window_data (w)->default_h); },
               [] (GObject *o, GValue *v) { g_value_set_int (v, window_data (GTK_WINDOW (o))->default_w); });

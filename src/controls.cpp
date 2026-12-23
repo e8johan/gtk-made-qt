@@ -2111,9 +2111,22 @@ void gtk_editable_set_alignment (GtkEditable *editable, gfloat xalign)
 /* ======================================================================
  * GtkComboBox / GtkComboBoxText / GtkCombo
  * ====================================================================== */
+/* "popup-shown" follows the list's window */
+class GtkQtComboPopupWatch : public QObject {
+public:
+  GtkWidget *gw;
+  GtkQtComboPopupWatch (GtkWidget *w, QObject *parent) : QObject (parent), gw (w) {}
+  bool eventFilter (QObject *, QEvent *e) override
+  {
+    if ((e->type () == QEvent::Show || e->type () == QEvent::Hide) && gw->priv && !gw->priv->destroyed)
+      g_object_notify (G_OBJECT (gw), "popup-shown");
+    return false;
+  }
+};
 static QObject *combo_create (GtkWidget *w)
 {
   auto *c = new QComboBox;
+  c->view ()->window ()->installEventFilter (new GtkQtComboPopupWatch (w, c));
   if (g_object_get_data (G_OBJECT (w), "gtkqt-has-entry") || GTK_IS_COMBO (w)) c->setEditable (true);
   if (GTK_IS_COMBO_BOX (w))
     gtkqt_connect (w, c, QOverload<int>::of (&QComboBox::currentIndexChanged), [] (GtkWidget *cw, int) {
@@ -2126,6 +2139,7 @@ static QObject *combo_create (GtkWidget *w)
 
 static void combo_make_entry (GtkWidget *w)
 {
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-entry")) return;
   auto *c = gtkqt_q<QComboBox> (w);
   if (!c) return;
   c->setEditable (true);
@@ -2167,8 +2181,20 @@ static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
   gtkqt_prop (klass, g_param_spec_string ("active-id", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_active_id (GTK_COMBO_BOX (o), g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_combo_box_get_active_id (GTK_COMBO_BOX (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("popup-shown", nullptr, nullptr, FALSE, G_PARAM_READABLE), nullptr,
+              [] (GObject *o, GValue *v) {
+                QComboBox *c = gtkqt_q<QComboBox> ((GtkWidget *) o);
+                g_value_set_boolean (v, c && c->view ()->window ()->isVisible ());
+              });
   gtkqt_prop (klass, g_param_spec_boolean ("has-entry", nullptr, nullptr, FALSE, (GParamFlags) (RW | G_PARAM_CONSTRUCT_ONLY)),
-              [] (GObject *o, const GValue *v) { if (g_value_get_boolean (v)) g_object_set_data (o, "gtkqt-has-entry", GINT_TO_POINTER (1)); }, nullptr);
+              [] (GObject *o, const GValue *v) {
+                /* the entry is the combo's child from the start (subclasses
+                 * set has-entry themselves) */
+                if (!g_value_get_boolean (v)) return;
+                g_object_set_data (o, "gtkqt-has-entry", GINT_TO_POINTER (1));
+                combo_make_entry ((GtkWidget *) o);
+              },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-has-entry") != nullptr); });
   gtkqt_prop (klass, g_param_spec_int ("entry-text-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_entry_text_column (GTK_COMBO_BOX (o), g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("id-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),

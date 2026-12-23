@@ -261,6 +261,7 @@ void       gtk_spin_button_set_snap_to_ticks (GtkSpinButton *spin_button, gboole
 gfloat     gtk_spin_button_get_value_as_float (GtkSpinButton *spin_button);
 typedef enum { GTK_RESIZE_PARENT, GTK_RESIZE_QUEUE, GTK_RESIZE_IMMEDIATE } GtkResizeMode;
 void       gtk_container_set_resize_mode (GtkContainer *container, gint resize_mode);
+gint       gtk_container_get_resize_mode (GtkContainer *container);
 void       gtk_container_set_focus_vadjustment (GtkContainer *container, GtkAdjustment *adjustment);
 void       gtk_container_set_focus_hadjustment (GtkContainer *container, GtkAdjustment *adjustment);
 void       gtk_grab_add (GtkWidget *widget);

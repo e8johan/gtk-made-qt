@@ -367,7 +367,9 @@ static GType zoom_type ()
   static GType t = ctrl_subtype ("GtkGestureZoom", [] (gpointer klass, gpointer) {
     SIG ("scale-changed", G_TYPE_NONE, 1, G_TYPE_DOUBLE);
     SIG ("begin", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("update", G_TYPE_NONE, 1, G_TYPE_POINTER);
     SIG ("end", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("cancel", G_TYPE_NONE, 1, G_TYPE_POINTER);
   });
   return t;
 }
@@ -376,7 +378,9 @@ static GType rotate_type ()
   static GType t = ctrl_subtype ("GtkGestureRotate", [] (gpointer klass, gpointer) {
     SIG ("angle-changed", G_TYPE_NONE, 2, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
     SIG ("begin", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("update", G_TYPE_NONE, 1, G_TYPE_POINTER);
     SIG ("end", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("cancel", G_TYPE_NONE, 1, G_TYPE_POINTER);
   });
   return t;
 }
@@ -442,6 +446,7 @@ void gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *e, bool *consumed)
         if (d->kind == K_ZOOM) {
           if (!d->active) { d->active = true; d->scale = 1; g_signal_emit_by_name (c, "begin", nullptr); }
           d->scale *= 1.0 + ne->value ();
+          g_signal_emit_by_name (c, "update", nullptr);
           g_signal_emit_by_name (c, "scale-changed", d->scale);
           *consumed = true;
         }
@@ -451,6 +456,7 @@ void gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *e, bool *consumed)
           if (!d->active) { d->active = true; d->angle = 0; g_signal_emit_by_name (c, "begin", nullptr); }
           double delta = -ne->value () * G_PI / 180.0;   /* Qt: degrees, clockwise positive */
           d->angle += delta;
+          g_signal_emit_by_name (c, "update", nullptr);
           g_signal_emit_by_name (c, "angle-changed", d->angle, delta);
           *consumed = true;
         }
