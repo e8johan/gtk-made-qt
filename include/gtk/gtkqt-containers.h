@@ -216,6 +216,53 @@ GtkWidget *gtk_alignment_new (gfloat xalign, gfloat yalign, gfloat xscale, gfloa
 void       gtk_alignment_set (GtkAlignment *alignment, gfloat xalign, gfloat yalign, gfloat xscale, gfloat yscale);
 void       gtk_alignment_set_padding (GtkAlignment *alignment, guint top, guint bottom, guint left, guint right);
 
+/* GtkFlowBox (GTK 3): children in lines that wrap, each in a GtkFlowBoxChild */
+GTKQT_SIMPLE_TYPE (GtkFlowBoxChild, GtkBin)
+GTKQT_SIMPLE_TYPE (GtkFlowBox, GtkContainer)
+#define GTK_TYPE_FLOW_BOX        (gtk_flow_box_get_type ())
+#define GTK_FLOW_BOX(o)          (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FLOW_BOX, GtkFlowBox))
+#define GTK_IS_FLOW_BOX(o)       (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FLOW_BOX))
+#define GTK_TYPE_FLOW_BOX_CHILD  (gtk_flow_box_child_get_type ())
+#define GTK_FLOW_BOX_CHILD(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FLOW_BOX_CHILD, GtkFlowBoxChild))
+#define GTK_IS_FLOW_BOX_CHILD(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FLOW_BOX_CHILD))
+typedef gboolean (*GtkFlowBoxFilterFunc) (GtkFlowBoxChild *child, gpointer user_data);
+typedef gint (*GtkFlowBoxSortFunc) (GtkFlowBoxChild *child1, GtkFlowBoxChild *child2, gpointer user_data);
+typedef void (*GtkFlowBoxForeachFunc) (GtkFlowBox *box, GtkFlowBoxChild *child, gpointer user_data);
+GType      gtk_flow_box_get_type (void) G_GNUC_CONST;
+GType      gtk_flow_box_child_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_flow_box_new (void);
+GtkWidget *gtk_flow_box_child_new (void);
+void       gtk_flow_box_insert (GtkFlowBox *box, GtkWidget *widget, gint position);
+GtkFlowBoxChild *gtk_flow_box_get_child_at_index (GtkFlowBox *box, gint idx);
+GtkFlowBoxChild *gtk_flow_box_get_child_at_pos (GtkFlowBox *box, gint x, gint y);
+void       gtk_flow_box_set_homogeneous (GtkFlowBox *box, gboolean homogeneous);
+gboolean   gtk_flow_box_get_homogeneous (GtkFlowBox *box);
+void       gtk_flow_box_set_row_spacing (GtkFlowBox *box, guint spacing);
+guint      gtk_flow_box_get_row_spacing (GtkFlowBox *box);
+void       gtk_flow_box_set_column_spacing (GtkFlowBox *box, guint spacing);
+guint      gtk_flow_box_get_column_spacing (GtkFlowBox *box);
+void       gtk_flow_box_set_min_children_per_line (GtkFlowBox *box, guint n_children);
+guint      gtk_flow_box_get_min_children_per_line (GtkFlowBox *box);
+void       gtk_flow_box_set_max_children_per_line (GtkFlowBox *box, guint n_children);
+guint      gtk_flow_box_get_max_children_per_line (GtkFlowBox *box);
+void       gtk_flow_box_set_activate_on_single_click (GtkFlowBox *box, gboolean single);
+gboolean   gtk_flow_box_get_activate_on_single_click (GtkFlowBox *box);
+void       gtk_flow_box_selected_foreach (GtkFlowBox *box, GtkFlowBoxForeachFunc func, gpointer data);
+GList     *gtk_flow_box_get_selected_children (GtkFlowBox *box);
+void       gtk_flow_box_select_child (GtkFlowBox *box, GtkFlowBoxChild *child);
+void       gtk_flow_box_unselect_child (GtkFlowBox *box, GtkFlowBoxChild *child);
+void       gtk_flow_box_select_all (GtkFlowBox *box);
+void       gtk_flow_box_unselect_all (GtkFlowBox *box);
+void       gtk_flow_box_set_selection_mode (GtkFlowBox *box, GtkSelectionMode mode);
+GtkSelectionMode gtk_flow_box_get_selection_mode (GtkFlowBox *box);
+void       gtk_flow_box_set_filter_func (GtkFlowBox *box, GtkFlowBoxFilterFunc filter_func, gpointer user_data, GDestroyNotify destroy);
+void       gtk_flow_box_invalidate_filter (GtkFlowBox *box);
+void       gtk_flow_box_set_sort_func (GtkFlowBox *box, GtkFlowBoxSortFunc sort_func, gpointer user_data, GDestroyNotify destroy);
+void       gtk_flow_box_invalidate_sort (GtkFlowBox *box);
+gint       gtk_flow_box_child_get_index (GtkFlowBoxChild *child);
+gboolean   gtk_flow_box_child_is_selected (GtkFlowBoxChild *child);
+void       gtk_flow_box_child_changed (GtkFlowBoxChild *child);
+
 /* GtkListBox (GTK 3): rows of any widgets, selection, sorting, filtering */
 GTKQT_SIMPLE_TYPE (GtkListBoxRow, GtkBin)
 GTKQT_SIMPLE_TYPE (GtkListBox, GtkContainer)

@@ -1639,7 +1639,19 @@ static void gtk_toolbar_class_init (GtkToolbarClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_toolbar_get_icon_size (GTK_TOOLBAR (o))); });
 }
 static void gtk_tool_item_init (GtkToolItem *) {}
-static void gtk_tool_item_class_init (GtkToolItemClass *klass) { gtkqt_set_create (GTK_WIDGET_CLASS (klass), tool_item_create); }
+static void gtk_tool_item_class_init (GtkToolItemClass *klass)
+{
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), tool_item_create);
+  gtkqt_prop (klass, g_param_spec_boolean ("visible-horizontal", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tool_item_set_visible_horizontal (GTK_TOOL_ITEM (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tool_item_get_visible_horizontal (GTK_TOOL_ITEM (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("visible-vertical", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tool_item_set_visible_vertical (GTK_TOOL_ITEM (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tool_item_get_visible_vertical (GTK_TOOL_ITEM (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("is-important", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tool_item_set_is_important (GTK_TOOL_ITEM (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tool_item_get_is_important (GTK_TOOL_ITEM (o))); });
+}
 /* GTK 2's tool button holds a GtkButton (its bin child) that programs
  * connect to; the QToolButton's mouse events reach it first */
 static gboolean tool_button_forward (GtkWidget *item, GdkEvent *event)
@@ -1950,13 +1962,17 @@ void gtk_menu_shell_select_item (GtkMenuShell *shell, GtkWidget *menu_item)
 
 void gtk_tool_item_set_visible_horizontal (GtkToolItem *item, gboolean visible)
 {
+  if (gtk_tool_item_get_visible_horizontal (item) == !!visible) return;
   g_object_set_data (G_OBJECT (item), "gtkqt-hide-horizontal", GINT_TO_POINTER (!visible));
   gtkqt_sync_visible (GTK_WIDGET (item));
+  g_object_notify (G_OBJECT (item), "visible-horizontal");
 }
 void gtk_tool_item_set_visible_vertical (GtkToolItem *item, gboolean visible)
 {
+  if (gtk_tool_item_get_visible_vertical (item) == !!visible) return;
   g_object_set_data (G_OBJECT (item), "gtkqt-hide-vertical", GINT_TO_POINTER (!visible));
   gtkqt_sync_visible (GTK_WIDGET (item));
+  g_object_notify (G_OBJECT (item), "visible-vertical");
 }
 gboolean gtk_tool_item_get_visible_horizontal (GtkToolItem *item) { return !g_object_get_data (G_OBJECT (item), "gtkqt-hide-horizontal"); }
 gboolean gtk_tool_item_get_visible_vertical (GtkToolItem *item) { return !g_object_get_data (G_OBJECT (item), "gtkqt-hide-vertical"); }

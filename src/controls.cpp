@@ -587,6 +587,14 @@ static void toggle_connect (GtkWidget *w, QAbstractButton *b)
 
 static QObject *button_create (GtkWidget *w)
 {
+  /* a tool button's inner button is its QToolButton (GTK 2/3 programs
+   * set its relief and focus, and connect to it) */
+  if (w->parent && GTK_IS_TOOL_BUTTON (w->parent) && GTK_BIN (w->parent)->child == w)
+    if (auto *tb = gtkqt_q<QToolButton> (w->parent)) {
+      g_object_set_data (G_OBJECT (w), "gtkqt-borrowed", GINT_TO_POINTER (1));
+      g_object_set_data (G_OBJECT (w), "gtkqt-borrowed-from", w->parent);
+      return tb;
+    }
   auto *b = new QPushButton;
   button_connect (w, b);
   return b;

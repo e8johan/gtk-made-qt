@@ -63,6 +63,52 @@ GtkWidget       *gtk_offscreen_window_new (void);
 cairo_surface_t *gtk_offscreen_window_get_surface (GtkOffscreenWindow *offscreen);
 GdkPixbuf       *gtk_offscreen_window_get_pixbuf (GtkOffscreenWindow *offscreen);
 
+/* GtkToolPalette and GtkToolItemGroup: groups of tool items in a grid
+ * that wraps, each group with a header that collapses it */
+GTKQT_SIMPLE_TYPE (GtkToolItemGroup, GtkContainer)
+GTKQT_SIMPLE_TYPE (GtkToolPalette, GtkContainer)
+#define GTK_TYPE_TOOL_ITEM_GROUP  (gtk_tool_item_group_get_type ())
+#define GTK_TOOL_ITEM_GROUP(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TOOL_ITEM_GROUP, GtkToolItemGroup))
+#define GTK_IS_TOOL_ITEM_GROUP(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TOOL_ITEM_GROUP))
+#define GTK_TYPE_TOOL_PALETTE     (gtk_tool_palette_get_type ())
+#define GTK_TOOL_PALETTE(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TOOL_PALETTE, GtkToolPalette))
+#define GTK_IS_TOOL_PALETTE(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TOOL_PALETTE))
+typedef enum { GTK_TOOL_PALETTE_DRAG_ITEMS = 1 << 0, GTK_TOOL_PALETTE_DRAG_GROUPS = 1 << 1 } GtkToolPaletteDragTargets;
+GType        gtk_tool_item_group_get_type (void) G_GNUC_CONST;
+GType        gtk_tool_palette_get_type (void) G_GNUC_CONST;
+GtkWidget   *gtk_tool_item_group_new (const gchar *label);
+void         gtk_tool_item_group_set_label (GtkToolItemGroup *group, const gchar *label);
+const gchar *gtk_tool_item_group_get_label (GtkToolItemGroup *group);
+void         gtk_tool_item_group_set_label_widget (GtkToolItemGroup *group, GtkWidget *label_widget);
+GtkWidget   *gtk_tool_item_group_get_label_widget (GtkToolItemGroup *group);
+void         gtk_tool_item_group_set_collapsed (GtkToolItemGroup *group, gboolean collapsed);
+gboolean     gtk_tool_item_group_get_collapsed (GtkToolItemGroup *group);
+void         gtk_tool_item_group_set_ellipsize (GtkToolItemGroup *group, PangoEllipsizeMode ellipsize);
+PangoEllipsizeMode gtk_tool_item_group_get_ellipsize (GtkToolItemGroup *group);
+void         gtk_tool_item_group_set_header_relief (GtkToolItemGroup *group, GtkReliefStyle style);
+GtkReliefStyle gtk_tool_item_group_get_header_relief (GtkToolItemGroup *group);
+void         gtk_tool_item_group_insert (GtkToolItemGroup *group, GtkToolItem *item, gint position);
+void         gtk_tool_item_group_set_item_position (GtkToolItemGroup *group, GtkToolItem *item, gint position);
+gint         gtk_tool_item_group_get_item_position (GtkToolItemGroup *group, GtkToolItem *item);
+guint        gtk_tool_item_group_get_n_items (GtkToolItemGroup *group);
+GtkToolItem *gtk_tool_item_group_get_nth_item (GtkToolItemGroup *group, guint index);
+GtkToolItem *gtk_tool_item_group_get_drop_item (GtkToolItemGroup *group, gint x, gint y);
+GtkWidget   *gtk_tool_palette_new (void);
+void         gtk_tool_palette_set_group_position (GtkToolPalette *palette, GtkToolItemGroup *group, gint position);
+gint         gtk_tool_palette_get_group_position (GtkToolPalette *palette, GtkToolItemGroup *group);
+void         gtk_tool_palette_set_exclusive (GtkToolPalette *palette, GtkToolItemGroup *group, gboolean exclusive);
+gboolean     gtk_tool_palette_get_exclusive (GtkToolPalette *palette, GtkToolItemGroup *group);
+void         gtk_tool_palette_set_expand (GtkToolPalette *palette, GtkToolItemGroup *group, gboolean expand);
+gboolean     gtk_tool_palette_get_expand (GtkToolPalette *palette, GtkToolItemGroup *group);
+void         gtk_tool_palette_set_icon_size (GtkToolPalette *palette, GtkIconSize icon_size);
+void         gtk_tool_palette_unset_icon_size (GtkToolPalette *palette);
+GtkIconSize  gtk_tool_palette_get_icon_size (GtkToolPalette *palette);
+void         gtk_tool_palette_set_style (GtkToolPalette *palette, GtkToolbarStyle style);
+void         gtk_tool_palette_unset_style (GtkToolPalette *palette);
+GtkToolbarStyle gtk_tool_palette_get_style (GtkToolPalette *palette);
+GtkToolItem *gtk_tool_palette_get_drop_item (GtkToolPalette *palette, gint x, gint y);
+GtkToolItemGroup *gtk_tool_palette_get_drop_group (GtkToolPalette *palette, gint x, gint y);
+
 G_END_DECLS
 
 #endif

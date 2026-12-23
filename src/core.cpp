@@ -984,10 +984,14 @@ QObject *gtkqt_obj (GtkWidget *w)
   p->creating = false;
   p->created = true;
   p->obj = o;
-  o->setProperty ("_gtkqt_widget", QVariant::fromValue ((void *) w));
   GtkQtBridge *b = gtkqt_bridge (w);
   b->setParent (o);
-  o->installEventFilter (b);
+  /* a Qt object shared with its owner (a tool button's inner button) stays
+   * the owner's: its events reach the owner, which passes them on */
+  if (!g_object_get_data (G_OBJECT (w), "gtkqt-borrowed-from")) {
+    o->setProperty ("_gtkqt_widget", QVariant::fromValue ((void *) w));
+    o->installEventFilter (b);
+  }
   if (QWidget *qw = qobject_cast<QWidget *> (o)) {
     if (!p->sensitive) qw->setEnabled (false);
     gtkqt_apply_size_request (w);
@@ -1022,6 +1026,7 @@ static gboolean is_toplevel_type (GtkWidget *w)
 
 void gtkqt_sync_visible (GtkWidget *w)
 {
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-borrowed-from")) return;   /* the owner's visibility counts */
   QObject *o = gtkqt_obj (w);
   if (!o) return;
   bool vis = w->priv->visible;
@@ -1034,6 +1039,10 @@ void gtkqt_sync_visible (GtkWidget *w)
     va->setVisible (vis);
     return;
   }
+  /* a tool palette's items: hidden in either orientation, they are hidden */
+  if (w->parent && GTK_IS_TOOL_ITEM_GROUP (w->parent) &&
+      (g_object_get_data (G_OBJECT (w), "gtkqt-hide-horizontal") || g_object_get_data (G_OBJECT (w), "gtkqt-hide-vertical")))
+    vis = false;
   if (QWidget *qw = qobject_cast<QWidget *> (o)) {
     if (!qw->parentWidget () && !is_toplevel_type (w)) {
       if (!vis) qw->hide ();
