@@ -1280,7 +1280,7 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   gtkqt_prop (klass, g_param_spec_string ("tooltip-text", nullptr, nullptr, nullptr, RW),
               WSET (gtk_widget_set_tooltip_text, g_value_get_string), WGET (g_value_take_string, gtk_widget_get_tooltip_text));
   gtkqt_prop (klass, g_param_spec_string ("tooltip-markup", nullptr, nullptr, nullptr, RW),
-              WSET (gtk_widget_set_tooltip_markup, g_value_get_string), nullptr);
+              WSET (gtk_widget_set_tooltip_markup, g_value_get_string), WGET (g_value_take_string, gtk_widget_get_tooltip_markup));
   gtkqt_prop (klass, g_param_spec_boolean ("has-tooltip", nullptr, nullptr, FALSE, RW),
               WSET (gtk_widget_set_has_tooltip, g_value_get_boolean), WGET (g_value_set_boolean, gtk_widget_get_has_tooltip));
   gtkqt_prop (klass, g_param_spec_int ("width-request", nullptr, nullptr, -1, G_MAXINT, -1, RW),
@@ -1883,28 +1883,54 @@ int gtk_widget_get_scale_factor (GtkWidget *widget)
   return qw ? qMax (1, (int) qw->devicePixelRatioF ()) : 1;
 }
 
+/* the tooltip as the program set it (text and markup) is kept; Qt shows
+ * it while has-tooltip is on (programs turn it off to show the text
+ * elsewhere, like Mousepad's statusbar hints) */
+static void tooltip_apply (GtkWidget *widget)
+{
+  const char *markup = (const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-markup");
+  const char *text = (const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-text");
+  bool show = widget->priv->has_tooltip;
+  QObject *o = gtkqt_obj (widget);
+  if (QWidget *qw = qobject_cast<QWidget *> (o)) qw->setToolTip (show && markup ? gtkqt_markup_to_html (markup) : QString ());
+  else if (QAction *a = qobject_cast<QAction *> (o)) a->setToolTip (show && text ? gtkqt_str (text) : QString ());
+}
+
 void gtk_widget_set_tooltip_text (GtkWidget *widget, const gchar *text)
 {
-  QObject *o = gtkqt_obj (widget);
-  if (QWidget *qw = qobject_cast<QWidget *> (o)) qw->setToolTip (gtkqt_str (text).toHtmlEscaped ());
-  else if (QAction *a = qobject_cast<QAction *> (o)) a->setToolTip (gtkqt_str (text));
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-text", g_strdup (text), g_free);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-markup", text ? g_markup_escape_text (text, -1) : nullptr, g_free);
+  widget->priv->has_tooltip = text != nullptr;
+  tooltip_apply (widget);
+  g_object_notify (G_OBJECT (widget), "tooltip-text");
 }
 
 gchar *gtk_widget_get_tooltip_text (GtkWidget *widget)
 {
-  QWidget *qw = gtkqt_qw (widget);
-  return qw && !qw->toolTip ().isEmpty () ? g_strdup (qw->toolTip ().toUtf8 ().constData ()) : nullptr;
+  return g_strdup ((const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-text"));
 }
 
 void gtk_widget_set_tooltip_markup (GtkWidget *widget, const gchar *markup)
 {
-  if (QWidget *qw = gtkqt_qw (widget)) qw->setToolTip (markup ? gtkqt_markup_to_html (markup) : QString ());
+  gchar *text = nullptr;
+  if (markup && !pango_parse_markup (markup, -1, 0, nullptr, &text, nullptr, nullptr)) text = g_strdup (markup);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-text", text, g_free);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-tooltip-markup", g_strdup (markup), g_free);
+  widget->priv->has_tooltip = markup != nullptr;
+  tooltip_apply (widget);
+  g_object_notify (G_OBJECT (widget), "tooltip-markup");
+}
+
+gchar *gtk_widget_get_tooltip_markup (GtkWidget *widget)
+{
+  return g_strdup ((const char *) g_object_get_data (G_OBJECT (widget), "gtkqt-tooltip-markup"));
 }
 
 void gtk_widget_set_has_tooltip (GtkWidget *widget, gboolean has_tooltip)
 {
   if (!widget->priv || widget->priv->has_tooltip == (bool) has_tooltip) return;
   widget->priv->has_tooltip = has_tooltip;
+  tooltip_apply (widget);
   g_object_notify (G_OBJECT (widget), "has-tooltip");
 }
 gboolean gtk_widget_get_has_tooltip (GtkWidget *widget) { return widget->priv && widget->priv->has_tooltip; }

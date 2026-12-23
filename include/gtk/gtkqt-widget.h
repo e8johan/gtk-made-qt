@@ -291,6 +291,7 @@ int        gtk_widget_get_height (GtkWidget *widget);
 int        gtk_widget_get_scale_factor (GtkWidget *widget);
 void       gtk_widget_set_tooltip_text (GtkWidget *widget, const gchar *text);
 gchar     *gtk_widget_get_tooltip_text (GtkWidget *widget);
+gchar     *gtk_widget_get_tooltip_markup (GtkWidget *widget);
 void       gtk_widget_set_tooltip_markup (GtkWidget *widget, const gchar *markup);
 void       gtk_widget_set_has_tooltip (GtkWidget *widget, gboolean has_tooltip);
 gboolean   gtk_widget_get_has_tooltip (GtkWidget *widget);

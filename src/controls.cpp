@@ -331,6 +331,8 @@ void gtk_label_set_use_underline (GtkLabel *label, gboolean setting)
   label_refresh (GTK_WIDGET (label));
 }
 
+gboolean gtk_label_get_use_underline (GtkLabel *label) { return label_data (GTK_WIDGET (label))->underline; }
+
 void gtk_label_set_mnemonic_widget (GtkLabel *label, GtkWidget *widget)
 {
   label_data (GTK_WIDGET (label))->mnemonic_widget = widget;
@@ -995,14 +997,22 @@ static void helper_sync (ActionHelper *h)
   const char *a = h->action.constData ();
   if (!g_action_group_has_action (h->g, a)) return;
   gtk_widget_set_sensitive (h->w, g_action_group_get_action_enabled (h->g, a));
-  if (!GTK_IS_TOGGLE_BUTTON (h->w)) return;
+  bool menu_item = GTK_IS_MENU_ITEM (h->w);
+  if (!GTK_IS_TOGGLE_BUTTON (h->w) && !menu_item) return;
   GVariant *st = g_action_group_get_action_state (h->g, a);
   if (!st) return;
   auto *target = (GVariant *) g_object_get_data (G_OBJECT (h->w), "gtkqt-action-target");
   gboolean active;
+  bool is_bool = g_variant_is_of_type (st, G_VARIANT_TYPE_BOOLEAN);
   if (target) active = g_variant_equal (st, target);
-  else active = g_variant_is_of_type (st, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (st);
+  else active = is_bool && g_variant_get_boolean (st);
   g_variant_unref (st);
+  if (menu_item) {
+    /* a check mark for a boolean state, a radio mark for a state compared
+     * with the item's target (GTK's model menu items) */
+    if (target || is_bool) gtkqt_menu_item_show_state (h->w, target != nullptr, active);
+    return;
+  }
   if (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (h->w)) != active)
     gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (h->w), active);
 }
@@ -1038,6 +1048,11 @@ static void helper_bind (GtkWidget *w)
     }
   }
   helper_sync (h);
+}
+
+void gtkqt_action_helper_rebind (GtkWidget *w)
+{
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-action-name")) helper_bind (w);
 }
 
 void gtkqt_action_helper_sync (GtkWidget *w)

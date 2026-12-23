@@ -212,6 +212,8 @@ gboolean gtkqt_activate_action (GtkWidget *widget, const gchar *detailed_name, G
 GActionGroup *gtkqt_find_action_group (GtkWidget *widget, const QByteArray &prefix);
 void gtkqt_grid_update_stretch (GtkWidget *grid);   /* after a child's visibility or expand changed */
 extern "C" void gtkqt_action_helper_sync (GtkWidget *w);   /* a widget with an action name shows its state */
+extern "C" void gtkqt_action_helper_rebind (GtkWidget *w);   /* a widget with an action name shows its state */
+extern "C" void gtkqt_menu_item_show_state (GtkWidget *item, gboolean radio, gboolean active);
 QMenu *gtkqt_menu_from_model (GMenuModel *model, GtkWidget *context, QWidget *parent);
 void   gtkqt_menubar_fill_from_model (QWidget *menubar, GMenuModel *model, GtkWidget *context);
 QStringList gtkqt_application_accels (GtkApplication *app, const QString &detailed_action);

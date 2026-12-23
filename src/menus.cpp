@@ -19,7 +19,14 @@
 GActionGroup *gtkqt_find_action_group (GtkWidget *widget, const QByteArray &prefix)
 {
   GtkWidget *top = nullptr;
-  for (GtkWidget *w = widget; w; w = w->parent) {
+  auto up = [] (GtkWidget *w) -> GtkWidget * {
+    if (w->parent) return w->parent;
+    /* a menu continues at the widget it is attached to (its item, or a window) */
+    if (GTK_IS_MENU (w)) return (GtkWidget *) g_object_get_data (G_OBJECT (w), "gtkqt-attach-widget");
+    /* a model menu item keeps its menu's actions, even taken out of it */
+    return (GtkWidget *) g_object_get_data (G_OBJECT (w), "gtkqt-action-context");
+  };
+  for (GtkWidget *w = widget; w; w = up (w)) {
     if (GActionGroup *g = w->priv->action_groups.value (prefix)) return g;
     if (prefix == "win" && GTK_IS_APPLICATION_WINDOW (w)) return G_ACTION_GROUP (w);
     top = w;
@@ -203,6 +210,340 @@ void gtkqt_menubar_fill_from_model (QWidget *menubar, GMenuModel *model, GtkWidg
 }
 
 /* ======================================================================
+ * GMenuModel -> GtkMenuItem widgets (GTK 3's GtkMenuTracker)
+ *
+ * gtk_menu_new_from_model, gtk_menu_bar_new_from_model and
+ * gtk_menu_shell_bind_model fill the shell with real GtkMenuItems that
+ * programs walk (Mousepad sets tooltips and status hints on them). Each
+ * model and section is followed through items-changed; separators go
+ * before a non-empty section with items before it; items with
+ * hidden-when have no widget while hidden. An item checks or shows a
+ * radio mark according to its action's state, through the action helper.
+ * ====================================================================== */
+namespace {
+struct MTSection;
+struct MTEntry {
+  GtkWidget *item = nullptr;      /* a plain item (or nullptr while hidden) */
+  MTSection *sub = nullptr;       /* a section link */
+  QByteArray hidden_when, action;
+};
+struct MTracker;
+struct MTSection {
+  MTracker *t = nullptr;
+  MTSection *parent = nullptr;
+  GMenuModel *model = nullptr;
+  gulong changed = 0;
+  GtkWidget *separator = nullptr;
+  QByteArray separator_label;
+  std::vector<MTEntry> entries;
+};
+struct MTWatch { GActionGroup *g; gulong ids[3]; };
+struct MTracker {
+  GtkWidget *shell = nullptr;
+  bool with_separators = true;
+  MTSection *root = nullptr;
+  bool dead = false;
+  std::vector<MTWatch *> watches;   /* groups whose actions decide hidden-when */
+};
+}
+static void mt_refresh (MTracker *t);
+
+static void mt_section_free (MTSection *s);
+static void mt_sync (MTracker *t);
+
+static void mt_entry_clear (MTEntry &e)
+{
+  if (e.item) { GtkWidget *w = e.item; e.item = nullptr; gtk_widget_destroy (w); }
+  if (e.sub) { mt_section_free (e.sub); e.sub = nullptr; }
+}
+
+static void mt_section_free (MTSection *s)
+{
+  if (s->changed) g_signal_handler_disconnect (s->model, s->changed);
+  for (MTEntry &e : s->entries) mt_entry_clear (e);
+  if (s->separator) gtk_widget_destroy (s->separator);
+  g_object_unref (s->model);
+  delete s;
+}
+
+static GActionGroup *mt_group (MTracker *t, const QByteArray &action, QByteArray *name)
+{
+  QByteArray prefix;
+  *name = action;
+  int dot = action.indexOf ('.');
+  if (dot > 0) { prefix = action.left (dot); *name = action.mid (dot + 1); }
+  GActionGroup *g = gtkqt_find_action_group (t->shell, prefix);
+  if (!g && prefix == "app" && g_application_get_default ()) g = G_ACTION_GROUP (g_application_get_default ());
+  return g;
+}
+
+static bool mt_hidden (MTracker *t, const MTEntry &e)
+{
+  if (e.hidden_when.isEmpty ()) return false;
+  if (e.action.isEmpty ()) return e.hidden_when == "action-missing" || e.hidden_when == "action-disabled";
+  QByteArray name;
+  GActionGroup *g = mt_group (t, e.action, &name);
+  if (!g) return false;           /* not attached yet: decided when it is */
+  bool watched = false;
+  for (MTWatch *w : t->watches) if (w->g == g) watched = true;
+  if (!watched) {
+    auto *w = new MTWatch { g, { 0, 0, 0 } };
+    g_object_add_weak_pointer (G_OBJECT (g), (gpointer *) &w->g);
+    auto cb2 = G_CALLBACK (+[] (GActionGroup *, const gchar *, MTracker *tt) { mt_refresh (tt); });
+    auto cb3 = G_CALLBACK (+[] (GActionGroup *, const gchar *, gboolean, MTracker *tt) { mt_refresh (tt); });
+    w->ids[0] = g_signal_connect (g, "action-added", cb2, t);
+    w->ids[1] = g_signal_connect (g, "action-removed", cb2, t);
+    w->ids[2] = g_signal_connect (g, "action-enabled-changed", cb3, t);
+    t->watches.push_back (w);
+  }
+  if (!g_action_group_has_action (g, name.constData ())) return true;
+  return e.hidden_when == "action-disabled" && !g_action_group_get_action_enabled (g, name.constData ());
+}
+
+static MTSection *mt_section_new (MTracker *t, MTSection *parent, GMenuModel *model);
+
+static GtkWidget *mt_make_item (MTracker *t, GMenuModel *model, int i)
+{
+  gchar *label = nullptr, *action = nullptr, *accel = nullptr;
+  g_menu_model_get_item_attribute (model, i, G_MENU_ATTRIBUTE_LABEL, "s", &label);
+  g_menu_model_get_item_attribute (model, i, G_MENU_ATTRIBUTE_ACTION, "s", &action);
+  g_menu_model_get_item_attribute (model, i, "accel", "s", &accel);
+  GVariant *target = g_menu_model_get_item_attribute_value (model, i, G_MENU_ATTRIBUTE_TARGET, nullptr);
+  GMenuModel *submenu = g_menu_model_get_item_link (model, i, G_MENU_LINK_SUBMENU);
+  /* GTK's model menu item is a GtkCheckMenuItem that draws a mark only for
+   * a stateful action; with an icon its child is a box (image, label) */
+  GtkWidget *item = (GtkWidget *) g_object_new (GTK_TYPE_CHECK_MENU_ITEM, nullptr);
+  if (auto *qa = gtkqt_q<QAction> (item)) qa->setCheckable (false);
+  gchar *icon = nullptr;
+  g_menu_model_get_item_attribute (model, i, G_MENU_ATTRIBUTE_ICON, "s", &icon);
+  if (icon && !submenu) {
+    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+    GtkWidget *img = gtk_image_new_from_icon_name (icon, GTK_ICON_SIZE_MENU);
+    GtkWidget *l = gtk_label_new_with_mnemonic (label ? label : "");
+    gtk_box_pack_start (GTK_BOX (box), img, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (box), l, TRUE, TRUE, 0);
+    gtk_widget_show_all (box);
+    gtk_container_add (GTK_CONTAINER (item), box);
+  } else {
+    gtk_menu_item_set_use_underline (GTK_MENU_ITEM (item), TRUE);
+    gtk_menu_item_set_label (GTK_MENU_ITEM (item), label ? label : "");
+  }
+  g_free (icon);
+  g_object_set_data (G_OBJECT (item), "gtkqt-model-item", GINT_TO_POINTER (1));
+  g_object_set_data (G_OBJECT (item), "gtkqt-action-context", t->shell);
+  if (submenu) {
+    GtkWidget *sub = gtk_menu_new ();
+    /* submenu-action: its state is TRUE while the submenu is open; programs
+     * fill the submenu when it turns TRUE (Mousepad's recent files, tabs) */
+    gchar *sub_action = nullptr;
+    if (g_menu_model_get_item_attribute (model, i, "submenu-action", "s", &sub_action)) {
+      g_object_set_data_full (G_OBJECT (item), "gtkqt-submenu-action", sub_action, g_free);
+      if (auto *qm = gtkqt_q<QMenu> (sub)) {
+        auto set = [item] (bool open) {
+          const char *name = (const char *) g_object_get_data (G_OBJECT (item), "gtkqt-submenu-action");
+          QByteArray full = name, prefix, act = full;
+          int dot = full.indexOf ('.');
+          if (dot > 0) { prefix = full.left (dot); act = full.mid (dot + 1); }
+          GActionGroup *g = gtkqt_find_action_group (item, prefix);
+          if (g && g_action_group_has_action (g, act.constData ()))
+            g_action_group_change_action_state (g, act.constData (), g_variant_new_boolean (open));
+        };
+        QObject::connect (qm, &QMenu::aboutToShow, qm, [set] { set (true); });
+        QObject::connect (qm, &QMenu::aboutToHide, qm, [set] { set (false); });
+      }
+    }
+    gtk_menu_shell_bind_model (GTK_MENU_SHELL (sub), submenu, nullptr, TRUE);
+    gtk_menu_item_set_submenu (GTK_MENU_ITEM (item), sub);
+    g_object_unref (submenu);
+  }
+  if (action) {
+    if (target) gtk_actionable_set_action_target_value (GTK_ACTIONABLE (item), target);
+    gtk_actionable_set_action_name (GTK_ACTIONABLE (item), action);
+  }
+  /* accelerators: the item's own, or the application's for its action */
+  QStringList accels;
+  if (accel) accels << gtkqt_str (accel);
+  if (action) {
+    gchar *d = g_action_print_detailed_name (action, target);
+    if (GApplication *ga = g_application_get_default ())
+      if (GTK_IS_APPLICATION (ga)) accels += gtkqt_application_accels (GTK_APPLICATION (ga), gtkqt_str (d));
+    g_free (d);
+  }
+  if (!accels.isEmpty ()) {
+    QKeySequence ks = gtkqt_accel_to_keyseq (accels.first ().toUtf8 ().constData ());
+    if (auto *a = gtkqt_q<QAction> (item)) a->setShortcut (ks);
+    /* the accel label goes with the label when a program repacks it */
+    std::function<void (GtkWidget *)> mark = [&] (GtkWidget *w) {
+      if (GTK_IS_LABEL (w)) g_object_set_data_full (G_OBJECT (w), "gtkqt-accel", g_strdup (ks.toString ().toUtf8 ().constData ()), g_free);
+      for (GList *l = w->priv->children; l; l = l->next) mark ((GtkWidget *) l->data);
+    };
+    mark (item);
+  }
+  gtk_widget_show (item);
+  if (target) g_variant_unref (target);
+  g_free (label);
+  g_free (action);
+  g_free (accel);
+  return item;
+}
+
+static void mt_fill_entry (MTSection *s, int i, MTEntry &e)
+{
+  GMenuModel *section = g_menu_model_get_item_link (s->model, i, G_MENU_LINK_SECTION);
+  if (section) {
+    e.sub = mt_section_new (s->t, s, section);
+    gchar *l = nullptr;
+    if (g_menu_model_get_item_attribute (s->model, i, G_MENU_ATTRIBUTE_LABEL, "s", &l)) { e.sub->separator_label = l; g_free (l); }
+    g_object_unref (section);
+    return;
+  }
+  gchar *hw = nullptr, *action = nullptr;
+  g_menu_model_get_item_attribute (s->model, i, "hidden-when", "s", &hw);
+  g_menu_model_get_item_attribute (s->model, i, G_MENU_ATTRIBUTE_ACTION, "s", &action);
+  e.hidden_when = hw;
+  e.action = action;
+  g_free (hw);
+  g_free (action);
+  if (!mt_hidden (s->t, e)) e.item = mt_make_item (s->t, s->model, i);
+}
+
+/* the widgets as they are now, in menu order */
+static void mt_collect (MTSection *s, QList<GtkWidget *> &out);
+static void mt_collect_entry (MTEntry &e, QList<GtkWidget *> &out)
+{
+  if (e.sub) mt_collect (e.sub, out);
+  else if (e.item) out << e.item;
+}
+static void mt_collect (MTSection *s, QList<GtkWidget *> &out)
+{
+  if (s->separator) out << s->separator;
+  for (MTEntry &e : s->entries) mt_collect_entry (e, out);
+}
+
+static void mt_items_changed (GMenuModel *, gint pos, gint removed, gint added, MTSection *s)
+{
+  /* GTK removes by position: a program may have replaced one of our items
+   * by its own at the same place (Mousepad's old style menus) */
+  QList<GtkWidget *> before, gone, replaced;
+  mt_collect (s->t->root, before);
+  for (int k = 0; k < removed && pos + k < (int) s->entries.size (); k++) mt_collect_entry (s->entries[pos + k], gone);
+  GList *kids = s->t->shell->priv->children;
+  for (GtkWidget *w : gone) {
+    auto *actual = (GtkWidget *) g_list_nth_data (kids, before.indexOf (w));
+    if (actual && actual != w && !before.contains (actual)) replaced << actual;
+  }
+  for (int k = 0; k < removed && pos < (int) s->entries.size (); k++) {
+    mt_entry_clear (s->entries[pos]);
+    s->entries.erase (s->entries.begin () + pos);
+  }
+  for (GtkWidget *w : replaced) gtk_widget_destroy (w);
+  for (int k = 0; k < added; k++) {
+    s->entries.insert (s->entries.begin () + pos + k, MTEntry ());
+    mt_fill_entry (s, pos + k, s->entries[pos + k]);
+  }
+  mt_sync (s->t);
+}
+
+static MTSection *mt_section_new (MTracker *t, MTSection *parent, GMenuModel *model)
+{
+  auto *s = new MTSection;
+  s->t = t;
+  s->parent = parent;
+  s->model = (GMenuModel *) g_object_ref (model);
+  int n = g_menu_model_get_n_items (model);
+  s->entries.resize (n);
+  for (int i = 0; i < n; i++) mt_fill_entry (s, i, s->entries[i]);
+  s->changed = g_signal_connect (model, "items-changed", G_CALLBACK (mt_items_changed), s);
+  return s;
+}
+
+/* separators, then the widgets in model order (as GTK's tracker) */
+static int mt_layout (MTSection *s, QList<GtkWidget *> &out, bool could_have_separator)
+{
+  QList<GtkWidget *> mine;
+  int n = 0;
+  for (MTEntry &e : s->entries) {
+    if (e.sub) {
+      bool sep = (s->t->with_separators && n > 0) || !e.sub->separator_label.isEmpty ();
+      n += mt_layout (e.sub, mine, sep);
+    } else if (e.item) {
+      mine << e.item;
+      n++;
+    }
+  }
+  bool want = s->parent && could_have_separator && n > 0;
+  if (want && !s->separator) {
+    s->separator = gtk_separator_menu_item_new ();
+    gtk_widget_show (s->separator);
+  } else if (!want && s->separator) {
+    gtk_widget_destroy (s->separator);
+    s->separator = nullptr;
+  }
+  if (s->separator) out << s->separator;
+  out += mine;
+  return n + (s->separator ? 1 : 0);
+}
+
+static void mt_sync (MTracker *t)
+{
+  if (t->dead) return;
+  QList<GtkWidget *> order;
+  mt_layout (t->root, order, false);
+  /* the tracker's widgets keep their relative order; insert the new ones */
+  for (int i = 0; i < order.size (); i++) {
+    GtkWidget *w = order.at (i);
+    if (g_object_get_data (G_OBJECT (w), "gtkqt-tracked")) continue;   /* programs may move or replace ours */
+    g_object_set_data (G_OBJECT (w), "gtkqt-tracked", GINT_TO_POINTER (1));
+    gtk_menu_shell_insert (GTK_MENU_SHELL (t->shell), w, i);
+  }
+}
+
+/* hidden-when follows the action: checked again when the menu opens */
+static bool mt_refresh_hidden (MTSection *s)
+{
+  bool changed = false;
+  for (size_t i = 0; i < s->entries.size (); i++) {
+    MTEntry &e = s->entries[i];
+    if (e.sub) { changed |= mt_refresh_hidden (e.sub); continue; }
+    if (e.hidden_when.isEmpty ()) continue;
+    bool hide = mt_hidden (s->t, e);
+    if (hide && e.item) { GtkWidget *w = e.item; e.item = nullptr; gtk_widget_destroy (w); changed = true; }
+    else if (!hide && !e.item) { e.item = mt_make_item (s->t, s->model, (int) i); changed = true; }
+  }
+  return changed;
+}
+
+static void mt_refresh (MTracker *t)
+{
+  if (t->dead) return;
+  if (mt_refresh_hidden (t->root)) mt_sync (t);
+  /* the menu may have been attached since its items were made */
+  QList<GtkWidget *> ours;
+  mt_collect (t->root, ours);
+  for (GtkWidget *item : ours) {
+    gtkqt_action_helper_rebind (item);
+    if (GTK_IS_MENU_ITEM (item))
+      if (GtkWidget *sub = gtk_menu_item_get_submenu (GTK_MENU_ITEM (item)))
+        if (auto *st = (MTracker *) g_object_get_data (G_OBJECT (sub), "gtkqt-menu-tracker")) mt_refresh (st);
+  }
+}
+
+static void mt_free (gpointer p)
+{
+  auto *t = (MTracker *) p;
+  t->dead = true;
+  for (MTWatch *w : t->watches) {
+    if (w->g) {
+      for (gulong id : w->ids) g_signal_handler_disconnect (w->g, id);
+      g_object_remove_weak_pointer (G_OBJECT (w->g), (gpointer *) &w->g);
+    }
+    delete w;
+  }
+  if (t->root) mt_section_free (t->root);
+  delete t;
+}
+
+/* ======================================================================
  * GtkMenuShell / GtkMenuBar / GtkMenu
  * ====================================================================== */
 static QAction *item_action (GtkWidget *child)
@@ -244,10 +585,31 @@ static void shell_add (GtkContainer *c, GtkWidget *child)
 
 static QObject *menubar_create (GtkWidget *) { return new QMenuBar; }
 
+/* GTK's select / deselect follow the highlighted item */
+static void menu_set_selected (QWidget *menu, QAction *a)
+{
+  QPointer<QAction> *prev = menu->property ("_gtkqt_selected").value<QPointer<QAction> *> ();
+  if (!prev) {
+    prev = new QPointer<QAction>;
+    menu->setProperty ("_gtkqt_selected", QVariant::fromValue (prev));
+    QObject::connect (menu, &QObject::destroyed, [prev] { delete prev; });
+  }
+  if (prev->data () == a) return;
+  if (QAction *old = prev->data ())
+    if (GtkWidget *ow = gtkqt_from_qobject (old)) if (!ow->priv->destroyed) g_signal_emit_by_name (ow, "deselect");
+  *prev = a;
+  if (a)
+    if (GtkWidget *nw = gtkqt_from_qobject (a)) if (GTK_IS_MENU_ITEM (nw)) g_signal_emit_by_name (nw, "select");
+}
+
 static QObject *menu_create (GtkWidget *w)
 {
   auto *m = new QMenu;
-  gtkqt_connect (w, m, &QMenu::aboutToHide, [] (GtkWidget *mw) { g_signal_emit_by_name (mw, "deactivate"); });
+  gtkqt_connect (w, m, &QMenu::aboutToHide, [] (GtkWidget *mw) {
+    if (auto *qm = gtkqt_q<QMenu> (mw)) menu_set_selected (qm, nullptr);
+    g_signal_emit_by_name (mw, "deactivate");
+  });
+  QObject::connect (m, &QMenu::hovered, m, [m] (QAction *a) { menu_set_selected (m, a); });
   return m;
 }
 
@@ -292,10 +654,31 @@ void gtk_menu_bar_append (GtkMenuBar *menu, GtkWidget *child) { gtk_menu_shell_a
 
 GtkWidget *gtk_menu_bar_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_MENU_BAR, nullptr); }
 
+void gtk_menu_shell_bind_model (GtkMenuShell *menu_shell, GMenuModel *model, const gchar *, gboolean with_separators)
+{
+  GtkWidget *shell = GTK_WIDGET (menu_shell);
+  g_object_set_data (G_OBJECT (shell), "gtkqt-menu-tracker", nullptr);
+  GList *old = g_list_copy (shell->priv->children);
+  for (GList *l = old; l; l = l->next) gtk_widget_destroy ((GtkWidget *) l->data);
+  g_list_free (old);
+  if (!model) return;
+  auto *t = new MTracker;
+  t->shell = shell;
+  t->with_separators = with_separators && !GTK_IS_MENU_BAR (shell);
+  t->root = mt_section_new (t, nullptr, model);
+  g_object_set_data_full (G_OBJECT (shell), "gtkqt-menu-tracker", t, mt_free);
+  mt_sync (t);
+  if (auto *m = gtkqt_q<QMenu> (shell)) QObject::connect (m, &QMenu::aboutToShow, m, [t] { mt_refresh (t); });
+  /* a menubar finds its window's actions once it is packed */
+  g_signal_connect_data (shell, "hierarchy-changed", G_CALLBACK (+[] (GtkWidget *w, GtkWidget *, gpointer) {
+    if (auto *tt = (MTracker *) g_object_get_data (G_OBJECT (w), "gtkqt-menu-tracker")) mt_refresh (tt);
+  }), nullptr, nullptr, (GConnectFlags) 0);
+}
+
 GtkWidget *gtk_menu_bar_new_from_model (GMenuModel *model)
 {
   GtkWidget *w = gtk_menu_bar_new ();
-  if (QWidget *mb = gtkqt_qw (w)) gtkqt_menubar_fill_from_model (mb, model, w);
+  gtk_menu_shell_bind_model (GTK_MENU_SHELL (w), model, nullptr, FALSE);
   return w;
 }
 
@@ -304,12 +687,7 @@ GtkWidget *gtk_menu_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_MEN
 GtkWidget *gtk_menu_new_from_model (GMenuModel *model)
 {
   GtkWidget *w = gtk_menu_new ();
-  if (auto *m = gtkqt_q<QMenu> (w)) {
-    bool sep = false;
-    m->setProperty ("_gtkqt_context", QVariant::fromValue ((void *) w));
-    fill_from_model (m, model, w, &sep);
-    QObject::connect (m, &QMenu::aboutToShow, m, [m] { refresh_model_actions (m); });
-  }
+  gtk_menu_shell_bind_model (GTK_MENU_SHELL (w), model, nullptr, TRUE);
   return w;
 }
 
@@ -349,6 +727,8 @@ void gtk_menu_popdown (GtkMenu *menu) { if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET
 void gtk_menu_attach_to_widget (GtkMenu *menu, GtkWidget *attach_widget, gpointer)
 {
   g_object_set_data (G_OBJECT (menu), "gtkqt-attach-widget", attach_widget);
+  /* a model menu now reaches its actions */
+  if (auto *t = (MTracker *) g_object_get_data (G_OBJECT (menu), "gtkqt-menu-tracker")) mt_refresh (t);
 }
 void gtk_menu_detach (GtkMenu *menu) { g_object_set_data (G_OBJECT (menu), "gtkqt-attach-widget", nullptr); }
 /* the widget the menu pops up from: its menu item for a submenu */
@@ -372,13 +752,32 @@ void gtk_menu_set_title (GtkMenu *menu, const gchar *title) { if (auto *m = gtkq
 static QObject *menu_item_create (GtkWidget *w)
 {
   auto *a = new QAction (nullptr);
-  gtkqt_connect (w, a, &QAction::triggered, [] (GtkWidget *mw, bool) {
-    g_signal_emit_by_name (mw, "activate");
-    if (mw->priv->destroyed) return;
-    if (const char *action = (const char *) g_object_get_data (G_OBJECT (mw), "gtkqt-action-name"))
-      gtkqt_activate_action (mw, action, (GVariant *) g_object_get_data (G_OBJECT (mw), "gtkqt-action-target"));
-  });
+  gtkqt_connect (w, a, &QAction::triggered, [] (GtkWidget *mw, bool) { g_signal_emit_by_name (mw, "activate"); });
   return a;
+}
+
+/* "activate" runs the item's action (GtkActionable), so a program that
+ * emits it on an item runs the action too */
+static void menu_item_real_activate (GtkWidget *mw)
+{
+  if (const char *action = (const char *) g_object_get_data (G_OBJECT (mw), "gtkqt-action-name")) {
+    gtkqt_activate_action (mw, action, (GVariant *) g_object_get_data (G_OBJECT (mw), "gtkqt-action-target"));
+    if (!mw->priv->destroyed) gtkqt_action_helper_sync (mw);
+  }
+}
+
+/* the state an action gives a menu item, without activating it */
+void gtkqt_menu_item_show_state (GtkWidget *item, gboolean radio, gboolean active)
+{
+  auto *qa = gtkqt_q<QAction> (item);
+  if (!qa) return;
+  qa->setCheckable (true);
+  if (radio && !qa->actionGroup ()) {
+    auto *grp = new QActionGroup (qa);
+    grp->setExclusionPolicy (QActionGroup::ExclusionPolicy::ExclusiveOptional);
+    grp->addAction (qa);
+  }
+  if (qa->isChecked () != !!active) qa->setChecked (active);
 }
 
 static void menu_item_place (GtkContainer *c, GtkWidget *child)
@@ -393,14 +792,44 @@ static void menu_item_place (GtkContainer *c, GtkWidget *child)
       if (GtkWidget *f = find_label ((GtkWidget *) l->data)) return f;
     return nullptr;
   };
+  /* a check button (or check item) packed beside the label shows as the
+   * item's check mark (Mousepad's "old style" menus) */
+  std::function<GtkWidget *(GtkWidget *)> find_toggle = [&] (GtkWidget *w) -> GtkWidget * {
+    if (GTK_IS_CHECK_BUTTON (w) || GTK_IS_CHECK_MENU_ITEM (w)) return w;
+    for (GList *l = w->priv->children; l; l = l->next)
+      if (GtkWidget *f = find_toggle ((GtkWidget *) l->data)) return f;
+    return nullptr;
+  };
+  if (GtkWidget *toggle = find_toggle (child)) {
+    auto show = +[] (GtkWidget *tg, GParamSpec *, GtkWidget *item) {
+      gboolean on = FALSE;
+      g_object_get (tg, "active", &on, nullptr);
+      gtkqt_menu_item_show_state (item, GTK_IS_CHECK_MENU_ITEM (tg) && gtk_check_menu_item_get_draw_as_radio (GTK_CHECK_MENU_ITEM (tg)), on);
+    };
+    show (toggle, nullptr, GTK_WIDGET (c));
+    g_signal_connect_object (toggle, "notify::active", G_CALLBACK (show), c, (GConnectFlags) 0);
+  }
   GtkWidget *label = find_label (child);
   if (!label) return;
-  a->setText (gtkqt_str (gtk_label_get_text (GTK_LABEL (label))).replace ('&', QStringLiteral ("&&")));
+  if (const char *ks = (const char *) g_object_get_data (G_OBJECT (label), "gtkqt-accel"))
+    if (a->shortcut ().isEmpty ()) a->setShortcut (QKeySequence (QString::fromUtf8 (ks)));
+  auto text = +[] (GtkWidget *l) {
+    QString t = gtk_label_get_use_underline (GTK_LABEL (l)) ? gtkqt_mnemonic (gtk_label_get_label (GTK_LABEL (l)))
+                                                           : gtkqt_str (gtk_label_get_text (GTK_LABEL (l))).replace ('&', QStringLiteral ("&&"));
+    while (t.endsWith (' ')) t.chop (1);   /* padding before an accelerator */
+    return t;
+  };
+  a->setText (text (label));
   /* programs change the item's text through its label */
   if (!g_object_get_data (G_OBJECT (label), "gtkqt-menu-label")) {
     g_object_set_data (G_OBJECT (label), "gtkqt-menu-label", c);
     g_signal_connect_object (label, "notify::label", G_CALLBACK (+[] (GtkWidget *l, GParamSpec *, GtkWidget *item) {
-      if (auto *qa = gtkqt_q<QAction> (item)) qa->setText (gtkqt_str (gtk_label_get_text (GTK_LABEL (l))).replace ('&', QStringLiteral ("&&")));
+      if (auto *qa = gtkqt_q<QAction> (item)) {
+        QString t = gtk_label_get_use_underline (GTK_LABEL (l)) ? gtkqt_mnemonic (gtk_label_get_label (GTK_LABEL (l)))
+                                                               : gtkqt_str (gtk_label_get_text (GTK_LABEL (l))).replace ('&', QStringLiteral ("&&"));
+        while (t.endsWith (' ')) t.chop (1);
+        qa->setText (t);
+      }
     }), c, (GConnectFlags) 0);
   }
 }
@@ -416,8 +845,8 @@ static void gtk_menu_item_class_init (GtkMenuItemClass *klass)
   G_OBJECT_CLASS (klass)->dispose = menu_item_dispose;
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), menu_item_create);
   gtkqt_set_place (GTK_CONTAINER_CLASS (klass), menu_item_place, menu_item_unplace);
-  g_signal_new ("activate", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_ACTION), 0, nullptr,
-                nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new_class_handler ("activate", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_ACTION),
+                              G_CALLBACK (menu_item_real_activate), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("activate-item", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_string ("label", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_menu_item_set_label (GTK_MENU_ITEM (o), g_value_get_string (v)); },
@@ -660,7 +1089,20 @@ gboolean gtk_check_menu_item_get_active (GtkCheckMenuItem *item)
   return a && a->isChecked ();
 }
 
-void gtk_check_menu_item_set_draw_as_radio (GtkCheckMenuItem *, gboolean) {}
+void gtk_check_menu_item_set_draw_as_radio (GtkCheckMenuItem *item, gboolean draw_as_radio)
+{
+  g_object_set_data (G_OBJECT (item), "gtkqt-draw-as-radio", draw_as_radio ? GINT_TO_POINTER (1) : nullptr);
+  auto *qa = gtkqt_q<QAction> (GTK_WIDGET (item));
+  if (!qa) return;
+  if (draw_as_radio && !qa->actionGroup ()) {
+    auto *grp = new QActionGroup (qa);
+    grp->setExclusionPolicy (QActionGroup::ExclusionPolicy::ExclusiveOptional);
+    grp->addAction (qa);
+  } else if (!draw_as_radio && qa->actionGroup () && qa->actionGroup ()->parent () == qa) {
+    delete qa->actionGroup ();
+  }
+}
+gboolean gtk_check_menu_item_get_draw_as_radio (GtkCheckMenuItem *item) { return g_object_get_data (G_OBJECT (item), "gtkqt-draw-as-radio") != nullptr; }
 
 static void radio_menu_join (GtkWidget *w, GSList *group)
 {
@@ -1389,7 +1831,12 @@ gboolean gtk_tool_item_get_visible_horizontal (GtkToolItem *item) { return !g_ob
 gboolean gtk_tool_item_get_visible_vertical (GtkToolItem *item) { return !g_object_get_data (G_OBJECT (item), "gtkqt-hide-vertical"); }
 
 GtkToolItem *gtk_separator_tool_item_new (void) { return (GtkToolItem *) g_object_new (GTK_TYPE_SEPARATOR_TOOL_ITEM, nullptr); }
-void gtk_tool_item_set_tooltip_text (GtkToolItem *tool_item, const gchar *text) { gtk_widget_set_tooltip_text (GTK_WIDGET (tool_item), text); }
+/* GTK puts it on the item's child (the button), where programs read it */
+void gtk_tool_item_set_tooltip_text (GtkToolItem *tool_item, const gchar *text)
+{
+  gtk_widget_set_tooltip_text (GTK_WIDGET (tool_item), text);
+  if (GtkWidget *child = GTK_BIN (tool_item)->child) gtk_widget_set_tooltip_text (child, text);
+}
 
 void gtk_tool_item_set_expand (GtkToolItem *tool_item, gboolean expand)
 {
