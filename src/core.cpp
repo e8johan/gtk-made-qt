@@ -1526,6 +1526,9 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 {
   GtkWidget *w = widget;
   if (!w) return false;
+  /* GTK unmaps a widget before it destroys it: nothing is allocated,
+   * drawn or told about events while its children are torn down */
+  if (w->priv->in_destruction) return false;
   if (watched != w->priv->obj.data ()) {
     /* a list's rows live in its scroll area's viewport, GTK's bin_window:
      * mouse events there reach the widget in viewport coordinates */
@@ -3590,7 +3593,7 @@ void gtk_widget_set_visual (GtkWidget *widget, GdkVisual *visual)
 
 gboolean gtk_widget_get_app_paintable (GtkWidget *widget) { return (widget->flags & GTK_APP_PAINTABLE) != 0; }
 gboolean gtk_widget_has_screen (GtkWidget *widget) { return gtk_widget_get_toplevel (widget) && GTK_IS_WINDOW (gtk_widget_get_toplevel (widget)); }
-gboolean gtk_widget_in_destruction (GtkWidget *widget) { return widget->priv && widget->priv->destroyed; }
+gboolean gtk_widget_in_destruction (GtkWidget *widget) { return widget->priv && (widget->priv->in_destruction || widget->priv->destroyed); }
 
 gboolean gtk_widget_has_visible_focus (GtkWidget *widget)
 {

@@ -1832,6 +1832,11 @@ public:
   {
     /* moving the cursor with the keyboard shows it, as in GTK */
     if (QWidget *win = window ()) if (!win->testAttribute (Qt::WA_KeyboardFocusChange)) { win->setAttribute (Qt::WA_KeyboardFocusChange); viewport ()->update (); }
+    if (e->key () == Qt::Key_F && (e->modifiers () & ~Qt::KeypadModifier) == Qt::ControlModifier && gw && !gw->priv->destroyed) {
+      gboolean handled = FALSE;
+      g_signal_emit_by_name (gw, "start-interactive-search", &handled);
+      if (handled) return;
+    }
     QTreeView::keyPressEvent (e);
   }
   void keyboardSearch (const QString &search) override
@@ -1969,8 +1974,24 @@ static void gtk_tree_view_class_init (GtkTreeViewClass *klass)
               [] (GObject *o, const GValue *v) { gtk_tree_view_set_reorderable (GTK_TREE_VIEW (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("fixed-height-mode", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (o), g_value_get_boolean (v)); }, nullptr);
-  gtkqt_prop (klass, g_param_spec_boolean ("enable-search", nullptr, nullptr, TRUE, RW), [] (GObject *, const GValue *) {}, nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("search-column", nullptr, nullptr, -1, G_MAXINT, -1, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("enable-search", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_set_enable_search (GTK_TREE_VIEW (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tree_view_get_enable_search (GTK_TREE_VIEW (o))); });
+  gtkqt_prop (klass, g_param_spec_int ("search-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_set_search_column (GTK_TREE_VIEW (o), g_value_get_int (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_tree_view_get_search_column (GTK_TREE_VIEW (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("show-expanders", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_set_show_expanders (GTK_TREE_VIEW (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tree_view_get_show_expanders (GTK_TREE_VIEW (o))); });
+  /* Ctrl+F (and typing, in GTK) starts the search; programs may show
+   * their own search instead and return TRUE */
+  g_signal_new_class_handler ("start-interactive-search", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION),
+                              G_CALLBACK (+[] (GtkTreeView *view) -> gboolean {
+                                if (!gtk_tree_view_get_enable_search (view)) return FALSE;
+                                gtk_widget_grab_focus (GTK_WIDGET (view));
+                                return TRUE;
+                              }),
+                              g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 0);
 }
 
 /* GtkTreeSelection */
@@ -2105,7 +2126,7 @@ void gtk_tree_view_set_model (GtkTreeView *view, GtkTreeModel *model)
   QItemSelectionModel *old = tv->selectionModel ();
   tv->setSelectionModel (new GtkQtSelectionModel (a, w, a));
   delete old;
-  tv->setRootIsDecorated (!(gtk_tree_model_get_flags (model) & GTK_TREE_MODEL_LIST_ONLY));
+  tv->setRootIsDecorated (!(gtk_tree_model_get_flags (model) & GTK_TREE_MODEL_LIST_ONLY) && gtk_tree_view_get_show_expanders (GTK_TREE_VIEW (w)));
   /* GTK searches the first text column unless told otherwise */
   if (!d->search_column_set) {
     d->search_column = -1;
@@ -3239,7 +3260,14 @@ gboolean gtk_tree_view_get_rules_hint (GtkTreeView *view) { QTreeView *tv = qtv 
 gboolean gtk_tree_view_get_reorderable (GtkTreeView *) { return FALSE; }
 void gtk_tree_view_set_fixed_height_mode (GtkTreeView *view, gboolean enable) { if (QTreeView *tv = qtv (view)) tv->setUniformRowHeights (enable || tv->uniformRowHeights ()); }
 void gtk_tree_view_set_enable_tree_lines (GtkTreeView *, gboolean) {}
-void gtk_tree_view_set_show_expanders (GtkTreeView *view, gboolean enabled) { if (QTreeView *tv = qtv (view)) tv->setItemsExpandable (enabled); }
+/* without expanders the first level takes no room for them; rows still
+ * expand when the program asks */
+void gtk_tree_view_set_show_expanders (GtkTreeView *view, gboolean enabled)
+{
+  g_object_set_data (G_OBJECT (view), "gtkqt-no-expanders", GINT_TO_POINTER (!enabled));
+  if (QTreeView *tv = qtv (view)) tv->setRootIsDecorated (enabled);
+}
+gboolean gtk_tree_view_get_show_expanders (GtkTreeView *view) { return !g_object_get_data (G_OBJECT (view), "gtkqt-no-expanders"); }
 void gtk_tree_view_set_level_indentation (GtkTreeView *view, gint indentation)
 {
   if (QTreeView *tv = qtv (view)) tv->setIndentation (tv->style ()->pixelMetric (QStyle::PM_TreeViewIndentation) + indentation);

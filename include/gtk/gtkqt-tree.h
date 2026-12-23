@@ -647,6 +647,7 @@ gboolean           gtk_tree_view_get_reorderable (GtkTreeView *tree_view);
 void               gtk_tree_view_set_fixed_height_mode (GtkTreeView *tree_view, gboolean enable);
 void               gtk_tree_view_set_enable_tree_lines (GtkTreeView *tree_view, gboolean enabled);
 void               gtk_tree_view_set_show_expanders (GtkTreeView *tree_view, gboolean enabled);
+gboolean           gtk_tree_view_get_show_expanders (GtkTreeView *tree_view);
 void               gtk_tree_view_set_level_indentation (GtkTreeView *tree_view, gint indentation);
 void               gtk_tree_view_set_hover_selection (GtkTreeView *tree_view, gboolean hover);
 void               gtk_tree_view_set_rubber_banding (GtkTreeView *tree_view, gboolean enable);

@@ -1736,6 +1736,19 @@ static void gtk_entry_class_init (GtkEntryClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_uint (v, gtk_entry_get_text_length (GTK_ENTRY (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("visibility", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_visibility (GTK_ENTRY (o), g_value_get_boolean (v)); }, nullptr);
+  /* GTK 3's (deprecated) room between the frame and the text */
+  gtkqt_prop (klass, g_param_spec_boxed ("inner-border", nullptr, nullptr, gtk_border_get_type (), RW),
+              [] (GObject *o, const GValue *v) {
+                auto *b = (const GtkBorder *) g_value_get_boxed (v);
+                if (QLineEdit *l = editable_line (GTK_EDITABLE (o)))
+                  l->setTextMargins (b ? QMargins (b->left, b->top, b->right, b->bottom) : QMargins ());
+              },
+              [] (GObject *o, GValue *v) {
+                QLineEdit *l = editable_line (GTK_EDITABLE (o));
+                QMargins m = l ? l->textMargins () : QMargins ();
+                GtkBorder b = { (gint16) m.left (), (gint16) m.right (), (gint16) m.top (), (gint16) m.bottom () };
+                g_value_set_boxed (v, &b);
+              });
   gtkqt_prop (klass, g_param_spec_boolean ("truncate-multiline", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-truncate-multiline", GINT_TO_POINTER (g_value_get_boolean (v))); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-truncate-multiline") != nullptr); });
