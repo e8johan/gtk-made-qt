@@ -18,6 +18,23 @@ typedef struct _GtkTreePath GtkTreePath;
 typedef struct _GtkTreeRowReference GtkTreeRowReference;
 typedef struct _GtkListStore GtkListStore;
 typedef struct _GtkTreeStore GtkTreeStore;
+/* as in GTK 3, so programs can subclass the stores */
+struct _GtkListStore { GObject parent; gpointer priv; };
+struct _GtkTreeStore { GObject parent; gpointer priv; };
+typedef struct _GtkListStoreClass {
+  GObjectClass parent_class;
+  void (*_gtk_reserved1) (void);
+  void (*_gtk_reserved2) (void);
+  void (*_gtk_reserved3) (void);
+  void (*_gtk_reserved4) (void);
+} GtkListStoreClass;
+typedef struct _GtkTreeStoreClass {
+  GObjectClass parent_class;
+  void (*_gtk_reserved1) (void);
+  void (*_gtk_reserved2) (void);
+  void (*_gtk_reserved3) (void);
+  void (*_gtk_reserved4) (void);
+} GtkTreeStoreClass;
 typedef struct _GtkTreeSelection GtkTreeSelection;
 typedef struct _GtkTreeViewColumn GtkTreeViewColumn;
 typedef struct _GtkCellRenderer GtkCellRenderer;

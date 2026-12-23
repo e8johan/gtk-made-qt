@@ -466,10 +466,6 @@ struct StoreData {
 };
 }
 
-struct _GtkListStore { GObject parent_instance; gpointer priv; };
-struct _GtkTreeStore { GObject parent_instance; gpointer priv; };
-typedef struct { GObjectClass parent_class; } GtkListStoreClass;
-typedef struct { GObjectClass parent_class; } GtkTreeStoreClass;
 struct StoreObj { GObject parent_instance; gpointer priv; };
 static StoreData *store (gpointer model) { return static_cast<StoreData *> (((StoreObj *) model)->priv); }
 

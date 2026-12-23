@@ -332,6 +332,9 @@ GType gdk_modifier_type_get_type (void) G_GNUC_CONST;
 GType gdk_event_get_type (void);
 #define GDK_TYPE_RECTANGLE (gdk_rectangle_get_type ())
 GType gdk_rectangle_get_type (void);
+gboolean gdk_rectangle_intersect (const GdkRectangle *src1, const GdkRectangle *src2, GdkRectangle *dest);
+void     gdk_rectangle_union (const GdkRectangle *src1, const GdkRectangle *src2, GdkRectangle *dest);
+gboolean gdk_rectangle_equal (const GdkRectangle *rect1, const GdkRectangle *rect2);
 #define GDK_TYPE_RGBA (gdk_rgba_get_type ())
 GType gdk_rgba_get_type (void);
 

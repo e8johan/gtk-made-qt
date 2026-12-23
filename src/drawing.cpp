@@ -512,6 +512,33 @@ GType gdk_rectangle_get_type (void)
   return t;
 }
 
+/* as GDK: an empty intersection gives dest 0 x 0 (and FALSE) */
+gboolean gdk_rectangle_intersect (const GdkRectangle *src1, const GdkRectangle *src2, GdkRectangle *dest)
+{
+  int x = MAX (src1->x, src2->x), y = MAX (src1->y, src2->y);
+  int x2 = MIN (src1->x + src1->width, src2->x + src2->width);
+  int y2 = MIN (src1->y + src1->height, src2->y + src2->height);
+  if (x2 > x && y2 > y) {
+    if (dest) { dest->x = x; dest->y = y; dest->width = x2 - x; dest->height = y2 - y; }
+    return TRUE;
+  }
+  if (dest) dest->width = dest->height = 0;
+  return FALSE;
+}
+
+void gdk_rectangle_union (const GdkRectangle *src1, const GdkRectangle *src2, GdkRectangle *dest)
+{
+  int x = MIN (src1->x, src2->x), y = MIN (src1->y, src2->y);
+  dest->width = MAX (src1->x + src1->width, src2->x + src2->width) - x;
+  dest->height = MAX (src1->y + src1->height, src2->y + src2->height) - y;
+  dest->x = x; dest->y = y;
+}
+
+gboolean gdk_rectangle_equal (const GdkRectangle *a, const GdkRectangle *b)
+{
+  return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height;
+}
+
 GType gdk_rgba_get_type (void)
 {
   static GType t = g_boxed_type_register_static ("GdkRGBA",
