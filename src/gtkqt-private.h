@@ -79,6 +79,7 @@ struct _GtkWidgetPrivate {
   GList *children = nullptr;       /* containers: children in order */
   GdkWindow *gdk_window = nullptr;
   QByteArray scratch;              /* storage for returned const gchar* */
+  QList<QByteArray> scratch_ring;  /* the last strings handed out (see gtkqt_ret) */
   QByteArray scratch2;
   QStringList css_classes;
   QMap<QByteArray, GActionGroup *> action_groups;   /* gtk_widget_insert_action_group */

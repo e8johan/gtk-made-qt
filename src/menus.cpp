@@ -1621,7 +1621,8 @@ static void gtk_tool_button_class_init (GtkToolButtonClass *klass)
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), tool_button_create);
   g_signal_new ("clicked", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_string ("label", nullptr, nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) { gtk_tool_button_set_label (GTK_TOOL_BUTTON (o), g_value_get_string (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_tool_button_set_label (GTK_TOOL_BUTTON (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_tool_button_get_label (GTK_TOOL_BUTTON (o))); });
   gtkqt_prop (klass, g_param_spec_string ("icon-name", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (o), g_value_get_string (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_string ("stock-id", nullptr, nullptr, nullptr, RW),
@@ -1735,9 +1736,34 @@ void gtk_tool_button_set_icon_name (GtkToolButton *button, const gchar *icon_nam
   if (auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button))) b->setIcon (gtkqt_icon (icon_name));
 }
 
+/* a toolbar button's label never has a mnemonic in GTK: with
+ * use-underline the underscores are just dropped ("__" stays "_"); the
+ * mnemonic only works in the overflow menu */
+static void tool_button_sync_text (GtkToolButton *button)
+{
+  auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button));
+  if (!b) return;
+  QString label = gtkqt_str ((const char *) g_object_get_data (G_OBJECT (button), "gtkqt-label"));
+  if (g_object_get_data (G_OBJECT (button), "gtkqt-use-underline")) {
+    QString out;
+    for (int i = 0; i < label.size (); i++) {
+      if (label[i] == '_' && i + 1 < label.size ()) { if (label[i + 1] == '_') { out += '_'; i++; } continue; }
+      out += label[i];
+    }
+    label = out;
+  }
+  b->setText (label.replace ('&', QStringLiteral ("&&")));
+}
+
 void gtk_tool_button_set_label (GtkToolButton *button, const gchar *label)
 {
-  if (auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button))) b->setText (gtkqt_mnemonic (label));
+  g_object_set_data_full (G_OBJECT (button), "gtkqt-label", g_strdup (label), g_free);
+  tool_button_sync_text (button);
+}
+
+const gchar *gtk_tool_button_get_label (GtkToolButton *button)
+{
+  return (const gchar *) g_object_get_data (G_OBJECT (button), "gtkqt-label");
 }
 
 GtkToolItem *gtk_toggle_tool_button_new (void) { return (GtkToolItem *) g_object_new (GTK_TYPE_TOGGLE_TOOL_BUTTON, nullptr); }
@@ -1944,12 +1970,8 @@ void gtk_menu_shell_deselect (GtkMenuShell *shell)
 
 void gtk_tool_button_set_use_underline (GtkToolButton *button, gboolean use_underline)
 {
-  g_object_set_data (G_OBJECT (button), "gtkqt-use-underline", GINT_TO_POINTER (use_underline ? 1 : 0));
-  if (auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button))) {
-    /* without underlines, a "_" is a character of the label */
-    QString t = b->text ();
-    if (!use_underline && t.contains ('&')) b->setText (t.replace ('&', QStringLiteral ("&&")));
-  }
+  g_object_set_data (G_OBJECT (button), "gtkqt-use-underline", use_underline ? GINT_TO_POINTER (1) : nullptr);
+  tool_button_sync_text (button);
 }
 gboolean gtk_tool_button_get_use_underline (GtkToolButton *button)
 {

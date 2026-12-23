@@ -249,6 +249,7 @@ GtkToolItem *gtk_tool_button_new (GtkWidget *icon_widget, const gchar *label);
 GtkToolItem *gtk_tool_button_new_from_stock (const gchar *stock_id);
 void         gtk_tool_button_set_icon_name (GtkToolButton *button, const gchar *icon_name);
 void         gtk_tool_button_set_label (GtkToolButton *button, const gchar *label);
+const gchar *gtk_tool_button_get_label (GtkToolButton *button);
 void         gtk_tool_button_set_use_underline (GtkToolButton *button, gboolean use_underline);
 gboolean     gtk_tool_button_get_use_underline (GtkToolButton *button);
 void         gtk_tool_item_set_proxy_menu_item (GtkToolItem *tool_item, const gchar *menu_item_id, GtkWidget *menu_item);

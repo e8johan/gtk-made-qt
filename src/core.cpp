@@ -406,10 +406,19 @@ const gchar *gtk_check_version (guint major, guint, guint)
  * ====================================================================== */
 QString gtkqt_str (const gchar *s) { return s ? QString::fromUtf8 (s) : QString (); }
 
+/* GTK's getters return strings that stay valid until the property
+ * changes; programs read two (text, label) and keep both. The last few
+ * distinct strings are kept, and the same string comes back at the same
+ * address. */
 const char *gtkqt_ret (GtkWidget *w, const QString &s)
 {
-  w->priv->scratch = s.toUtf8 ();
-  return w->priv->scratch.constData ();
+  QByteArray b = s.toUtf8 ();
+  QList<QByteArray> &ring = w->priv->scratch_ring;
+  for (const QByteArray &r : ring)
+    if (r == b) return r.constData ();
+  if (ring.size () >= 8) ring.removeFirst ();
+  ring.append (b);
+  return ring.last ().constData ();
 }
 
 QString gtkqt_mnemonic (const gchar *s)
