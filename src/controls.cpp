@@ -850,10 +850,12 @@ static void button_update_text (GtkButton *button)
   syncing_button_label = false;
 }
 
+static void button_apply_image (GtkButton *button);
 void gtk_button_set_label (GtkButton *button, const gchar *label)
 {
   g_object_set_data_full (G_OBJECT (button), "gtkqt-label", g_strdup (label), g_free);
   button_update_text (button);
+  button_apply_image (button);
   g_object_notify (G_OBJECT (button), "label");
 }
 
@@ -883,24 +885,38 @@ void gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name)
   }
 }
 
+/* GTK 3 shows an image beside a label only with always-show-image (its
+ * gtk-button-images setting is off); an image alone always shows */
+static void button_apply_image (GtkButton *button)
+{
+  auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (button));
+  auto *image = (GtkWidget *) g_object_get_data (G_OBJECT (button), "gtkqt-image");
+  if (!b || !image) return;
+  const char *label = (const char *) g_object_get_data (G_OBJECT (button), "gtkqt-label");
+  bool show = gtkqt_api != 3 || !label || !*label || g_object_get_data (G_OBJECT (button), "gtkqt-always-show-image");
+  auto *l = gtkqt_q<QLabel> (image);
+  if (show && l && !l->pixmap (Qt::ReturnByValue).isNull ()) {
+    b->setIcon (QIcon (l->pixmap (Qt::ReturnByValue)));
+    b->setIconSize (l->pixmap (Qt::ReturnByValue).size ());
+  } else if (!show) {
+    b->setIcon (QIcon ());
+  }
+}
+
 void gtk_button_set_image (GtkButton *button, GtkWidget *image)
 {
   auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (button));
   if (!b || !image) return;
-  auto *l = gtkqt_q<QLabel> (image);
-  if (l && !l->pixmap (Qt::ReturnByValue).isNull ()) {
-    b->setIcon (QIcon (l->pixmap (Qt::ReturnByValue)));
-    b->setIconSize (l->pixmap (Qt::ReturnByValue).size ());
-  }
   g_object_ref_sink (image);
   g_object_set_data_full (G_OBJECT (button), "gtkqt-image", image, g_object_unref);
   g_object_set_data (G_OBJECT (image), "gtkqt-image-button", button);   /* the button holds the image */
+  button_apply_image (button);
 }
 
-/* Qt buttons always show their icon; kept for the getter */
 void gtk_button_set_always_show_image (GtkButton *button, gboolean always_show)
 {
-  g_object_set_data (G_OBJECT (button), "gtkqt-always-show-image", GINT_TO_POINTER (always_show ? 1 : 0));
+  g_object_set_data (G_OBJECT (button), "gtkqt-always-show-image", always_show ? GINT_TO_POINTER (1) : nullptr);
+  button_apply_image (button);
 }
 gboolean gtk_button_get_always_show_image (GtkButton *button) { return g_object_get_data (G_OBJECT (button), "gtkqt-always-show-image") != nullptr; }
 /* above or below the text: a tool button style; beside it: a push button */

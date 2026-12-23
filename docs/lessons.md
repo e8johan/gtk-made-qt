@@ -251,3 +251,20 @@ Things that cost time once; check here before debugging something similar.
   destination answer MOVE to a COPY source (lists moving their own rows).
 - Offscreen Qt has no drag support: QDrag::exec returns IgnoreAction at
   once. Test drags under Xvfb with xcb and xdotool.
+- GTK 3 changed box defaults: `gtk_container_add` (and so a GtkBuilder
+  child without `<packing>`) does not expand in a GtkBox, only in the old
+  GtkVBox/GtkHBox. Whether a child takes spare room is GTK's
+  `gtk_widget_compute_expand` (hexpand set on it or a visible descendant),
+  not Qt's size policies; a GtkGrid with no expanding line leaves the room
+  at its end. Getting this wrong stretched Mousepad's preferences rows.
+- QTextDocument counts format changes as modifications: syntax
+  highlighting (tags) made every file "modified". The buffer keeps GTK's
+  own flag, set by text changes only.
+- GTK emits `page-added` before the first page's `switch-page`; programs
+  connect the page's signals in their page-added handler.
+- Qt's document mode (GTK's notebook without a border) turns tab expansion
+  off; a flat QGroupBox still gets a frame from Fusion, so GTK_SHADOW_NONE
+  paints without the frame sub-control.
+- GtkSourceView draws through `draw_layer` (buffer coordinates) and the
+  `draw` signal once per GdkWindow (`gtk_cairo_should_draw_window`): the
+  gutter only draws when the cairo context names its border window.
