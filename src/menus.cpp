@@ -653,8 +653,31 @@ static void gtk_menu_shell_class_init (GtkMenuShellClass *klass)
 }
 static void gtk_menu_bar_init (GtkMenuBar *) {}
 static void gtk_menu_bar_class_init (GtkMenuBarClass *klass) { gtkqt_set_create (GTK_WIDGET_CLASS (klass), menubar_create); }
-static void gtk_menu_init (GtkMenu *m) { GTK_WIDGET (m)->priv->visible = false; }
-static void gtk_menu_class_init (GtkMenuClass *klass) { gtkqt_set_create (GTK_WIDGET_CLASS (klass), menu_create); }
+/* a menu attached with gtk_menu_attach_to_widget belongs to the attach
+ * widget, as in GTK: attaching sinks it, detaching drops that reference
+ * (so the menu goes unless the program holds another), and a destroyed
+ * menu detaches itself */
+struct GtkQtMenuAttach { GtkWidget *widget; GtkMenuDetachFunc detacher; };
+static void menu_destroyed (GtkWidget *w, gpointer)
+{
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-menu-attach")) gtk_menu_detach (GTK_MENU (w));
+}
+static void gtk_menu_init (GtkMenu *m)
+{
+  GTK_WIDGET (m)->priv->visible = false;
+  g_signal_connect (m, "destroy", G_CALLBACK (menu_destroyed), nullptr);
+}
+static void gtk_menu_class_init (GtkMenuClass *klass)
+{
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), menu_create);
+  gtkqt_prop (klass, g_param_spec_object ("attach-widget", nullptr, nullptr, GTK_TYPE_WIDGET, G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) {
+                auto *w = (GtkWidget *) g_value_get_object (v);
+                if (g_object_get_data (o, "gtkqt-menu-attach")) gtk_menu_detach (GTK_MENU (o));
+                if (w) gtk_menu_attach_to_widget (GTK_MENU (o), w, nullptr);
+              },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_menu_get_attach_widget (GTK_MENU (o))); });
+}
 
 extern "C" {
 
@@ -751,13 +774,36 @@ void gtk_menu_popup_at_widget (GtkMenu *menu, GtkWidget *widget, int, int, const
 }
 
 void gtk_menu_popdown (GtkMenu *menu) { if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu))) m->hide (); }
-void gtk_menu_attach_to_widget (GtkMenu *menu, GtkWidget *attach_widget, gpointer)
+void gtk_menu_attach_to_widget (GtkMenu *menu, GtkWidget *attach_widget, GtkMenuDetachFunc detacher)
 {
+  g_return_if_fail (GTK_IS_MENU (menu) && GTK_IS_WIDGET (attach_widget));
+  if (g_object_get_data (G_OBJECT (menu), "gtkqt-menu-attach")) {
+    g_warning ("gtk_menu_attach_to_widget(): menu already attached to %s", G_OBJECT_TYPE_NAME (attach_widget));
+    return;
+  }
+  g_object_ref_sink (menu);
+  g_object_set_data_full (G_OBJECT (menu), "gtkqt-menu-attach", new GtkQtMenuAttach { attach_widget, detacher },
+                          [] (gpointer p) { delete static_cast<GtkQtMenuAttach *> (p); });
   g_object_set_data (G_OBJECT (menu), "gtkqt-attach-widget", attach_widget);
+  g_object_notify (G_OBJECT (menu), "attach-widget");
   /* a model menu now reaches its actions */
   if (auto *t = (MTracker *) g_object_get_data (G_OBJECT (menu), "gtkqt-menu-tracker")) mt_refresh (t);
 }
-void gtk_menu_detach (GtkMenu *menu) { g_object_set_data (G_OBJECT (menu), "gtkqt-attach-widget", nullptr); }
+void gtk_menu_detach (GtkMenu *menu)
+{
+  g_return_if_fail (GTK_IS_MENU (menu));
+  auto *a = static_cast<GtkQtMenuAttach *> (g_object_steal_data (G_OBJECT (menu), "gtkqt-menu-attach"));
+  if (!a) {
+    g_warning ("gtk_menu_detach(): menu is not attached");
+    return;
+  }
+  if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu))) m->hide ();
+  if (a->detacher) a->detacher (a->widget, menu);
+  g_object_set_data (G_OBJECT (menu), "gtkqt-attach-widget", nullptr);
+  delete a;
+  g_object_notify (G_OBJECT (menu), "attach-widget");
+  g_object_unref (menu);
+}
 /* the widget the menu pops up from: its menu item for a submenu */
 GtkWidget *gtk_menu_get_attach_widget (GtkMenu *menu)
 {

@@ -11,7 +11,8 @@
 
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); exit (1); } } while (0)
 
-static int activated;
+static int activated, detached;
+static void on_detach (GtkWidget *w, GtkMenu *m) { detached++; }
 static void on_activate (GSimpleAction *a, GVariant *p, gpointer d) { activated++; }
 
 static int n_children (GtkWidget *shell)
@@ -110,6 +111,24 @@ int main (int argc, char **argv)
   CHECK (n_children (bar) == 4);     /* not in the window: "Hide me" has no action to hide it */
   gtk_container_add (GTK_CONTAINER (win), bar);
   CHECK (n_children (bar) == 3);     /* Open, Wrap, Recent */
+
+  /* an attached menu belongs to its attach widget: detaching calls the
+   * detacher and drops the menu (GIMP frees its tool menus this way) */
+  {
+    GtkWidget *pm = gtk_menu_new ();
+    GtkWidget *it = gtk_menu_item_new_with_label ("x");
+    gtk_menu_shell_append (GTK_MENU_SHELL (pm), it);
+    gpointer gone = pm, item_gone = it;
+    g_object_add_weak_pointer (G_OBJECT (pm), &gone);
+    g_object_add_weak_pointer (G_OBJECT (it), &item_gone);
+    gtk_menu_attach_to_widget (GTK_MENU (pm), win, on_detach);
+    CHECK (gtk_menu_get_attach_widget (GTK_MENU (pm)) == win);
+    CHECK (!g_object_is_floating (pm));
+    gtk_menu_detach (GTK_MENU (pm));
+    CHECK (detached == 1);
+    CHECK (gone == NULL);
+    CHECK (item_gone == NULL);
+  }
 
   printf ("gtk3menu: ok\n");
   return 0;
