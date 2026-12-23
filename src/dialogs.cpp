@@ -518,15 +518,22 @@ const gchar *gtk_about_dialog_get_version (GtkAboutDialog *a) { return gtkqt_ret
 /* ======================================================================
  * GtkFileFilter
  * ====================================================================== */
-struct _GtkFileFilter { GInitiallyUnowned parent_instance; gchar *name; GPtrArray *patterns; };
+/* patterns are globs; mime types match a file's content type and the
+ * types it is a kind of (text/plain takes C sources and shell scripts) */
+struct _GtkFileFilter { GInitiallyUnowned parent_instance; gchar *name; GPtrArray *patterns; GPtrArray *mime_types; };
 typedef struct { GInitiallyUnownedClass parent_class; } GtkFileFilterClass;
 G_DEFINE_TYPE (GtkFileFilter, gtk_file_filter, G_TYPE_INITIALLY_UNOWNED)
-static void gtk_file_filter_init (GtkFileFilter *f) { f->patterns = g_ptr_array_new_with_free_func (g_free); }
+static void gtk_file_filter_init (GtkFileFilter *f)
+{
+  f->patterns = g_ptr_array_new_with_free_func (g_free);
+  f->mime_types = g_ptr_array_new_with_free_func (g_free);
+}
 static void gtk_file_filter_finalize (GObject *o)
 {
   auto *f = GTK_FILE_FILTER (o);
   g_free (f->name);
   g_ptr_array_unref (f->patterns);
+  g_ptr_array_unref (f->mime_types);
   G_OBJECT_CLASS (gtk_file_filter_parent_class)->finalize (o);
 }
 static void gtk_file_filter_class_init (GtkFileFilterClass *klass)
@@ -537,13 +544,24 @@ static void gtk_file_filter_class_init (GtkFileFilterClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_string (v, GTK_FILE_FILTER (o)->name); });
 }
 
+/* the Qt name filter: with mime types the proxy model decides, so Qt
+ * lists everything ("*") */
 static QString filter_string (GtkFileFilter *f)
 {
   QStringList pats;
-  for (guint i = 0; i < f->patterns->len; i++) pats << gtkqt_str ((const char *) g_ptr_array_index (f->patterns, i));
+  if (!f->mime_types->len)
+    for (guint i = 0; i < f->patterns->len; i++) pats << gtkqt_str ((const char *) g_ptr_array_index (f->patterns, i));
   if (pats.isEmpty ()) pats << "*";
   QString name = f->name ? gtkqt_str (f->name) : pats.join (' ');
   return QStringLiteral ("%1 (%2)").arg (name, pats.join (' '));
+}
+
+/* the dialog's selected filter: the full string, or only the name when
+ * the details are hidden */
+static bool filter_is (GtkFileFilter *f, const QString &selected)
+{
+  QString full = filter_string (f);
+  return selected == full || selected == full.left (full.lastIndexOf (QStringLiteral (" (")));
 }
 
 extern "C" {
@@ -555,6 +573,7 @@ void gtk_file_filter_add_suffix (GtkFileFilter *f, const gchar *suffix) { g_ptr_
 
 void gtk_file_filter_add_mime_type (GtkFileFilter *f, const gchar *mime_type)
 {
+  g_ptr_array_add (f->mime_types, g_strdup (mime_type));
   QMimeDatabase db;
   QString m = gtkqt_str (mime_type);
   QStringList globs;
@@ -594,6 +613,62 @@ static void file_dialog_connect (GtkWidget *w, QFileDialog *fd)
   gtkqt_connect (w, fd, &QFileDialog::directoryEntered, [] (GtkWidget *cw, const QString &) {
     g_signal_emit_by_name (cw, "current-folder-changed");
   });
+}
+
+/* GTK's filter rules on the dialog's file list: globs, and mime types by
+ * content type with inheritance (Qt's name filters only know globs) */
+static bool filter_matches (GtkFileFilter *f, const QFileInfo &fi)
+{
+  for (guint i = 0; i < f->patterns->len; i++) {
+    QRegularExpression re (QRegularExpression::wildcardToRegularExpression (gtkqt_str ((const char *) f->patterns->pdata[i]),
+                                                                            QRegularExpression::UnanchoredWildcardConversion));
+    QRegularExpression anchored (QRegularExpression::anchoredPattern (re.pattern ()));
+    if (anchored.match (fi.fileName ()).hasMatch ()) return true;
+  }
+  if (!f->mime_types->len) return false;
+  static QMimeDatabase db;
+  QMimeType t = db.mimeTypeForFile (fi);
+  for (guint i = 0; i < f->mime_types->len; i++) {
+    QString m = gtkqt_str ((const char *) f->mime_types->pdata[i]);
+    if (m.endsWith ("/*") ? t.name ().startsWith (m.chopped (1)) : t.inherits (m)) return true;
+  }
+  return false;
+}
+
+namespace {
+class GtkQtFileFilterProxy : public QSortFilterProxyModel {
+public:
+  QFileDialog *fd;
+  explicit GtkQtFileFilterProxy (QFileDialog *d) : QSortFilterProxyModel (d), fd (d) {}
+protected:
+  bool filterAcceptsRow (int row, const QModelIndex &parent) const override
+  {
+    auto *fsm = qobject_cast<QFileSystemModel *> (sourceModel ());
+    if (!fsm) return true;
+    QModelIndex idx = fsm->index (row, 0, parent);
+    QFileInfo fi = fsm->fileInfo (idx);
+    if (fi.isDir ()) return true;
+    auto *owner = (GObject *) fd->property ("_gtkqt_filter_owner").value<void *> ();
+    auto *a = owner ? (GPtrArray *) g_object_get_data (owner, "gtkqt-filters") : nullptr;
+    if (!a || !a->len) return true;
+    QString cur = fd->selectedNameFilter ();
+    for (guint i = 0; i < a->len; i++) {
+      auto *f = (GtkFileFilter *) a->pdata[i];
+      if (filter_is (f, cur)) return filter_matches (f, fi);
+    }
+    return true;
+  }
+};
+}
+
+static void file_dialog_use_filters (QFileDialog *fd, GObject *owner)
+{
+  fd->setProperty ("_gtkqt_filter_owner", QVariant::fromValue ((void *) owner));
+  if (dynamic_cast<GtkQtFileFilterProxy *> (fd->proxyModel ())) return;
+  fd->setOption (QFileDialog::HideNameFilterDetails, true);   /* GTK shows a filter's name only */
+  auto *proxy = new GtkQtFileFilterProxy (fd);
+  fd->setProxyModel (proxy);
+  QObject::connect (fd, &QFileDialog::filterSelected, proxy, [proxy] { proxy->invalidate (); });
 }
 
 QObject *gtkqt_file_dialog_create (GtkWidget *w)
@@ -1009,6 +1084,7 @@ void gtk_file_chooser_add_filter (GtkFileChooser *c, GtkFileFilter *filter)
 {
   QFileDialog *fd = chooser (c);
   g_ptr_array_add (chooser_filters (c), g_object_ref_sink (filter));
+  if (fd) file_dialog_use_filters (fd, G_OBJECT (c));
   if (fd) fd->setNameFilters (fd->nameFilters ().filter (QRegularExpression (".")) << filter_string (filter));
   /* QFileDialog starts with a default "All files" entry; drop it once real filters exist */
   if (fd && fd->nameFilters ().size () > 1 && fd->nameFilters ().first () == QFileDialog::tr ("All Files (*)")) {
@@ -1030,7 +1106,7 @@ GtkFileFilter *gtk_file_chooser_get_filter (GtkFileChooser *c)
   if (!fd || !a->len) return nullptr;
   QString cur = fd->selectedNameFilter ();
   for (guint i = 0; i < a->len; i++)
-    if (filter_string ((GtkFileFilter *) a->pdata[i]) == cur) return (GtkFileFilter *) a->pdata[i];
+    if (filter_is ((GtkFileFilter *) a->pdata[i], cur)) return (GtkFileFilter *) a->pdata[i];
   return nullptr;
 }
 GSList *gtk_file_chooser_list_filters (GtkFileChooser *c)

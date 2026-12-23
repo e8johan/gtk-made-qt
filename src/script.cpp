@@ -142,6 +142,9 @@ static void run_steps (QStringList steps)
     QStringList a = rest.split (' ', Qt::SkipEmptyParts);
     if (cmd == "wait") { next (steps, a.value (0).toInt ()); return; }
     if (cmd == "key") {
+      /* the key may open a modal dialog: the rest of the script runs from inside it */
+      next (steps, 50);
+      steps.clear ();
       QKeySequence seq (rest, QKeySequence::PortableText);
       if (!trigger_shortcut (seq)) {
         QWidget *t = focus_target ();
