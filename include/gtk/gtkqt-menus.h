@@ -192,7 +192,14 @@ void       gtk_popover_set_relative_to (GtkPopover *popover, GtkWidget *relative
 GTKQT_SIMPLE_TYPE (GtkToolbar, GtkContainer)
 GTKQT_SIMPLE_TYPE (GtkToolItem, GtkBin)
 GTKQT_SIMPLE_TYPE (GtkToolButton, GtkToolItem)
-GTKQT_SIMPLE_TYPE (GtkToggleToolButton, GtkToolButton)
+typedef struct _GtkToggleToolButton { GtkToolButton parent_instance; } GtkToggleToolButton;
+typedef struct _GtkToggleToolButtonClass {
+  GtkToolButtonClass parent_class;
+  void (*toggled) (GtkToggleToolButton *button);
+  gpointer reserved[4];
+} GtkToggleToolButtonClass;
+#define GTK_TOGGLE_TOOL_BUTTON_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_TOGGLE_TOOL_BUTTON, GtkToggleToolButtonClass))
+#define GTK_TOGGLE_TOOL_BUTTON_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_TOGGLE_TOOL_BUTTON, GtkToggleToolButtonClass))
 GTKQT_SIMPLE_TYPE (GtkSeparatorToolItem, GtkToolItem)
 GTKQT_SIMPLE_TYPE (GtkRadioToolButton, GtkToggleToolButton)
 #define GTK_TYPE_RADIO_TOOL_BUTTON (gtk_radio_tool_button_get_type ())

@@ -1519,7 +1519,22 @@ static QObject *entry_create (GtkWidget *w)
 }
 
 
-G_DEFINE_TYPE (GtkEntry, gtk_entry, GTK_TYPE_WIDGET)
+/* GtkEditable: the interface entries and spin buttons implement (the
+ * functions reach their QLineEdit) */
+typedef struct { GTypeInterface base_iface; } GtkQtEditableInterface;
+extern "C" GType gtk_editable_get_type (void)
+{
+  static GType t = 0;
+  if (!t) {
+    t = g_type_register_static_simple (G_TYPE_INTERFACE, "GtkEditable", sizeof (GtkQtEditableInterface),
+                                       nullptr, 0, nullptr, (GTypeFlags) 0);
+    g_type_interface_add_prerequisite (t, GTK_TYPE_WIDGET);
+  }
+  return t;
+}
+static void entry_editable_init (gpointer, gpointer) {}
+G_DEFINE_TYPE_WITH_CODE (GtkEntry, gtk_entry, GTK_TYPE_WIDGET,
+                         G_IMPLEMENT_INTERFACE (gtk_editable_get_type (), entry_editable_init))
 
 static void entry_dispose (GObject *o)
 {
@@ -3332,6 +3347,13 @@ static void accel_label_show (GtkAccelLabel *l)
 }
 static void gtk_accel_label_class_init (GtkAccelLabelClass *klass)
 {
+  /* the words GTK shows accelerators with (programs read them) */
+  klass->signal_quote1 = g_strdup ("<:");
+  klass->signal_quote2 = g_strdup (":>");
+  klass->mod_name_shift = g_strdup ("Shift");
+  klass->mod_name_control = g_strdup ("Ctrl");
+  klass->mod_name_alt = g_strdup ("Alt");
+  klass->mod_separator = g_strdup ("+");
   gtkqt_prop (klass, g_param_spec_object ("accel-widget", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
               [] (GObject *o, const GValue *v) { gtk_accel_label_set_accel_widget (GTK_ACCEL_LABEL (o), (GtkWidget *) g_value_get_object (v)); },
               [] (GObject *o, GValue *v) { g_value_set_object (v, GTK_ACCEL_LABEL (o)->accel_widget); });

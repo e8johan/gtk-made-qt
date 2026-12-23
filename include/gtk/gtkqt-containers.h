@@ -358,7 +358,23 @@ gint       gtk_paned_get_position (GtkPaned *paned);
 /* GtkNotebook; GTK 2's "switch-page" passes a GtkNotebookPage, which programs don't look into */
 typedef struct _GtkNotebookPage GtkNotebookPage;
 typedef struct _GtkNotebook { GtkContainer parent_instance; GtkPositionType tab_pos; guint show_tabs : 1, show_border : 1, scrollable : 1; } GtkNotebook;
-typedef struct _GtkNotebookClass { GtkContainerClass parent_class; } GtkNotebookClass;
+typedef struct _GtkNotebookClass {
+  GtkContainerClass parent_class;
+  void (*switch_page)    (GtkNotebook *notebook, GtkWidget *page, guint page_num);
+  gboolean (*select_page) (GtkNotebook *notebook, gboolean move_focus);
+  gboolean (*focus_tab)  (GtkNotebook *notebook, gint type);
+  gboolean (*change_current_page) (GtkNotebook *notebook, gint offset);
+  void (*move_focus_out) (GtkNotebook *notebook, gint direction);
+  gboolean (*reorder_tab) (GtkNotebook *notebook, gint direction, gboolean move_to_last);
+  gint (*insert_page)    (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label, gint position);
+  GtkNotebook *(*create_window) (GtkNotebook *notebook, GtkWidget *page, gint x, gint y);
+  void (*page_reordered) (GtkNotebook *notebook, GtkWidget *child, guint page_num);
+  void (*page_removed)   (GtkNotebook *notebook, GtkWidget *child, guint page_num);
+  void (*page_added)     (GtkNotebook *notebook, GtkWidget *child, guint page_num);
+  gpointer reserved[8];
+} GtkNotebookClass;
+#define GTK_NOTEBOOK_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_NOTEBOOK, GtkNotebookClass))
+#define GTK_NOTEBOOK_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_NOTEBOOK, GtkNotebookClass))
 #define GTK_TYPE_NOTEBOOK (gtk_notebook_get_type ())
 #define GTK_NOTEBOOK(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_NOTEBOOK, GtkNotebook))
 #define GTK_IS_NOTEBOOK(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_NOTEBOOK))
@@ -433,7 +449,16 @@ GtkWidget *gtk_stack_switcher_new (void);
 void       gtk_stack_switcher_set_stack (GtkStackSwitcher *switcher, GtkStack *stack);
 
 /* GtkScrolledWindow + GtkViewport */
-GTKQT_SIMPLE_TYPE (GtkScrolledWindow, GtkBin)
+typedef struct _GtkScrolledWindow { GtkBin parent_instance; } GtkScrolledWindow;
+typedef struct _GtkScrolledWindowClass {
+  GtkBinClass parent_class;
+  gint scrollbar_spacing;   /* -1: the "scrollbar-spacing" style property */
+  gboolean (*scroll_child)   (GtkScrolledWindow *scrolled_window, GtkScrollType scroll, gboolean horizontal);
+  void     (*move_focus_out) (GtkScrolledWindow *scrolled_window, GtkDirectionType direction);
+  gpointer reserved[4];
+} GtkScrolledWindowClass;
+#define GTK_SCROLLED_WINDOW_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_SCROLLED_WINDOW, GtkScrolledWindowClass))
+#define GTK_SCROLLED_WINDOW_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_SCROLLED_WINDOW, GtkScrolledWindowClass))
 GTKQT_SIMPLE_TYPE (GtkViewport, GtkBin)
 #define GTK_TYPE_SCROLLED_WINDOW (gtk_scrolled_window_get_type ())
 #define GTK_SCROLLED_WINDOW(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SCROLLED_WINDOW, GtkScrolledWindow))

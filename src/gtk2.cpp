@@ -2519,6 +2519,10 @@ static GdkDragContext *drag_run (GtkWidget *widget, GtkTargetList *targets, GdkD
   ctx->action = qt_to_gdk_action (done);
   if (widget->priv && !widget->priv->destroyed) {
     GtkQtEmitGuard guard;
+    if (done == Qt::IgnoreAction) {
+      gboolean handled = FALSE;
+      g_signal_emit_by_name (widget, "drag-failed", ctx, (gint) GTK_DRAG_RESULT_NO_TARGET, &handled);
+    }
     if (done == Qt::MoveAction) g_signal_emit_by_name (widget, "drag-data-delete", ctx);
     g_signal_emit_by_name (widget, "drag-end", ctx);
   }

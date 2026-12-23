@@ -1702,7 +1702,8 @@ static void gtk_toggle_tool_button_init (GtkToggleToolButton *) {}
 static void gtk_toggle_tool_button_class_init (GtkToggleToolButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), toggle_tool_button_create);
-  g_signal_new ("toggled", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("toggled", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkToggleToolButtonClass, toggled),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
 }
 /* a radio tool button joins a group of its own until set_group; the
    first of a group starts active, as GtkRadioButton does */

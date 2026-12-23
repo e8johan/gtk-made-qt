@@ -34,6 +34,14 @@ typedef struct _GdkAtom *GdkAtom;
 #endif
 typedef GdkWindow GdkSurface;          /* GTK 4 name */
 typedef struct _GdkDisplay GdkDisplay;
+GType gdk_display_get_type (void) G_GNUC_CONST;
+GType gdk_screen_get_type (void) G_GNUC_CONST;
+#define GDK_TYPE_DISPLAY     (gdk_display_get_type ())
+#define GDK_DISPLAY_OBJECT(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_DISPLAY, GdkDisplay))
+#define GDK_IS_DISPLAY(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_DISPLAY))
+#define GDK_TYPE_SCREEN      (gdk_screen_get_type ())
+#define GDK_SCREEN(o)        (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_SCREEN, GdkScreen))
+#define GDK_IS_SCREEN(o)     (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_SCREEN))
 typedef struct _GdkScreen GdkScreen;
 typedef struct _GdkPixbuf GdkPixbuf;   /* opaque, wraps a QImage */
 typedef struct _GdkDevice GdkDevice;
@@ -845,7 +853,11 @@ typedef enum { GDK_MODE_DISABLED, GDK_MODE_SCREEN, GDK_MODE_WINDOW } GdkInputMod
 GType gdk_input_mode_get_type (void) G_GNUC_CONST;
 #define GDK_TYPE_INPUT_MODE (gdk_input_mode_get_type ())
 typedef enum { GDK_AXIS_IGNORE, GDK_AXIS_X, GDK_AXIS_Y, GDK_AXIS_PRESSURE, GDK_AXIS_XTILT, GDK_AXIS_YTILT, GDK_AXIS_WHEEL,
-               GDK_AXIS_LAST } GdkAxisUse;
+               GDK_AXIS_DISTANCE, GDK_AXIS_ROTATION, GDK_AXIS_SLIDER, GDK_AXIS_LAST } GdkAxisUse;
+GType gdk_axis_use_get_type (void) G_GNUC_CONST;
+#define GDK_TYPE_AXIS_USE (gdk_axis_use_get_type ())
+GType gdk_input_source_get_type (void) G_GNUC_CONST;
+#define GDK_TYPE_INPUT_SOURCE (gdk_input_source_get_type ())
 typedef enum { GDK_EXTENSION_EVENTS_NONE, GDK_EXTENSION_EVENTS_ALL, GDK_EXTENSION_EVENTS_CURSOR } GdkExtensionMode;
 typedef struct _GdkDeviceAxis { GdkAxisUse use; gdouble min; gdouble max; } GdkDeviceAxis;
 typedef struct _GdkDeviceKey { guint keyval; GdkModifierType modifiers; } GdkDeviceKey;
@@ -901,6 +913,8 @@ typedef enum {
   GDK_DEVICE_TOOL_TYPE_UNKNOWN, GDK_DEVICE_TOOL_TYPE_PEN, GDK_DEVICE_TOOL_TYPE_ERASER, GDK_DEVICE_TOOL_TYPE_BRUSH,
   GDK_DEVICE_TOOL_TYPE_PENCIL, GDK_DEVICE_TOOL_TYPE_AIRBRUSH, GDK_DEVICE_TOOL_TYPE_MOUSE, GDK_DEVICE_TOOL_TYPE_LENS
 } GdkDeviceToolType;
+GType gdk_device_tool_type_get_type (void) G_GNUC_CONST;
+#define GDK_TYPE_DEVICE_TOOL_TYPE (gdk_device_tool_type_get_type ())
 typedef struct _GdkDeviceTool GdkDeviceTool;
 typedef enum {
   GDK_SEAT_CAPABILITY_NONE = 0, GDK_SEAT_CAPABILITY_POINTER = 1 << 0, GDK_SEAT_CAPABILITY_TOUCH = 1 << 1,
@@ -1044,7 +1058,8 @@ struct _GdkDragContext {
   gpointer windowing_data;
 };
 #define GDK_TYPE_DRAG_CONTEXT (gdk_drag_context_get_type ())
-#define GDK_DRAG_CONTEXT(o)   ((GdkDragContext *) (o))
+#define GDK_DRAG_CONTEXT(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_DRAG_CONTEXT, GdkDragContext))
+#define GDK_IS_DRAG_CONTEXT(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_DRAG_CONTEXT))
 GType gdk_drag_context_get_type (void) G_GNUC_CONST;
 void  gdk_drag_status (GdkDragContext *context, GdkDragAction action, guint32 time_);
 GList *gdk_drag_context_list_targets (GdkDragContext *context);

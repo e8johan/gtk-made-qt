@@ -2138,10 +2138,14 @@ static void gtk_notebook_class_init (GtkNotebookClass *klass)
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), notebook_create);
   gtkqt_set_place (GTK_CONTAINER_CLASS (klass), notebook_place, notebook_unplace);
   GTK_CONTAINER_CLASS (klass)->add = notebook_add;
-  g_signal_new ("switch-page", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr,
-                G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
-  for (const char *n : { "page-added", "page-removed", "page-reordered" })
-    g_signal_new (n, G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
+  g_signal_new ("switch-page", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkNotebookClass, switch_page),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
+  g_signal_new ("page-added", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkNotebookClass, page_added),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
+  g_signal_new ("page-removed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkNotebookClass, page_removed),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
+  g_signal_new ("page-reordered", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkNotebookClass, page_reordered),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
   gtkqt_prop (klass, g_param_spec_int ("page", nullptr, nullptr, -1, G_MAXINT, 0, RW),
               [] (GObject *o, const GValue *v) { gtk_notebook_set_current_page (GTK_NOTEBOOK (o), g_value_get_int (v)); },
               [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_notebook_get_current_page (GTK_NOTEBOOK (o))); });
@@ -2159,7 +2163,7 @@ static void gtk_notebook_class_init (GtkNotebookClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_notebook_get_group_name (GTK_NOTEBOOK (o))); });
   /* a detachable tab dropped outside any notebook: the program returns the
    * notebook (of a new window) to put it in */
-  g_signal_new ("create-window", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0,
+  g_signal_new ("create-window", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkNotebookClass, create_window),
                 [] (GSignalInvocationHint *, GValue *acc, const GValue *ret, gpointer) -> gboolean {
                   GObject *o = (GObject *) g_value_get_object (ret);
                   g_value_set_object (acc, o);
@@ -2708,6 +2712,7 @@ G_DEFINE_TYPE (GtkScrolledWindow, gtk_scrolled_window, GTK_TYPE_BIN)
 static void gtk_scrolled_window_init (GtkScrolledWindow *) {}
 static void gtk_scrolled_window_class_init (GtkScrolledWindowClass *klass)
 {
+  klass->scrollbar_spacing = -1;
   g_signal_new_class_handler ("scroll-child", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION),
                               G_CALLBACK (scrolled_scroll_child), nullptr, nullptr, nullptr,
                               G_TYPE_BOOLEAN, 2, gtk_scroll_type_get_type (), G_TYPE_BOOLEAN);

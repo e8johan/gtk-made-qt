@@ -60,6 +60,23 @@ GTKQT_ENUM (gtk_widget_help_type_get_type, "GtkWidgetHelpType", EV (GTK_WIDGET_H
             EV (GTK_WIDGET_HELP_WHATS_THIS, "whats-this"))
 GTKQT_ENUM (gdk_input_mode_get_type, "GdkInputMode", EV (GDK_MODE_DISABLED, "disabled"), EV (GDK_MODE_SCREEN, "screen"),
             EV (GDK_MODE_WINDOW, "window"))
+GTKQT_ENUM (gdk_axis_use_get_type, "GdkAxisUse", EV (GDK_AXIS_IGNORE, "ignore"), EV (GDK_AXIS_X, "x"), EV (GDK_AXIS_Y, "y"),
+            EV (GDK_AXIS_PRESSURE, "pressure"), EV (GDK_AXIS_XTILT, "xtilt"), EV (GDK_AXIS_YTILT, "ytilt"),
+            EV (GDK_AXIS_WHEEL, "wheel"), EV (GDK_AXIS_DISTANCE, "distance"), EV (GDK_AXIS_ROTATION, "rotation"),
+            EV (GDK_AXIS_SLIDER, "slider"), EV (GDK_AXIS_LAST, "last"))
+GTKQT_ENUM (gdk_input_source_get_type, "GdkInputSource", EV (GDK_SOURCE_MOUSE, "mouse"), EV (GDK_SOURCE_PEN, "pen"),
+            EV (GDK_SOURCE_ERASER, "eraser"), EV (GDK_SOURCE_CURSOR, "cursor"), EV (GDK_SOURCE_KEYBOARD, "keyboard"),
+            EV (GDK_SOURCE_TOUCHSCREEN, "touchscreen"), EV (GDK_SOURCE_TOUCHPAD, "touchpad"),
+            EV (GDK_SOURCE_TRACKPOINT, "trackpoint"), EV (GDK_SOURCE_TABLET_PAD, "tablet-pad"))
+GTKQT_ENUM (gdk_device_tool_type_get_type, "GdkDeviceToolType", EV (GDK_DEVICE_TOOL_TYPE_UNKNOWN, "unknown"),
+            EV (GDK_DEVICE_TOOL_TYPE_PEN, "pen"), EV (GDK_DEVICE_TOOL_TYPE_ERASER, "eraser"),
+            EV (GDK_DEVICE_TOOL_TYPE_BRUSH, "brush"), EV (GDK_DEVICE_TOOL_TYPE_PENCIL, "pencil"),
+            EV (GDK_DEVICE_TOOL_TYPE_AIRBRUSH, "airbrush"), EV (GDK_DEVICE_TOOL_TYPE_MOUSE, "mouse"),
+            EV (GDK_DEVICE_TOOL_TYPE_LENS, "lens"))
+GTKQT_ENUM (gtk_drag_result_get_type, "GtkDragResult", EV (GTK_DRAG_RESULT_SUCCESS, "success"),
+            EV (GTK_DRAG_RESULT_NO_TARGET, "no-target"), EV (GTK_DRAG_RESULT_USER_CANCELLED, "user-cancelled"),
+            EV (GTK_DRAG_RESULT_TIMEOUT_EXPIRED, "timeout-expired"), EV (GTK_DRAG_RESULT_GRAB_BROKEN, "grab-broken"),
+            EV (GTK_DRAG_RESULT_ERROR, "error"))
 GTKQT_ENUM (gtk_align_get_type, "GtkAlign", EV (GTK_ALIGN_FILL, "fill"), EV (GTK_ALIGN_START, "start"),
             EV (GTK_ALIGN_END, "end"), EV (GTK_ALIGN_CENTER, "center"), EV (GTK_ALIGN_BASELINE, "baseline"))
 GTKQT_ENUM (gtk_orientation_get_type, "GtkOrientation", EV (GTK_ORIENTATION_HORIZONTAL, "horizontal"),
@@ -1284,6 +1301,10 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   g_signal_new ("drag-leave", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_leave), nullptr, nullptr, nullptr, G_TYPE_NONE, 2, G_TYPE_OBJECT, G_TYPE_UINT);
   g_signal_new ("drag-data-received", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_received), nullptr, nullptr, nullptr, G_TYPE_NONE, 6,
                 G_TYPE_OBJECT, G_TYPE_INT, G_TYPE_INT, G_TYPE_POINTER, G_TYPE_UINT, G_TYPE_UINT);
+  /* GTK: a drag that ended without a drop; TRUE if the program animated
+   * the failure itself */
+  g_signal_new ("drag-failed", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+                G_TYPE_BOOLEAN, 2, G_TYPE_OBJECT, gtk_drag_result_get_type ());
   g_signal_new ("drag-begin", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_begin), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
   g_signal_new ("drag-end", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_end), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
   g_signal_new ("drag-data-get", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, drag_data_get), nullptr, nullptr, nullptr, G_TYPE_NONE, 4,

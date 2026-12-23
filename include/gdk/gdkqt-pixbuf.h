@@ -178,6 +178,9 @@ GdkPixbufFormat *gdk_pixbuf_loader_get_format (GdkPixbufLoader *loader);
 #define GDK_PIXBUF_MINOR 42
 #define GDK_PIXBUF_MICRO 10
 #define GDK_PIXBUF_VERSION "2.42.10"
+#define GDK_PIXBUF_CHECK_VERSION(major, minor, micro) \
+  (GDK_PIXBUF_MAJOR > (major) || (GDK_PIXBUF_MAJOR == (major) && GDK_PIXBUF_MINOR > (minor)) || \
+   (GDK_PIXBUF_MAJOR == (major) && GDK_PIXBUF_MINOR == (minor) && GDK_PIXBUF_MICRO >= (micro)))
 extern const guint gdk_pixbuf_major_version;
 extern const guint gdk_pixbuf_minor_version;
 extern const guint gdk_pixbuf_micro_version;

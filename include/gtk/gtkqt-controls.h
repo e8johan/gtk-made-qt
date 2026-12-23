@@ -217,7 +217,9 @@ struct _GtkEditable {
   gchar *clipboard_text;
 };
 typedef void (*GtkTextFunction) (GtkEditable *editable, guint32 time_);
-#define GTK_IS_EDITABLE(o) (GTK_IS_ENTRY (o))
+#define GTK_TYPE_EDITABLE  (gtk_editable_get_type ())
+#define GTK_IS_EDITABLE(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_EDITABLE))
+GType gtk_editable_get_type (void) G_GNUC_CONST;
 const char *gtk_editable_get_text (GtkEditable *editable);
 void        gtk_editable_set_text (GtkEditable *editable, const char *text);
 gchar      *gtk_editable_get_chars (GtkEditable *editable, gint start_pos, gint end_pos);
@@ -539,7 +541,13 @@ void       gtk_arrow_set (GtkArrow *arrow, GtkArrowType arrow_type, GtkShadowTyp
 
 /* GtkAccelLabel: a label with an accelerator shown at its right */
 typedef struct _GtkAccelLabel GtkAccelLabel;
-typedef struct { GtkLabelClass parent_class; } GtkAccelLabelClass;
+typedef struct {
+  GtkLabelClass parent_class;
+  gchar *signal_quote1, *signal_quote2;
+  gchar *mod_name_shift, *mod_name_control, *mod_name_alt;
+  gchar *mod_separator;
+  gpointer reserved[4];
+} GtkAccelLabelClass;
 #define GTK_TYPE_ACCEL_LABEL   (gtk_accel_label_get_type ())
 #define GTK_ACCEL_LABEL(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_ACCEL_LABEL, GtkAccelLabel))
 #define GTK_IS_ACCEL_LABEL(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_ACCEL_LABEL))

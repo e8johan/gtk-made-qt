@@ -1160,8 +1160,63 @@ void gtkqt_threads_leave (void) {}
 extern "C" {
 
 /* ---------- display / screen / threads ---------- */
-GdkDisplay *gdk_display_get_default (void) { gtkqt_ensure_app (); return (GdkDisplay *) qApp; }
-GdkScreen *gdk_screen_get_default (void) { gtkqt_ensure_app (); return (GdkScreen *) QGuiApplication::primaryScreen (); }
+/* GdkDisplay and GdkScreen: one GObject each for the application, with
+ * GDK's signals (programs connect to monitor and seat changes) */
+struct _GdkDisplay { GObject parent_instance; };
+struct _GdkScreen { GObject parent_instance; };
+typedef struct { GObjectClass parent_class; } GdkDisplayClass;
+typedef struct { GObjectClass parent_class; } GdkScreenClass;
+G_DEFINE_TYPE (GdkDisplay, gdk_display, G_TYPE_OBJECT)
+G_DEFINE_TYPE (GdkScreen, gdk_screen, G_TYPE_OBJECT)
+static void gdk_display_init (GdkDisplay *) {}
+static void gdk_screen_init (GdkScreen *) {}
+static void gdk_display_class_init (GdkDisplayClass *klass)
+{
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("opened", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("closed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
+  g_signal_new ("seat-added", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("seat-removed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("monitor-added", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("monitor-removed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("setting-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_STRING);
+}
+static void gdk_screen_class_init (GdkScreenClass *klass)
+{
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("size-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("composited-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("monitors-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+}
+static GdkMonitor *monitor_for (QScreen *s);
+static GdkDisplay *the_display;
+static GdkScreen *the_screen;
+static void watch_screen (QScreen *s)
+{
+  auto changed = [] { if (the_screen) { g_signal_emit_by_name (the_screen, "size-changed"); g_signal_emit_by_name (the_screen, "monitors-changed"); } };
+  QObject::connect (s, &QScreen::geometryChanged, qApp, changed);
+}
+static void display_setup ()
+{
+  if (the_display) return;
+  gtkqt_ensure_app ();
+  the_display = (GdkDisplay *) g_object_new (gdk_display_get_type (), nullptr);
+  the_screen = (GdkScreen *) g_object_new (gdk_screen_get_type (), nullptr);
+  for (QScreen *s : QGuiApplication::screens ()) watch_screen (s);
+  QObject::connect (qApp, &QGuiApplication::screenAdded, qApp, [] (QScreen *s) {
+    watch_screen (s);
+    g_signal_emit_by_name (the_display, "monitor-added", monitor_for (s));
+    g_signal_emit_by_name (the_screen, "monitors-changed");
+    g_signal_emit_by_name (the_screen, "size-changed");
+  });
+  QObject::connect (qApp, &QGuiApplication::screenRemoved, qApp, [] (QScreen *s) {
+    g_signal_emit_by_name (the_display, "monitor-removed", monitor_for (s));
+    g_signal_emit_by_name (the_screen, "monitors-changed");
+    g_signal_emit_by_name (the_screen, "size-changed");
+  });
+}
+GdkDisplay *gdk_display_get_default (void) { display_setup (); return the_display; }
+GdkScreen *gdk_screen_get_default (void) { display_setup (); return the_screen; }
 
 gint gdk_screen_get_width (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->virtualGeometry ().width () : 0; }
 gint gdk_screen_get_height (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->virtualGeometry ().height () : 0; }
