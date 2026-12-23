@@ -509,6 +509,7 @@ gboolean   gtk_window_get_modal (GtkWindow *window);
 void       gtk_window_set_transient_for (GtkWindow *window, GtkWindow *parent);
 GtkWindow *gtk_window_get_transient_for (GtkWindow *window);
 void       gtk_window_set_destroy_with_parent (GtkWindow *window, gboolean setting);
+gboolean   gtk_window_get_destroy_with_parent (GtkWindow *window);
 void       gtk_window_set_decorated (GtkWindow *window, gboolean setting);
 void       gtk_window_set_deletable (GtkWindow *window, gboolean setting);
 void       gtk_window_set_keep_above (GtkWindow *window, gboolean setting);

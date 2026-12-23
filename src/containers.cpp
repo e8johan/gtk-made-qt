@@ -33,6 +33,7 @@ struct WindowData {
   int default_w = -1, default_h = -1;
   GtkWindowPosition position = GTK_WIN_POS_NONE;
   GtkWindow *transient_for = nullptr;
+  bool destroy_with_parent = false;
   bool shown_once = false;
   bool modal = false;
   bool user_ref = true;
@@ -162,6 +163,9 @@ static void gtk_window_class_init (GtkWindowClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("resizable", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_window_set_resizable (GTK_WINDOW (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_window_get_resizable (GTK_WINDOW (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("destroy-with-parent", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_window_set_destroy_with_parent (GTK_WINDOW (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_window_get_destroy_with_parent (GTK_WINDOW (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("modal", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_window_set_modal (GTK_WINDOW (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_window_get_modal (GTK_WINDOW (o))); });
@@ -459,16 +463,31 @@ void gtk_window_set_modal (GtkWindow *window, gboolean modal)
 
 gboolean gtk_window_get_modal (GtkWindow *window) { return window_data (window)->modal; }
 
+/* the window goes when its transient parent is destroyed */
+static void destroy_with_parent_cb (GtkWidget *, GtkWidget *self) { gtk_widget_destroy (self); }
 void gtk_window_set_transient_for (GtkWindow *window, GtkWindow *parent)
 {
   WindowData *d = window_data (window);
-  if (d->transient_for) g_object_remove_weak_pointer (G_OBJECT (d->transient_for), (gpointer *) &d->transient_for);
+  if (d->transient_for) {
+    g_signal_handlers_disconnect_by_func (d->transient_for, (gpointer) destroy_with_parent_cb, window);
+    g_object_remove_weak_pointer (G_OBJECT (d->transient_for), (gpointer *) &d->transient_for);
+  }
   d->transient_for = parent;
   if (parent) g_object_add_weak_pointer (G_OBJECT (parent), (gpointer *) &d->transient_for);
+  if (parent && d->destroy_with_parent)
+    g_signal_connect_object (parent, "destroy", G_CALLBACK (destroy_with_parent_cb), window, (GConnectFlags) 0);
 }
 
 GtkWindow *gtk_window_get_transient_for (GtkWindow *window) { return window_data (window)->transient_for; }
-void gtk_window_set_destroy_with_parent (GtkWindow *, gboolean) {}
+void gtk_window_set_destroy_with_parent (GtkWindow *window, gboolean setting)
+{
+  WindowData *d = window_data (window);
+  if (d->transient_for) g_signal_handlers_disconnect_by_func (d->transient_for, (gpointer) destroy_with_parent_cb, window);
+  d->destroy_with_parent = setting;
+  if (setting && d->transient_for)
+    g_signal_connect_object (d->transient_for, "destroy", G_CALLBACK (destroy_with_parent_cb), window, (GConnectFlags) 0);
+}
+gboolean gtk_window_get_destroy_with_parent (GtkWindow *window) { return window_data (window)->destroy_with_parent; }
 
 static void set_window_flag (GtkWindow *window, Qt::WindowType flag, bool on)
 {
@@ -1808,11 +1827,13 @@ static void notebook_place (GtkContainer *c, GtkWidget *child)
       }
     }
   }
-  if (t->count () == 1) {
-    block.unblock ();
-    Q_EMIT t->currentChanged (0);
+  /* GTK: page-added first, then the first page becomes the current one */
+  block.unblock ();
+  {
+    QSignalBlocker again (t);
+    g_signal_emit_by_name (c, "page-added", child, (guint) idx);
   }
-  g_signal_emit_by_name (c, "page-added", child, (guint) idx);
+  if (t->count () == 1 && t->indexOf (cw) == 0) Q_EMIT t->currentChanged (0);
 }
 
 static void notebook_unplace (GtkContainer *c, GtkWidget *child)

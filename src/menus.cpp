@@ -1135,6 +1135,12 @@ static void gtk_toolbar_class_init (GtkToolbarClass *klass)
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), toolbar_create);
   gtkqt_set_place (GTK_CONTAINER_CLASS (klass), toolbar_place, toolbar_unplace);
   GTK_CONTAINER_CLASS (klass)->add = [] (GtkContainer *c, GtkWidget *child) { child->priv->grid_left = -1; gtkqt_container_adopt (c, child); };
+  gtkqt_prop (klass, g_param_spec_enum ("toolbar-style", nullptr, nullptr, gtk_toolbar_style_get_type (), GTK_TOOLBAR_BOTH, RW),
+              [] (GObject *o, const GValue *v) { gtk_toolbar_set_style (GTK_TOOLBAR (o), (GtkToolbarStyle) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_toolbar_get_style (GTK_TOOLBAR (o))); });
+  gtkqt_prop (klass, g_param_spec_enum ("icon-size", nullptr, nullptr, gtk_icon_size_get_type (), GTK_ICON_SIZE_LARGE_TOOLBAR, RW),
+              [] (GObject *o, const GValue *v) { gtk_toolbar_set_icon_size (GTK_TOOLBAR (o), (GtkIconSize) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_toolbar_get_icon_size (GTK_TOOLBAR (o))); });
 }
 static void gtk_tool_item_init (GtkToolItem *) {}
 static void gtk_tool_item_class_init (GtkToolItemClass *klass) { gtkqt_set_create (GTK_WIDGET_CLASS (klass), tool_item_create); }

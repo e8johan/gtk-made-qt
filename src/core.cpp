@@ -162,6 +162,8 @@ GTKQT_ENUM (gtk_scroll_type_get_type, "GtkScrollType", EV (GTK_SCROLL_NONE, "non
 GTKQT_ENUM (gtk_corner_type_get_type, "GtkCornerType", EV (GTK_CORNER_TOP_LEFT, "top-left"),
             EV (GTK_CORNER_BOTTOM_LEFT, "bottom-left"), EV (GTK_CORNER_TOP_RIGHT, "top-right"),
             EV (GTK_CORNER_BOTTOM_RIGHT, "bottom-right"))
+GTKQT_ENUM (gtk_toolbar_style_get_type, "GtkToolbarStyle", EV (GTK_TOOLBAR_ICONS, "icons"), EV (GTK_TOOLBAR_TEXT, "text"),
+            EV (GTK_TOOLBAR_BOTH, "both"), EV (GTK_TOOLBAR_BOTH_HORIZ, "both-horiz"))
 GTKQT_ENUM (gtk_icon_size_get_type, "GtkIconSize", EV (GTK_ICON_SIZE_INVALID, "invalid"), EV (GTK_ICON_SIZE_MENU, "menu"),
             EV (GTK_ICON_SIZE_SMALL_TOOLBAR, "small-toolbar"), EV (GTK_ICON_SIZE_LARGE_TOOLBAR, "large-toolbar"),
             EV (GTK_ICON_SIZE_BUTTON, "button"), EV (GTK_ICON_SIZE_DND, "dnd"), EV (GTK_ICON_SIZE_DIALOG, "dialog"))

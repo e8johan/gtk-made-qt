@@ -1382,6 +1382,7 @@ static QObject *entry_create (GtkWidget *w)
     if (GTK_IS_ENTRY (ew)) entry_sync_fields (GTK_ENTRY (ew), t);
     g_signal_emit_by_name (ew, "changed");
     g_object_notify (G_OBJECT (ew), "text");
+    if (GTK_IS_ENTRY (ew)) g_object_notify (G_OBJECT (ew), "text-length");
   });
   gtkqt_connect (w, e, &QLineEdit::returnPressed, [] (GtkWidget *ew) { g_signal_emit_by_name (ew, "activate"); });
   auto cursor = [] (GtkWidget *ew) {
@@ -1595,6 +1596,8 @@ static void gtk_entry_class_init (GtkEntryClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("invisible-char-set", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { if (!g_value_get_boolean (v)) gtk_entry_unset_invisible_char (GTK_ENTRY (o)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-invisible-char") != nullptr); });
+  gtkqt_prop (klass, g_param_spec_uint ("text-length", nullptr, nullptr, 0, G_MAXUINT16, 0, G_PARAM_READABLE), nullptr,
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, gtk_entry_get_text_length (GTK_ENTRY (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("visibility", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_visibility (GTK_ENTRY (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("max-length", nullptr, nullptr, 0, 65535, 0, RW),

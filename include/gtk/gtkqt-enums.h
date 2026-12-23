@@ -133,6 +133,8 @@ GType gtk_window_type_get_type (void) G_GNUC_CONST;
 GType gtk_pack_type_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_PACK_TYPE (gtk_pack_type_get_type ())
 GType gtk_icon_size_get_type (void) G_GNUC_CONST;
+GType gtk_toolbar_style_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_TOOLBAR_STYLE (gtk_toolbar_style_get_type ())
 #define GTK_TYPE_ICON_SIZE (gtk_icon_size_get_type ())
 GType gtk_file_chooser_action_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_FILE_CHOOSER_ACTION (gtk_file_chooser_action_get_type ())
