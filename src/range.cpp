@@ -922,6 +922,9 @@ static void gtk_progress_bar_class_init (GtkProgressBarClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("inverted", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_progress_bar_set_inverted (GTK_PROGRESS_BAR (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_double ("pulse-step", nullptr, nullptr, 0, 1, 0.1, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_enum ("ellipsize", nullptr, nullptr, pango_ellipsize_mode_get_type (), PANGO_ELLIPSIZE_NONE, RW),
+              [] (GObject *o, const GValue *v) { gtk_progress_bar_set_ellipsize (GTK_PROGRESS_BAR (o), (PangoEllipsizeMode) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_progress_bar_get_ellipsize (GTK_PROGRESS_BAR (o))); });
   gtkqt_prop (klass, g_param_spec_enum ("orientation", nullptr, nullptr, gtk_orientation_get_type (), GTK_ORIENTATION_HORIZONTAL, RW),
               [] (GObject *o, const GValue *v) { gtk_orientable_set_orientation ((GtkOrientable *) o, (GtkOrientation) g_value_get_enum (v)); }, nullptr);
 }

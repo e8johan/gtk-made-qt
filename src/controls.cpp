@@ -1439,6 +1439,8 @@ public:
   void paste_text ()
   {
     QString t = QGuiApplication::clipboard ()->text ();
+    /* GTK: a pasted text's lines become one, or only the first is kept */
+    if (gw && g_object_get_data (G_OBJECT (gw), "gtkqt-truncate-multiline")) t = t.section ('\n', 0, 0);
     t.replace ('\n', ' ').remove ('\r');
     replace_selection (t);
   }
@@ -1734,6 +1736,9 @@ static void gtk_entry_class_init (GtkEntryClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_uint (v, gtk_entry_get_text_length (GTK_ENTRY (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("visibility", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_visibility (GTK_ENTRY (o), g_value_get_boolean (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("truncate-multiline", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-truncate-multiline", GINT_TO_POINTER (g_value_get_boolean (v))); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-truncate-multiline") != nullptr); });
   gtkqt_prop (klass, g_param_spec_int ("max-length", nullptr, nullptr, 0, 65535, 0, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_max_length (GTK_ENTRY (o), g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("width-chars", nullptr, nullptr, -1, G_MAXINT, -1, RW),

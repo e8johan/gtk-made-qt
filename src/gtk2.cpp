@@ -33,7 +33,20 @@ static void drawable_finalize (GObject *o)
   d->back_pixmap = nullptr;
   G_OBJECT_CLASS (gdk_drawable_parent_class)->finalize (o);
 }
-static void gdk_drawable_class_init (GdkDrawableClass *klass) { G_OBJECT_CLASS (klass)->finalize = drawable_finalize; }
+static void gdk_drawable_class_init (GdkDrawableClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = drawable_finalize;
+  /* GTK 3 GdkWindow's offscreen embedding signals: Qt widgets nest real
+   * child widgets instead, so no window here is ever embedded */
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("pick-embedded-child", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_POINTER, 2, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
+  g_signal_new ("to-embedder", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_POINTER, G_TYPE_POINTER);
+  g_signal_new ("from-embedder", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_POINTER, G_TYPE_POINTER);
+  g_signal_new ("moved-to-rect", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_POINTER, G_TYPE_POINTER, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
+}
 
 GdkWindow *gtkqt_drawable_new (int kind, GtkWidget *widget)
 {

@@ -2665,12 +2665,32 @@ static void scrolled_apply (GtkWidget *sw)
   }
 }
 
+/* GTK's scrolled window has its scroll bars before it has a child: an
+ * empty area stands in until one is added */
+static QScrollArea *scrolled_placeholder (QWidget *qw)
+{
+  for (QObject *o : qw->children ())
+    if (auto *sa = qobject_cast<QScrollArea *> (o))
+      if (sa->property ("gtkqt-placeholder").toBool ()) return sa;
+  return nullptr;
+}
+
 static void scrolled_place (GtkContainer *c, GtkWidget *child)
 {
   QWidget *qw = gtkqt_qw (GTK_WIDGET (c)), *cw = gtkqt_qw (child);
   if (!qw || !cw) return;
-  if (qobject_cast<QAbstractScrollArea *> (cw)) {
+  QScrollArea *ph = scrolled_placeholder (qw);
+  if (auto *ca = qobject_cast<QAbstractScrollArea *> (cw)) {
     qw->layout ()->addWidget (cw);   /* already scrollable (text view, tree view) */
+    if (ph) {
+      /* what the program set on the stand-in's bars carries over */
+      ca->verticalScrollBar ()->setFocusPolicy (ph->verticalScrollBar ()->focusPolicy ());
+      ca->horizontalScrollBar ()->setFocusPolicy (ph->horizontalScrollBar ()->focusPolicy ());
+      delete ph;
+    }
+  } else if (ph) {
+    ph->setProperty ("gtkqt-placeholder", false);
+    ph->setWidget (cw);
   } else {
     auto *area = new QScrollArea (qw);
     area->setWidgetResizable (true);
@@ -2808,7 +2828,16 @@ void gtk_scrolled_window_unset_placement (GtkScrolledWindow *sw) { gtk_scrolled_
 static GtkWidget *scrolled_bar (GtkScrolledWindow *sw, bool vertical)
 {
   QAbstractScrollArea *a = scrolled_area (GTK_WIDGET (sw));
-  if (!a) return nullptr;
+  if (!a) {
+    QWidget *qw = gtkqt_qw (GTK_WIDGET (sw));
+    if (!qw) return nullptr;
+    auto *ph = new QScrollArea (qw);
+    ph->setWidgetResizable (true);
+    ph->setProperty ("gtkqt-placeholder", true);
+    qw->layout ()->addWidget (ph);
+    scrolled_apply (GTK_WIDGET (sw));
+    a = ph;
+  }
   QScrollBar *sb = vertical ? a->verticalScrollBar () : a->horizontalScrollBar ();
   GtkAdjustment *adj = vertical ? gtk_scrolled_window_get_vadjustment (sw) : gtk_scrolled_window_get_hadjustment (sw);
   return gtkqt_scrollbar_wrap (sb, adj, GTK_WIDGET (sw));

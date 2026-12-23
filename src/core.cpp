@@ -1322,6 +1322,9 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
                 G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
   g_signal_new ("hierarchy-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, hierarchy_changed), nullptr, nullptr, nullptr,
                 G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
+  /* one GdkScreen stands for all of Qt's screens: it never changes */
+  g_signal_new ("screen-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, screen_changed), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, G_TYPE_OBJECT);
   widget_signals[SIG_GRAB_FOCUS] = sig0 ("grab-focus", 0);
   widget_signals[SIG_STATE_FLAGS_CHANGED] = g_signal_new ("state-flags-changed", t, G_SIGNAL_RUN_FIRST,
                                                           G_STRUCT_OFFSET (GtkWidgetClass, state_flags_changed), nullptr,
@@ -1405,6 +1408,8 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   gtkqt_prop (klass, g_param_spec_string ("css-name", nullptr, nullptr, nullptr, RW), [] (GObject *, const GValue *) {}, nullptr);
   gtkqt_prop (klass, g_param_spec_object ("parent", nullptr, nullptr, GTK_TYPE_WIDGET, G_PARAM_READABLE),
               nullptr, [] (GObject *o, GValue *v) { g_value_set_object (v, GTK_WIDGET (o)->parent); });
+  gtkqt_prop (klass, g_param_spec_object ("window", nullptr, nullptr, GDK_TYPE_WINDOW, G_PARAM_READABLE),
+              nullptr, [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_widget_get_window (GTK_WIDGET (o))); });
 }
 
 /* ---------- bridge: Qt events -> GDK events -> GTK signals ---------- */
