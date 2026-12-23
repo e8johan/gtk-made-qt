@@ -513,8 +513,59 @@ gfloat gtk_spin_button_get_value_as_float (GtkSpinButton *spin) { return (gfloat
 void gtk_container_set_resize_mode (GtkContainer *, gint) {}
 void gtk_container_set_focus_vadjustment (GtkContainer *, GtkAdjustment *) {}
 void gtk_container_set_focus_hadjustment (GtkContainer *, GtkAdjustment *) {}
-void gtk_grab_add (GtkWidget *) {}
-void gtk_grab_remove (GtkWidget *) {}
+} /* extern "C" */
+
+/* GTK's grabs: while a widget has one, mouse and key input to widgets
+ * outside it (and outside popups) is dropped, as GTK delivers it only to
+ * the grab widget's tree */
+static QList<GtkWidget *> &grab_stack ()
+{
+  static QList<GtkWidget *> stack;
+  return stack;
+}
+
+class GtkQtGrabFilter : public QObject {
+public:
+  using QObject::QObject;
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    switch (e->type ()) {
+    case QEvent::MouseButtonPress: case QEvent::MouseButtonRelease: case QEvent::MouseButtonDblClick:
+    case QEvent::Wheel: case QEvent::KeyPress: case QEvent::KeyRelease: break;
+    default: return false;
+    }
+    auto *target = qobject_cast<QWidget *> (o);
+    if (!target || grab_stack ().isEmpty ()) return false;
+    GtkWidget *g = grab_stack ().last ();
+    QWidget *gw = g->priv && !g->priv->destroyed ? gtkqt_qw (g) : nullptr;
+    if (!gw) return false;
+    if (target == gw || gw->isAncestorOf (target)) return false;
+    /* menus and other popups keep working, as GTK's own grabs nest */
+    if (target->window ()->windowType () == Qt::Popup || target->window ()->windowType () == Qt::ToolTip) return false;
+    if ((e->type () == QEvent::KeyPress || e->type () == QEvent::KeyRelease) && target->window () == gw->window ()) return false;
+    return true;
+  }
+};
+
+extern "C" {
+
+void gtk_grab_add (GtkWidget *widget)
+{
+  static GtkQtGrabFilter *filter;
+  gtkqt_ensure_app ();
+  if (!filter) { filter = new GtkQtGrabFilter (qApp); qApp->installEventFilter (filter); }
+  grab_stack ().removeAll (widget);
+  grab_stack ().append (widget);
+  g_object_weak_ref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+}
+
+void gtk_grab_remove (GtkWidget *widget)
+{
+  if (!grab_stack ().removeAll (widget)) return;
+  g_object_weak_unref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+}
+
+GtkWidget *gtk_grab_get_current (void) { return grab_stack ().isEmpty () ? nullptr : grab_stack ().last (); }
 /* Selections: an owner's text goes to Qt's clipboard (PRIMARY to the X
  * selection where Qt has one) when it claims the selection; it loses it,
  * with a "selection-clear-event", when another owner or program claims it. */

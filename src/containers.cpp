@@ -550,7 +550,45 @@ GdkWindowTypeHint gtk_window_get_type_hint (GtkWindow *window)
   return (GdkWindowTypeHint) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (window), "gtkqt-type-hint"));
 }
 void gtk_window_set_wmclass (GtkWindow *, const gchar *, const gchar *) {}
-void gtk_window_set_role (GtkWindow *, const gchar *) {}
+/* the role names the window to the session manager: Qt's object name
+ * is what Qt saves window state under */
+void gtk_window_set_role (GtkWindow *window, const gchar *role)
+{
+  g_object_set_data_full (G_OBJECT (window), "gtkqt-role", g_strdup (role), g_free);
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (window))) qw->setObjectName (QString::fromUtf8 (role ? role : ""));
+}
+const gchar *gtk_window_get_role (GtkWindow *window) { return (const gchar *) g_object_get_data (G_OBJECT (window), "gtkqt-role"); }
+
+void gtk_window_set_accept_focus (GtkWindow *window, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (window), "gtkqt-no-accept-focus", GINT_TO_POINTER (!setting));
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (window))) qw->setAttribute (Qt::WA_ShowWithoutActivating, !setting);
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (window))) qw->setWindowFlag (Qt::WindowDoesNotAcceptFocus, !setting);
+}
+gboolean gtk_window_get_accept_focus (GtkWindow *window) { return !g_object_get_data (G_OBJECT (window), "gtkqt-no-accept-focus"); }
+
+void gtk_window_set_focus_on_map (GtkWindow *window, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (window), "gtkqt-no-focus-on-map", GINT_TO_POINTER (!setting));
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (window))) qw->setAttribute (Qt::WA_ShowWithoutActivating, !setting);
+}
+gboolean gtk_window_get_focus_on_map (GtkWindow *window) { return !g_object_get_data (G_OBJECT (window), "gtkqt-no-focus-on-map"); }
+
+/* startup notification is the platform plugin's (Qt sends it on first show) */
+void gtk_window_set_auto_startup_notification (gboolean) {}
+
+/* the icon in every size: Qt picks the one it needs */
+void gtk_window_set_default_icon_list (GList *list)
+{
+  gtkqt_ensure_app ();
+  QIcon icon;
+  for (GList *l = list; l; l = l->next)
+    if (l->data) icon.addPixmap (QPixmap::fromImage (gtkqt_pixbuf_image ((GdkPixbuf *) l->data)));
+  QApplication::setWindowIcon (icon);
+}
+
+/* GTK's inspector: not available */
+void gtk_window_set_interactive_debugging (gboolean) {}
 
 void gtk_window_present (GtkWindow *window)
 {

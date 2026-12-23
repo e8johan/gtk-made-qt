@@ -1712,8 +1712,16 @@ void gtk_widget_destroyed (GtkWidget *, GtkWidget **widget_pointer)
 
 void gtk_widget_unparent (GtkWidget *widget)
 {
-  if (widget->parent && GTK_IS_CONTAINER (widget->parent))
-    gtk_container_remove (GTK_CONTAINER (widget->parent), widget);
+  GtkWidget *parent = widget->parent;
+  if (!parent || !GTK_IS_CONTAINER (parent)) {
+    widget->parent = nullptr;
+    return;
+  }
+  /* inside the container's remove (a program's calls this, GTK 3) */
+  if (g_object_get_data (G_OBJECT (parent), "gtkqt-removing") == widget)
+    gtkqt_container_release (GTK_CONTAINER (parent), widget);
+  else
+    gtk_container_remove (GTK_CONTAINER (parent), widget);
 }
 
 void gtk_widget_show (GtkWidget *widget)
@@ -1977,8 +1985,11 @@ GtkWidget *gtk_widget_get_parent (GtkWidget *widget) { return widget->parent; }
 
 void gtk_widget_set_parent (GtkWidget *widget, GtkWidget *parent)
 {
-  /* Used by custom GTK 4 widgets: treat like adding to a container if possible. */
-  if (GTK_IS_CONTAINER (parent)) gtk_container_add (GTK_CONTAINER (parent), widget);
+  /* inside the container's add (a program's container, GTK 3): adopt it;
+   * otherwise treat it like adding to the container */
+  if (GTK_IS_CONTAINER (parent) && g_object_get_data (G_OBJECT (parent), "gtkqt-adding") == widget)
+    gtkqt_container_adopt (GTK_CONTAINER (parent), widget);
+  else if (GTK_IS_CONTAINER (parent)) gtk_container_add (GTK_CONTAINER (parent), widget);
   else {
     widget->parent = parent;
     g_object_ref_sink (widget);
@@ -2131,8 +2142,17 @@ void gtk_widget_set_can_default (GtkWidget *widget, gboolean can_default)
   if (can_default) widget->flags |= GTK_CAN_DEFAULT; else widget->flags &= ~GTK_CAN_DEFAULT;
 }
 
+gboolean gtk_widget_get_can_default (GtkWidget *widget) { return (widget->flags & GTK_CAN_DEFAULT) != 0; }
+gboolean gtk_widget_has_default (GtkWidget *widget)
+{
+  GtkWidget *top = gtk_widget_get_toplevel (widget);
+  return top && g_object_get_data (G_OBJECT (top), "gtkqt-default-widget") == widget;
+}
+
 void gtk_widget_grab_default (GtkWidget *widget)
 {
+  GtkWidget *top = gtk_widget_get_toplevel (widget);
+  if (top && GTK_IS_WINDOW (top)) g_object_set_data (G_OBJECT (top), "gtkqt-default-widget", widget);
   if (auto *b = qobject_cast<QPushButton *> (gtkqt_obj (widget))) b->setDefault (true);
 }
 
@@ -2684,7 +2704,11 @@ void gtk_container_add (GtkContainer *container, GtkWidget *widget)
                G_OBJECT_TYPE_NAME (widget->parent));
     return;
   }
+  /* a program's add calls gtk_widget_set_parent (GTK 3): that adopts it */
+  gpointer outer = g_object_get_data (G_OBJECT (container), "gtkqt-adding");
+  g_object_set_data (G_OBJECT (container), "gtkqt-adding", widget);
   g_signal_emit (container, container_signals[SIG_ADD], 0, widget);
+  g_object_set_data (G_OBJECT (container), "gtkqt-adding", outer);
 }
 
 void gtk_container_remove (GtkContainer *container, GtkWidget *widget)
@@ -2693,7 +2717,10 @@ void gtk_container_remove (GtkContainer *container, GtkWidget *widget)
   g_return_if_fail (GTK_IS_WIDGET (widget));
   if (widget->parent != GTK_WIDGET (container)) return;
   g_object_ref (widget);
+  gpointer outer = g_object_get_data (G_OBJECT (container), "gtkqt-removing");
+  g_object_set_data (G_OBJECT (container), "gtkqt-removing", widget);
   g_signal_emit (container, container_signals[SIG_REMOVE], 0, widget);
+  g_object_set_data (G_OBJECT (container), "gtkqt-removing", outer);
   g_object_unref (widget);
 }
 
@@ -2753,6 +2780,34 @@ static void child_set_valist (GtkContainer *container, GtkWidget *child, const g
     name = va_arg (ap, const gchar *);
   }
   (void) container;
+}
+
+void gtk_container_child_get_valist (GtkContainer *container, GtkWidget *child, const gchar *name, va_list ap)
+{
+  GtkWidgetPrivate *p = child->priv;
+  while (name) {
+    QByteArray n = QByteArray (name).replace ('_', '-');
+    gpointer out = va_arg (ap, gpointer);
+    if (n == "expand") *(gboolean *) out = p->pack_expand;
+    else if (n == "fill") *(gboolean *) out = p->pack_fill;
+    else if (n == "padding") *(guint *) out = p->pack_padding;
+    else if (n == "pack-type") *(gint *) out = p->pack_type;
+    else if (n == "left-attach") *(gint *) out = p->grid_left;
+    else if (n == "top-attach") *(gint *) out = p->grid_top;
+    else if (n == "width") *(gint *) out = p->grid_width;
+    else if (n == "height") *(gint *) out = p->grid_height;
+    else if (n == "position") *(gint *) out = g_list_index (GTK_WIDGET (container)->priv->children, child);
+    else if (n == "tab-label" || n == "title")
+      *(gchar **) out = p->tab_label.isNull () ? nullptr : g_strdup (p->tab_label.toUtf8 ().constData ());
+    else if (n == "name") *(gchar **) out = p->stack_name.isNull () ? nullptr : g_strdup (p->stack_name.toUtf8 ().constData ());
+    else if (n == "tab-expand") *(gboolean *) out = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (child), "gtkqt-tab-expand"));
+    else if (n == "resize" || n == "shrink" || n == "tab-fill" || n == "reorderable") *(gboolean *) out = TRUE;
+    else {
+      g_warning ("gtk_container_child_get: unsupported child property '%s'", name);
+      return;
+    }
+    name = va_arg (ap, const gchar *);
+  }
 }
 
 void gtk_container_add_with_properties (GtkContainer *container, GtkWidget *widget, const gchar *first_prop_name, ...)
@@ -3381,3 +3436,374 @@ GObject *gtk_widget_get_template_child (GtkWidget *widget, GType, const gchar *n
   return children ? children->value (name) : nullptr;
 }
 }
+
+/* ======================================================================
+ * GTK 3: allocation, realization and the rest of GtkWidget programs'
+ * own widgets and containers use
+ * ====================================================================== */
+extern "C" {
+
+/* A program's container places its children itself (its size_allocate):
+ * the child leaves any layout and gets that geometry. Allocations are in
+ * the parent window's coordinates: the container's own window, or the
+ * toplevel's for a container without one (as update_allocation reports). */
+void gtk_widget_size_allocate (GtkWidget *widget, GtkAllocation *allocation)
+{
+  if (!allocation || !widget->priv || widget->priv->destroyed) return;
+  QWidget *cw = gtkqt_qw (widget);
+  if (!cw) return;
+  if (cw->isWindow ()) {
+    cw->resize (qMax (1, allocation->width), qMax (1, allocation->height));
+    return;
+  }
+  QWidget *pw = cw->parentWidget ();
+  if (!pw) { widget->allocation = *allocation; return; }
+  if (pw->layout () && pw->layout ()->indexOf (cw) >= 0) pw->layout ()->removeWidget (cw);
+  GtkWidget *container = widget->parent;
+  QWidget *origin = pw->window ();
+  if (container && gtk_widget_get_has_window (container) && gtkqt_content (container)) origin = gtkqt_content (container);
+  QPoint p = pw->mapFrom (origin, QPoint (allocation->x, allocation->y));
+  QRect r (p, QSize (qMax (0, allocation->width), qMax (0, allocation->height)));
+  if (cw->geometry () == r) {
+    /* no move or resize event follows: GTK allocates all the same */
+    widget->allocation = *allocation;
+    g_signal_emit (widget, widget_signals[SIG_SIZE_ALLOCATE], 0, allocation);
+    return;
+  }
+  cw->setGeometry (r);
+}
+
+void gtk_widget_size_allocate_with_baseline (GtkWidget *widget, GtkAllocation *allocation, gint)
+{
+  gtk_widget_size_allocate (widget, allocation);
+}
+
+void gtk_widget_set_allocation (GtkWidget *widget, const GtkAllocation *allocation)
+{
+  if (allocation) widget->allocation = *allocation;
+}
+
+void gtk_widget_get_allocated_size (GtkWidget *widget, GtkAllocation *allocation, int *baseline)
+{
+  gtk_widget_get_allocation (widget, allocation);
+  if (baseline) *baseline = -1;
+}
+
+/* realize: GTK 3 widgets create their GdkWindow and set it here */
+void gtk_widget_set_realized (GtkWidget *widget, gboolean realized)
+{
+  if (realized) widget->flags |= GTK_REALIZED; else widget->flags &= ~GTK_REALIZED;
+}
+
+void gtk_widget_unrealize (GtkWidget *widget)
+{
+  if (!(widget->flags & GTK_REALIZED)) return;
+  g_signal_emit (widget, widget_signals[SIG_UNREALIZE], 0);
+  widget->flags &= ~GTK_REALIZED;
+}
+
+void gtk_widget_set_window (GtkWidget *widget, GdkWindow *window)
+{
+  if (widget->window == window) return;
+  widget->window = window;
+  /* the program's window draws on the widget (as gdk_window_set_user_data) */
+  if (window && !window->widget && window->kind == GTKQT_DRAWABLE_WINDOW && !window->surface) window->widget = widget;
+  g_object_notify (G_OBJECT (widget), "window");
+}
+
+void gtk_widget_register_window (GtkWidget *widget, GdkWindow *window) { gdk_window_set_user_data (window, widget); }
+void gtk_widget_unregister_window (GtkWidget *, GdkWindow *window) { if (window) window->widget = nullptr; }
+
+/* a child window of the parent's: the child is in the parent's widget */
+void gtk_widget_set_parent_window (GtkWidget *widget, GdkWindow *parent_window)
+{
+  g_object_set_data (G_OBJECT (widget), "gtkqt-parent-window", parent_window);
+}
+
+/* Qt composites every window, so any visual works */
+void gtk_widget_set_visual (GtkWidget *widget, GdkVisual *visual)
+{
+  if (visual && visual->depth == 32)
+    if (QWidget *qw = gtkqt_qw (widget)) qw->setAttribute (Qt::WA_TranslucentBackground, true);
+}
+
+gboolean gtk_widget_get_app_paintable (GtkWidget *widget) { return (widget->flags & GTK_APP_PAINTABLE) != 0; }
+gboolean gtk_widget_has_screen (GtkWidget *widget) { return gtk_widget_get_toplevel (widget) && GTK_IS_WINDOW (gtk_widget_get_toplevel (widget)); }
+gboolean gtk_widget_in_destruction (GtkWidget *widget) { return widget->priv && widget->priv->destroyed; }
+
+gboolean gtk_widget_has_visible_focus (GtkWidget *widget)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  return qw && qw->hasFocus ();
+}
+
+GdkModifierType gtk_widget_get_modifier_mask (GtkWidget *, GdkModifierIntent intent)
+{
+  return gdk_keymap_get_modifier_mask (gdk_keymap_get_default (), intent);
+}
+
+void gtk_widget_error_bell (GtkWidget *) { QApplication::beep (); }
+
+void gtk_widget_queue_draw_region (GtkWidget *widget, const cairo_region_t *region)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  if (!qw) return;
+  if (!region) { qw->update (); return; }
+  QRegion r;
+  for (int i = 0, n = cairo_region_num_rectangles (region); i < n; i++) {
+    cairo_rectangle_int_t c;
+    cairo_region_get_rectangle (region, i, &c);
+    r += QRect (c.x, c.y, c.width, c.height);
+  }
+  qw->update (r);
+}
+
+/* keyboard focus moves into the widget (GTK's focus chain is Qt's) */
+gboolean gtk_widget_child_focus (GtkWidget *widget, GtkDirectionType direction)
+{
+  QWidget *qw = gtkqt_qw (widget);
+  if (!qw || !qw->isVisible () || !qw->isEnabled ()) return FALSE;
+  gboolean handled = FALSE;
+  guint id = g_signal_lookup ("focus", G_OBJECT_TYPE (widget));
+  if (id) g_signal_emit (widget, id, 0, direction, &handled);
+  if (handled) return TRUE;
+  QWidget *target = qw->focusPolicy () != Qt::NoFocus ? qw : nullptr;
+  if (!target)
+    for (QWidget *c : qw->findChildren<QWidget *> ())
+      if (c->isVisible () && c->isEnabled () && c->focusPolicy () & Qt::TabFocus) { target = c; break; }
+  if (!target) return FALSE;
+  target->setFocus (direction == GTK_DIR_TAB_BACKWARD ? Qt::BacktabFocusReason : Qt::TabFocusReason);
+  return TRUE;
+}
+
+void gtk_widget_class_set_css_name (GtkWidgetClass *klass, const char *name)
+{
+  g_type_set_qdata (G_TYPE_FROM_CLASS (klass), g_quark_from_static_string ("gtkqt-css-name"), (gpointer) g_intern_string (name));
+}
+const char *gtk_widget_class_get_css_name (GtkWidgetClass *klass)
+{
+  for (GType t = G_TYPE_FROM_CLASS (klass); t; t = g_type_parent (t))
+    if (gpointer n = g_type_get_qdata (t, g_quark_from_static_string ("gtkqt-css-name"))) return (const char *) n;
+  return "widget";
+}
+
+/* labels whose mnemonic activates the widget */
+GList *gtk_widget_list_mnemonic_labels (GtkWidget *widget)
+{
+  auto *l = (GSList *) g_object_get_data (G_OBJECT (widget), "gtkqt-mnemonic-labels");
+  GList *out = nullptr;
+  for (; l; l = l->next) out = g_list_prepend (out, l->data);
+  return out;
+}
+
+void gtk_widget_add_mnemonic_label (GtkWidget *widget, GtkWidget *label)
+{
+  auto *l = (GSList *) g_object_steal_data (G_OBJECT (widget), "gtkqt-mnemonic-labels");
+  if (!g_slist_find (l, label)) l = g_slist_prepend (l, label);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-mnemonic-labels", l, (GDestroyNotify) g_slist_free);
+}
+
+void gtk_widget_remove_mnemonic_label (GtkWidget *widget, GtkWidget *label)
+{
+  auto *l = (GSList *) g_object_steal_data (G_OBJECT (widget), "gtkqt-mnemonic-labels");
+  l = g_slist_remove (l, label);
+  g_object_set_data_full (G_OBJECT (widget), "gtkqt-mnemonic-labels", l, (GDestroyNotify) g_slist_free);
+}
+
+/* tick callbacks run on every frame of the frame clock */
+namespace {
+struct Tick { guint id; GtkTickCallback cb; gpointer data; GDestroyNotify notify; };
+struct Ticks { QList<Tick> list; gulong handler = 0; };
+}
+static guint next_tick_id = 1;
+
+static void run_ticks (GdkFrameClock *clock, GtkWidget *widget)
+{
+  auto *t = static_cast<Ticks *> (g_object_get_data (G_OBJECT (widget), "gtkqt-ticks"));
+  if (!t) return;
+  g_object_ref (widget);
+  QList<Tick> copy = t->list;
+  for (const Tick &k : copy) {
+    if (widget->priv->destroyed) break;
+    bool still = false;
+    for (const Tick &x : t->list) if (x.id == k.id) still = true;
+    if (still && !k.cb (widget, clock, k.data)) gtk_widget_remove_tick_callback (widget, k.id);
+  }
+  g_object_unref (widget);
+}
+
+guint gtk_widget_add_tick_callback (GtkWidget *widget, GtkTickCallback callback, gpointer user_data, GDestroyNotify notify)
+{
+  auto *t = static_cast<Ticks *> (g_object_get_data (G_OBJECT (widget), "gtkqt-ticks"));
+  GdkFrameClock *clock = gdk_window_get_frame_clock (nullptr);
+  if (!t) {
+    t = new Ticks;
+    g_object_set_data_full (G_OBJECT (widget), "gtkqt-ticks", t, [] (gpointer p) {
+      auto *tk = static_cast<Ticks *> (p);
+      GdkFrameClock *c = gdk_window_get_frame_clock (nullptr);
+      if (tk->handler) { g_signal_handler_disconnect (c, tk->handler); gdk_frame_clock_end_updating (c); }
+      for (const Tick &k : tk->list) if (k.notify) k.notify (k.data);
+      delete tk;
+    });
+  }
+  if (!t->handler) {
+    t->handler = g_signal_connect (clock, "update", G_CALLBACK (run_ticks), widget);
+    gdk_frame_clock_begin_updating (clock);
+  }
+  guint id = next_tick_id++;
+  t->list.append ({ id, callback, user_data, notify });
+  return id;
+}
+
+void gtk_widget_remove_tick_callback (GtkWidget *widget, guint id)
+{
+  auto *t = static_cast<Ticks *> (g_object_get_data (G_OBJECT (widget), "gtkqt-ticks"));
+  if (!t) return;
+  for (int i = 0; i < t->list.size (); i++)
+    if (t->list[i].id == id) {
+      Tick k = t->list.takeAt (i);
+      if (k.notify) k.notify (k.data);
+      break;
+    }
+  if (t->list.isEmpty () && t->handler) {
+    GdkFrameClock *c = gdk_window_get_frame_clock (nullptr);
+    g_signal_handler_disconnect (c, t->handler);
+    gdk_frame_clock_end_updating (c);
+    t->handler = 0;
+  }
+}
+
+GdkFrameClock *gtk_widget_get_frame_clock (GtkWidget *) { return gdk_window_get_frame_clock (nullptr); }
+
+/* the event being handled, as GTK hands it out */
+GdkEvent *gtk_get_current_event (void) { return gtkqt_current_event ? gdk_event_copy (gtkqt_current_event) : nullptr; }
+
+GtkTextDirection gtk_get_locale_direction (void)
+{
+  gtkqt_ensure_app ();
+  return QGuiApplication::layoutDirection () == Qt::RightToLeft ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR;
+}
+
+/* keys through Qt, as a user's */
+gboolean gtk_test_widget_send_key (GtkWidget *widget, guint keyval, GdkModifierType modifiers)
+{
+  GdkWindow *w = gtk_widget_get_window (widget);
+  if (QWidget *qw = gtkqt_qw (widget)) if (qw->focusPolicy () != Qt::NoFocus) qw->setFocus ();
+  gboolean a = gdk_test_simulate_key (w, -1, -1, keyval, modifiers, GDK_KEY_PRESS);
+  gboolean b = gdk_test_simulate_key (w, -1, -1, keyval, modifiers, GDK_KEY_RELEASE);
+  return a && b;
+}
+
+/* GTK's own rule: a key with no modifiers or only Shift is text, except
+ * function and navigation keys */
+gboolean gtk_accelerator_valid (guint keyval, GdkModifierType modifiers)
+{
+  static const guint invalid[] = {
+    GDK_KEY_Shift_L, GDK_KEY_Shift_R, GDK_KEY_Shift_Lock, GDK_KEY_Caps_Lock, GDK_KEY_ISO_Lock, GDK_KEY_Control_L,
+    GDK_KEY_Control_R, GDK_KEY_Meta_L, GDK_KEY_Meta_R, GDK_KEY_Alt_L, GDK_KEY_Alt_R, GDK_KEY_Super_L, GDK_KEY_Super_R,
+    GDK_KEY_Hyper_L, GDK_KEY_Hyper_R, GDK_KEY_ISO_Level3_Shift, GDK_KEY_ISO_Next_Group, GDK_KEY_ISO_Prev_Group,
+    GDK_KEY_ISO_First_Group, GDK_KEY_ISO_Last_Group, GDK_KEY_Mode_switch, GDK_KEY_Num_Lock, GDK_KEY_Multi_key,
+    GDK_KEY_Scroll_Lock, GDK_KEY_Sys_Req, GDK_KEY_Tab, GDK_KEY_ISO_Left_Tab, GDK_KEY_KP_Tab, GDK_KEY_First_Virtual_Screen,
+    GDK_KEY_Prev_Virtual_Screen, GDK_KEY_Next_Virtual_Screen, GDK_KEY_Last_Virtual_Screen, GDK_KEY_Terminate_Server,
+    GDK_KEY_AudibleBell_Enable, 0 };
+  modifiers = (GdkModifierType) (modifiers & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK
+                                              | GDK_HYPER_MASK | GDK_META_MASK));
+  if (keyval <= 0xFF) return keyval >= 0x80 || modifiers;
+  for (const guint *k = invalid; *k; k++) if (keyval == *k) return FALSE;
+  return TRUE;
+}
+
+/* ---------- GtkContainer ---------- */
+GtkWidget *gtk_container_get_focus_child (GtkContainer *container)
+{
+  QWidget *fw = QApplication::focusWidget ();
+  for (GList *l = GTK_WIDGET (container)->priv->children; l && fw; l = l->next) {
+    QWidget *cw = gtkqt_qw ((GtkWidget *) l->data);
+    if (cw && (cw == fw || cw->isAncestorOf (fw))) return (GtkWidget *) l->data;
+  }
+  return nullptr;
+}
+
+void gtk_container_child_get (GtkContainer *container, GtkWidget *child, const gchar *first_prop_name, ...)
+{
+  va_list ap;
+  va_start (ap, first_prop_name);
+  gtk_container_child_get_valist (container, child, first_prop_name, ap);
+  va_end (ap);
+}
+
+/* GTK 3's border handling in its size_allocate: Qt layouts keep the border */
+void gtk_container_class_handle_border_width (GtkContainerClass *klass)
+{
+  g_type_set_qdata (G_TYPE_FROM_CLASS (klass), g_quark_from_static_string ("gtkqt-handle-border"), GINT_TO_POINTER (1));
+}
+
+/* children draw themselves (they are Qt widgets of their own) */
+void gtk_container_propagate_draw (GtkContainer *, GtkWidget *child, cairo_t *)
+{
+  if (QWidget *cw = gtkqt_qw (child)) cw->update ();
+}
+
+/* ---------- GtkWindow ---------- */
+gboolean gtk_window_activate_default (GtkWindow *window)
+{
+  auto *def = (GtkWidget *) g_object_get_data (G_OBJECT (window), "gtkqt-default-widget");
+  GtkWidget *focus = gtk_window_get_focus (window);
+  if (def && gtk_widget_is_sensitive (def) && (!focus || !gtk_widget_get_can_default (focus) || focus == def))
+    return gtk_widget_activate (def);
+  if (focus && gtk_widget_is_sensitive (focus)) return gtk_widget_activate (focus);
+  if (def && gtk_widget_is_sensitive (def)) return gtk_widget_activate (def);
+  return FALSE;
+}
+
+namespace {
+struct Mnemonic { guint keyval; GtkWidget *target; QShortcut *shortcut; };
+using Mnemonics = QList<Mnemonic>;
+}
+
+void gtk_window_add_mnemonic (GtkWindow *window, guint keyval, GtkWidget *target)
+{
+  auto *m = static_cast<Mnemonics *> (g_object_get_data (G_OBJECT (window), "gtkqt-mnemonics"));
+  if (!m) {
+    m = new Mnemonics;
+    g_object_set_data_full (G_OBJECT (window), "gtkqt-mnemonics", m, [] (gpointer p) {
+      for (const Mnemonic &x : *static_cast<Mnemonics *> (p)) delete x.shortcut;
+      delete static_cast<Mnemonics *> (p);
+    });
+  }
+  QShortcut *sc = nullptr;
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (window))) {
+    int key = gtkqt_keyval_to_qt_key (gdk_keyval_to_upper (keyval));
+    sc = new QShortcut (QKeySequence (int (Qt::AltModifier) | key), qw);
+    QObject::connect (sc, &QShortcut::activated, [target] { gtk_widget_mnemonic_activate (target, FALSE); });
+  }
+  m->append ({ keyval, target, sc });
+}
+
+void gtk_window_remove_mnemonic (GtkWindow *window, guint keyval, GtkWidget *target)
+{
+  auto *m = static_cast<Mnemonics *> (g_object_get_data (G_OBJECT (window), "gtkqt-mnemonics"));
+  for (int i = 0; m && i < m->size (); i++)
+    if ((*m)[i].keyval == keyval && (*m)[i].target == target) { delete (*m)[i].shortcut; m->removeAt (i); break; }
+}
+
+GdkModifierType gtk_window_get_mnemonic_modifier (GtkWindow *) { return GDK_MOD1_MASK; }
+
+/* mnemonics, then the window's accelerators */
+gboolean gtk_window_activate_key (GtkWindow *window, GdkEventKey *event)
+{
+  if (event->state & GDK_MOD1_MASK)
+    if (auto *m = static_cast<Mnemonics *> (g_object_get_data (G_OBJECT (window), "gtkqt-mnemonics"))) {
+      guint lower = gdk_keyval_to_lower (event->keyval);
+      for (const Mnemonic &x : *m)
+        if (gdk_keyval_to_lower (x.keyval) == lower && gtk_widget_is_sensitive (x.target))
+          return gtk_widget_mnemonic_activate (x.target, FALSE);
+    }
+  guint mods = event->state & gtk_accelerator_get_default_mod_mask ();
+  for (GSList *g = gtk_accel_groups_from_object (G_OBJECT (window)); g; g = g->next)
+    if (gtk_accel_group_activate ((GtkAccelGroup *) g->data, gdk_keyval_to_lower (event->keyval), (GdkModifierType) mods))
+      return TRUE;
+  return FALSE;
+}
+
+} /* extern "C" */
