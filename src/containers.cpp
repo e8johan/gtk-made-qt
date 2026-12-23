@@ -1774,6 +1774,20 @@ public:
     }
   }
   void tabLayoutChange () override { QTabBar::tabLayoutChange (); stretch_buttons (); }
+  /* Qt measures a tab by its button's current size, which stretch_buttons
+   * set: measure the button's own width instead, or every layout grows
+   * the tab */
+  QSize tabSizeHint (int index) const override
+  {
+    QSize s = QTabBar::tabSizeHint (index);
+    for (ButtonPosition side : { LeftSide, RightSide })
+      if (QWidget *b = tabButton (index, side)) {
+        int extra = b->width () - b->sizeHint ().width ();
+        bool horiz = shape () == RoundedNorth || shape () == RoundedSouth || shape () == TriangularNorth || shape () == TriangularSouth;
+        if (extra > 0 && horiz) s.rwidth () -= extra;
+      }
+    return s;
+  }
   void resizeEvent (QResizeEvent *e) override { QTabBar::resizeEvent (e); stretch_buttons (); }
   /* tab labels shown or set to expand after the page was added: lay out again */
   void paintEvent (QPaintEvent *e) override
