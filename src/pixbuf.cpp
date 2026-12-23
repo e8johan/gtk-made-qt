@@ -223,6 +223,55 @@ GdkPixbuf *gdk_pixbuf_new_from_file_at_size (const char *filename, int width, in
   return gdk_pixbuf_new_from_file_at_scale (filename, width, height, TRUE, error);
 }
 
+/* the whole of a stream, as gdk-pixbuf reads it */
+static bool read_stream (GInputStream *stream, GCancellable *cancellable, QByteArray *out, GError **error)
+{
+  char buf[16384];
+  for (;;) {
+    gssize n = g_input_stream_read (stream, buf, sizeof buf, cancellable, error);
+    if (n < 0) return false;
+    if (n == 0) return true;
+    out->append (buf, (int) n);
+  }
+}
+
+static GdkPixbuf *pixbuf_from_data (const QByteArray &data, int width, int height, bool keep_aspect, GError **error)
+{
+  QByteArray copy = data;
+  QBuffer buf (&copy);
+  buf.open (QIODevice::ReadOnly);
+  QImageReader reader (&buf);
+  reader.setAutoTransform (true);
+  QSize nat = reader.size ();
+  if (nat.isValid () && (width > 0 || height > 0)) {
+    int w = width > 0 ? width : nat.width (), h = height > 0 ? height : nat.height ();
+    if (keep_aspect) {
+      QSize sz = nat.scaled (width > 0 ? width : INT_MAX / 2, height > 0 ? height : INT_MAX / 2, Qt::KeepAspectRatio);
+      w = sz.width (); h = sz.height ();
+    }
+    reader.setScaledSize (QSize (qMax (1, w), qMax (1, h)));
+  }
+  QImage img = reader.read ();
+  if (img.isNull ()) {
+    g_set_error (error, GDK_PIXBUF_ERROR, GDK_PIXBUF_ERROR_UNKNOWN_TYPE, "Unrecognized image file format");
+    return nullptr;
+  }
+  return gtkqt_pixbuf_from_image (img);
+}
+
+GdkPixbuf *gdk_pixbuf_new_from_stream_at_scale (GInputStream *stream, gint width, gint height, gboolean preserve_aspect_ratio,
+                                                GCancellable *cancellable, GError **error)
+{
+  QByteArray data;
+  if (!read_stream (stream, cancellable, &data, error)) return nullptr;
+  return pixbuf_from_data (data, width, height, preserve_aspect_ratio, error);
+}
+
+GdkPixbuf *gdk_pixbuf_new_from_stream (GInputStream *stream, GCancellable *cancellable, GError **error)
+{
+  return gdk_pixbuf_new_from_stream_at_scale (stream, -1, -1, TRUE, cancellable, error);
+}
+
 GdkPixbuf *gdk_pixbuf_new_from_xpm_data (const char **data)
 {
   QImage img (data);
@@ -445,6 +494,39 @@ void gdk_pixbuf_composite (const GdkPixbuf *src, GdkPixbuf *dest, int dx, int dy
                            double sx, double sy, GdkInterpType interp, int overall_alpha)
 {
   draw_scaled (src, dest, dx, dy, dw, dh, ox, oy, sx, sy, interp, overall_alpha, false);
+}
+
+/* gdk-pixbuf's checkerboard: color1 where ((x + check_x) & check_size) ==
+ * ((y + check_y) & check_size), over which src is composited */
+void gdk_pixbuf_composite_color (const GdkPixbuf *src, GdkPixbuf *dest, int dx, int dy, int dw, int dh, double ox, double oy,
+                                 double sx, double sy, GdkInterpType interp, int overall_alpha, int check_x, int check_y,
+                                 int check_size, guint32 color1, guint32 color2)
+{
+  QImage *d = img_of (dest);
+  if (!d) return;
+  QImage target = d->convertToFormat (QImage::Format_ARGB32);
+  int cs = qMax (1, check_size);
+  for (int y = qMax (0, dy); y < qMin (target.height (), dy + dh); y++) {
+    auto *row = reinterpret_cast<QRgb *> (target.scanLine (y));
+    for (int x = qMax (0, dx); x < qMin (target.width (), dx + dw); x++) {
+      bool first = (((x + check_x) / cs) & 1) == (((y + check_y) / cs) & 1);
+      guint32 c = first ? color1 : color2;
+      row[x] = qRgba ((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff, 255);
+    }
+  }
+  store_pixels (d, target);
+  draw_scaled (src, dest, dx, dy, dw, dh, ox, oy, sx, sy, interp, overall_alpha, false);
+}
+
+GdkPixbuf *gdk_pixbuf_composite_color_simple (const GdkPixbuf *src, int w, int h, GdkInterpType interp, int overall_alpha,
+                                              int check_size, guint32 color1, guint32 color2)
+{
+  QImage *s = img_of (src);
+  if (!s) return nullptr;
+  GdkPixbuf *dest = gdk_pixbuf_new (GDK_COLORSPACE_RGB, gdk_pixbuf_get_has_alpha (src), 8, w, h);
+  gdk_pixbuf_composite_color (src, dest, 0, 0, w, h, 0, 0, (double) w / qMax (1, s->width ()), (double) h / qMax (1, s->height ()),
+                              interp, overall_alpha, 0, 0, check_size, color1, color2);
+  return dest;
 }
 
 GdkPixbuf *gdk_pixbuf_rotate_simple (const GdkPixbuf *src, GdkPixbufRotation angle)
@@ -820,10 +902,58 @@ GdkPixbufAnimation *gdk_pixbuf_animation_new_from_resource (const char *path, GE
   return a;
 }
 
+GdkPixbufAnimation *gdk_pixbuf_animation_new_from_stream (GInputStream *stream, GCancellable *cancellable, GError **error)
+{
+  QByteArray data;
+  if (!read_stream (stream, cancellable, &data, error)) return nullptr;
+  QBuffer buf (&data);
+  buf.open (QIODevice::ReadOnly);
+  GdkPixbufAnimation *a = animation_read (&buf, QByteArray (), QSize (), nullptr);
+  if (!a) g_set_error (error, GDK_PIXBUF_ERROR, GDK_PIXBUF_ERROR_UNKNOWN_TYPE, "Unrecognized image file format");
+  return a;
+}
+
+/* a simple animation is an animation whose frames the program adds */
+GType gdk_pixbuf_simple_anim_get_type (void)
+{
+  static GType t = g_type_register_static_simple (GDK_TYPE_PIXBUF_ANIMATION, g_intern_static_string ("GdkPixbufSimpleAnim"),
+                                                  sizeof (GdkPixbufAnimationClass), nullptr, sizeof (GdkPixbufAnimation),
+                                                  nullptr, (GTypeFlags) 0);
+  return t;
+}
+
+GdkPixbufSimpleAnim *gdk_pixbuf_simple_anim_new (gint width, gint height, gfloat rate)
+{
+  auto *a = (GdkPixbufAnimation *) g_object_new (gdk_pixbuf_simple_anim_get_type (), nullptr);
+  g_object_set_data (G_OBJECT (a), "gtkqt-rate", GINT_TO_POINTER (qMax (1, (int) (1000 / (rate > 0 ? rate : 1)))));
+  g_object_set_data (G_OBJECT (a), "gtkqt-size", GINT_TO_POINTER ((width << 16) | (height & 0xffff)));
+  a->loops = 1;
+  return a;
+}
+
+void gdk_pixbuf_simple_anim_add_frame (GdkPixbufSimpleAnim *a, GdkPixbuf *pixbuf)
+{
+  QImage *img = img_of (pixbuf);
+  if (!a || !img) return;
+  a->frames->append ({ *img, GPOINTER_TO_INT (g_object_get_data (G_OBJECT (a), "gtkqt-rate")) });
+  if (!a->static_image) a->static_image = (GdkPixbuf *) g_object_ref (pixbuf);
+}
+void gdk_pixbuf_simple_anim_set_loop (GdkPixbufSimpleAnim *a, gboolean loop) { if (a) a->loops = loop ? 0 : 1; }
+gboolean gdk_pixbuf_simple_anim_get_loop (GdkPixbufSimpleAnim *a) { return a && a->loops == 0; }
+
 GdkPixbufAnimation *gdk_pixbuf_animation_ref (GdkPixbufAnimation *a) { return (GdkPixbufAnimation *) g_object_ref (a); }
 void gdk_pixbuf_animation_unref (GdkPixbufAnimation *a) { g_object_unref (a); }
-int gdk_pixbuf_animation_get_width (GdkPixbufAnimation *a) { return a->frames->first ().image.width (); }
-int gdk_pixbuf_animation_get_height (GdkPixbufAnimation *a) { return a->frames->first ().image.height (); }
+/* a simple animation has its size before it has frames */
+int gdk_pixbuf_animation_get_width (GdkPixbufAnimation *a)
+{
+  if (gpointer sz = g_object_get_data (G_OBJECT (a), "gtkqt-size")) return GPOINTER_TO_INT (sz) >> 16;
+  return a->frames->isEmpty () ? 0 : a->frames->first ().image.width ();
+}
+int gdk_pixbuf_animation_get_height (GdkPixbufAnimation *a)
+{
+  if (gpointer sz = g_object_get_data (G_OBJECT (a), "gtkqt-size")) return GPOINTER_TO_INT (sz) & 0xffff;
+  return a->frames->isEmpty () ? 0 : a->frames->first ().image.height ();
+}
 gboolean gdk_pixbuf_animation_is_static_image (GdkPixbufAnimation *a) { return a->frames->size () == 1; }
 GdkPixbuf *gdk_pixbuf_animation_get_static_image (GdkPixbufAnimation *a) { return a->static_image; }
 
@@ -953,3 +1083,10 @@ GdkPixbufFormat *gdk_pixbuf_loader_get_format (GdkPixbufLoader *l) { return ld (
 
 } /* extern "C" */
 G_GNUC_END_IGNORE_DEPRECATIONS
+
+extern "C" {
+const guint gdk_pixbuf_major_version = GDK_PIXBUF_MAJOR;
+const guint gdk_pixbuf_minor_version = GDK_PIXBUF_MINOR;
+const guint gdk_pixbuf_micro_version = GDK_PIXBUF_MICRO;
+const char *gdk_pixbuf_version = GDK_PIXBUF_VERSION;
+}
