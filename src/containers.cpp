@@ -2858,9 +2858,17 @@ static QObject *expander_create (GtkWidget *w)
 
 G_DEFINE_TYPE (GtkExpander, gtk_expander, GTK_TYPE_BIN)
 static void gtk_expander_init (GtkExpander *) {}
+/* the label widget is a child too, as in GTK (show_all reaches it) */
+static void expander_forall (GtkContainer *c, gboolean include_internals, GtkCallback cb, gpointer data)
+{
+  GTK_CONTAINER_CLASS (gtk_expander_parent_class)->forall (c, include_internals, cb, data);
+  if (auto *lw = (GtkWidget *) g_object_get_data (G_OBJECT (c), "gtkqt-label-widget")) cb (lw, data);
+}
+
 static void gtk_expander_class_init (GtkExpanderClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), expander_create);
+  GTK_CONTAINER_CLASS (klass)->forall = expander_forall;
   g_signal_new ("activate", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_boolean ("expanded", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_expander_set_expanded (GTK_EXPANDER (o), g_value_get_boolean (v)); },

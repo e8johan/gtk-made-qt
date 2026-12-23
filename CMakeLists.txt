@@ -35,6 +35,7 @@ set(GTKQT_SOURCES
     src/textlayout.cpp
     src/devices.cpp
     src/gdk3.cpp
+    src/gtk3widgets.cpp
     src/treemodel.cpp
     src/treeview.cpp
     src/builder.cpp

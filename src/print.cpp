@@ -408,6 +408,69 @@ GList *gtk_paper_size_get_paper_sizes (gboolean)
   return g_list_reverse (l);
 }
 
+/* GTK's key file layout: group "Page Setup", sizes in mm */
+static const char *orientation_names[] = { "portrait", "landscape", "reverse_portrait", "reverse_landscape" };
+
+void gtk_page_setup_to_key_file (GtkPageSetup *s, GKeyFile *key_file, const gchar *group_name)
+{
+  const char *g = group_name ? group_name : "Page Setup";
+  if (s->paper_name) g_key_file_set_string (key_file, g, "PaperName", s->paper_name);
+  else g_key_file_set_string (key_file, g, "PaperName", "custom");
+  GtkPaperSize *ps = s->paper_name ? gtk_paper_size_new (s->paper_name) : nullptr;
+  g_key_file_set_string (key_file, g, "DisplayName", ps ? ps->display_name : "Custom");
+  if (ps) gtk_paper_size_free (ps);
+  g_key_file_set_double (key_file, g, "PaperWidth", s->paper_w);
+  g_key_file_set_double (key_file, g, "PaperHeight", s->paper_h);
+  g_key_file_set_double (key_file, g, "MarginTop", s->top);
+  g_key_file_set_double (key_file, g, "MarginBottom", s->bottom);
+  g_key_file_set_double (key_file, g, "MarginLeft", s->left);
+  g_key_file_set_double (key_file, g, "MarginRight", s->right);
+  g_key_file_set_string (key_file, g, "Orientation", orientation_names[CLAMP ((int) s->orientation, 0, 3)]);
+}
+
+gboolean gtk_page_setup_load_key_file (GtkPageSetup *s, GKeyFile *key_file, const gchar *group_name, GError **error)
+{
+  const char *g = group_name ? group_name : "Page Setup";
+  if (!g_key_file_has_group (key_file, g)) {
+    g_set_error (error, GTK_PRINT_ERROR, GTK_PRINT_ERROR_INVALID_FILE, "Not a valid page setup file");
+    return FALSE;
+  }
+  GError *e = nullptr;
+  double w = g_key_file_get_double (key_file, g, "PaperWidth", &e);
+  double h = e ? 0 : g_key_file_get_double (key_file, g, "PaperHeight", &e);
+  gchar *name = g_key_file_get_string (key_file, g, "PaperName", nullptr);
+  if (e && !name) { g_propagate_error (error, e); return FALSE; }
+  g_clear_error (&e);
+  GtkPaperSize *ps;
+  if (name && strcmp (name, "custom") && (w <= 0 || h <= 0)) ps = gtk_paper_size_new (name);
+  else if (name && strcmp (name, "custom")) { ps = gtk_paper_size_new (name); gtk_paper_size_set_size (ps, w, h, GTK_UNIT_MM); }
+  else ps = gtk_paper_size_new_custom ("custom", "Custom", w, h, GTK_UNIT_MM);
+  gtk_page_setup_set_paper_size (s, ps);
+  gtk_paper_size_free (ps);
+  g_free (name);
+  auto margin = [&] (const char *key, double *out) {
+    GError *me = nullptr;
+    double v = g_key_file_get_double (key_file, g, key, &me);
+    if (!me) *out = v; else g_error_free (me);
+  };
+  margin ("MarginTop", &s->top);
+  margin ("MarginBottom", &s->bottom);
+  margin ("MarginLeft", &s->left);
+  margin ("MarginRight", &s->right);
+  if (gchar *o = g_key_file_get_string (key_file, g, "Orientation", nullptr)) {
+    for (int i = 0; i < 4; i++) if (!strcmp (o, orientation_names[i])) s->orientation = (GtkPageOrientation) i;
+    g_free (o);
+  }
+  return TRUE;
+}
+
+GtkPageSetup *gtk_page_setup_new_from_key_file (GKeyFile *key_file, const gchar *group_name, GError **error)
+{
+  GtkPageSetup *s = gtk_page_setup_new ();
+  if (!gtk_page_setup_load_key_file (s, key_file, group_name, error)) { g_object_unref (s); return nullptr; }
+  return s;
+}
+
 /* the setup keeps the size; the margins stay as they are, as in GTK */
 void gtk_page_setup_set_paper_size (GtkPageSetup *s, GtkPaperSize *p)
 {
@@ -439,7 +502,6 @@ GtkPaperSize *gtk_page_setup_get_paper_size (GtkPageSetup *s)
 }
 
 /* print settings carry them as GTK's keys do */
-static const char *orientation_names[] = { "portrait", "landscape", "reverse_portrait", "reverse_landscape" };
 GtkPageOrientation gtk_print_settings_get_orientation (GtkPrintSettings *s)
 {
   const gchar *v = gtk_print_settings_get (s, "orientation");

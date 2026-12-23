@@ -22,6 +22,7 @@ typedef enum { GTK_PRINT_STATUS_INITIAL, GTK_PRINT_STATUS_PREPARING, GTK_PRINT_S
                GTK_PRINT_STATUS_SENDING_DATA, GTK_PRINT_STATUS_PENDING, GTK_PRINT_STATUS_PENDING_ISSUE,
                GTK_PRINT_STATUS_PRINTING, GTK_PRINT_STATUS_FINISHED, GTK_PRINT_STATUS_FINISHED_ABORTED } GtkPrintStatus;
 #define GTK_PRINT_ERROR gtk_print_error_quark ()
+typedef enum { GTK_PRINT_ERROR_GENERAL, GTK_PRINT_ERROR_INTERNAL_ERROR, GTK_PRINT_ERROR_NOMEM, GTK_PRINT_ERROR_INVALID_FILE } GtkPrintError;
 GQuark gtk_print_error_quark (void);
 
 typedef struct _GtkPrintOperation GtkPrintOperation;
@@ -129,6 +130,9 @@ GtkPageSetup *gtk_page_setup_new_from_file (const gchar *file_name, GError **err
 gboolean      gtk_page_setup_to_file (GtkPageSetup *setup, const gchar *file_name, GError **error);
 GtkPageSetup *gtk_page_setup_copy (GtkPageSetup *other);
 void    gtk_page_setup_set_orientation (GtkPageSetup *setup, GtkPageOrientation orientation);
+void    gtk_page_setup_to_key_file (GtkPageSetup *setup, GKeyFile *key_file, const gchar *group_name);
+gboolean gtk_page_setup_load_key_file (GtkPageSetup *setup, GKeyFile *key_file, const gchar *group_name, GError **error);
+GtkPageSetup *gtk_page_setup_new_from_key_file (GKeyFile *key_file, const gchar *group_name, GError **error);
 GtkPageOrientation gtk_page_setup_get_orientation (GtkPageSetup *setup);
 void    gtk_page_setup_set_top_margin (GtkPageSetup *setup, gdouble margin, GtkUnit unit);
 void    gtk_page_setup_set_bottom_margin (GtkPageSetup *setup, gdouble margin, GtkUnit unit);

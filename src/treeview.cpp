@@ -605,6 +605,41 @@ static void spin_class_init (GtkCellRendererClass *klass)
   gtkqt_prop (klass, g_param_spec_uint ("digits", nullptr, nullptr, 0, 20, 0, RW), [] (GObject *, const GValue *) {}, nullptr);
 }
 
+/* GtkCellRendererAccel: a text cell showing an accelerator; editing grabs
+ * the next key combination */
+static void accel_update_text (GtkCellRenderer *c)
+{
+  guint key = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (c), "gtkqt-accel-key"));
+  auto mods = (GdkModifierType) GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (c), "gtkqt-accel-mods"));
+  gchar *label = key ? gtk_accelerator_get_label (key, mods) : g_strdup (gtkqt_api >= 3 ? "Disabled" : "Disabled");
+  g_object_set (c, "text", label, nullptr);
+  g_free (label);
+}
+static void accel_class_init (GtkCellRendererClass *klass)
+{
+  gtkqt_prop (klass, g_param_spec_uint ("accel-key", nullptr, nullptr, 0, G_MAXINT, 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-key", GUINT_TO_POINTER (g_value_get_uint (v))); accel_update_text ((GtkCellRenderer *) o); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, GPOINTER_TO_UINT (g_object_get_data (o, "gtkqt-accel-key"))); });
+  gtkqt_prop (klass, g_param_spec_flags ("accel-mods", nullptr, nullptr, gdk_modifier_type_get_type (), 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-mods", GUINT_TO_POINTER (g_value_get_flags (v))); accel_update_text ((GtkCellRenderer *) o); },
+              [] (GObject *o, GValue *v) { g_value_set_flags (v, GPOINTER_TO_UINT (g_object_get_data (o, "gtkqt-accel-mods"))); });
+  gtkqt_prop (klass, g_param_spec_uint ("keycode", nullptr, nullptr, 0, G_MAXINT, 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-keycode", GUINT_TO_POINTER (g_value_get_uint (v))); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, GPOINTER_TO_UINT (g_object_get_data (o, "gtkqt-accel-keycode"))); });
+  gtkqt_prop (klass, g_param_spec_int ("accel-mode", nullptr, nullptr, 0, 1, 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-mode", GINT_TO_POINTER (g_value_get_int (v))); }, nullptr);
+  g_signal_new ("accel-edited", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_STRING, G_TYPE_UINT, gdk_modifier_type_get_type (), G_TYPE_UINT);
+  g_signal_new ("accel-cleared", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_STRING);
+}
+static void accel_init (GtkCellRenderer *c)
+{
+  rd (c)->kind = R_TEXT;
+  c->xalign = 0; c->xpad = c->ypad = 2;
+  g_object_set_data (G_OBJECT (c), "gtkqt-accel", GINT_TO_POINTER (1));
+  accel_update_text (c);
+}
+
 static void text_init (GtkCellRenderer *c) { rd (c)->kind = R_TEXT; c->xalign = 0; c->xpad = c->ypad = 2; }
 static void toggle_init (GtkCellRenderer *c) { rd (c)->kind = R_TOGGLE; c->xpad = c->ypad = 2; c->mode = GTK_CELL_RENDERER_MODE_ACTIVATABLE; }
 static void pixbuf_init (GtkCellRenderer *c) { rd (c)->kind = R_PIXBUF; }
@@ -630,6 +665,8 @@ GtkCellRenderer *gtk_cell_renderer_toggle_new (void) { return (GtkCellRenderer *
 GtkCellRenderer *gtk_cell_renderer_pixbuf_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_PIXBUF, nullptr); }
 GtkCellRenderer *gtk_cell_renderer_progress_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_PROGRESS, nullptr); }
 GtkCellRenderer *gtk_cell_renderer_spin_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_SPIN, nullptr); }
+GType gtk_cell_renderer_accel_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER_TEXT, "GtkCellRendererAccel", accel_class_init, accel_init); return t; }
+GtkCellRenderer *gtk_cell_renderer_accel_new (void) { return (GtkCellRenderer *) g_object_new (gtk_cell_renderer_accel_get_type (), nullptr); }
 GtkCellRenderer *gtk_cell_renderer_combo_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_COMBO, nullptr); }
 void gtk_cell_renderer_toggle_set_radio (GtkCellRendererToggle *t, gboolean radio) { rd (t)->radio = radio; }
 gboolean gtk_cell_renderer_toggle_get_radio (GtkCellRendererToggle *t) { return rd (t)->radio; }
@@ -1439,9 +1476,77 @@ struct ViewData {
 static ViewData *vd (GtkWidget *w) { return static_cast<ViewData *> (g_object_get_data (G_OBJECT (w), "gtkqt-view")); }
 
 /* Progress cells need painting */
+/* the editor of an accelerator cell: the next key combination is the new
+ * accelerator, Backspace clears it, Escape cancels (as GTK's) */
+class GtkQtAccelEditor : public QLineEdit {
+public:
+  GtkCellRenderer *renderer;
+  QByteArray path;
+  GtkQtAccelEditor (QWidget *parent, GtkCellRenderer *r, const QByteArray &p) : QLineEdit (parent), renderer (r), path (p)
+  {
+    setReadOnly (true);
+    setText (gtkqt_api >= 3 ? QStringLiteral ("New accelerator…") : QStringLiteral ("New accelerator..."));
+    g_object_ref (renderer);
+  }
+  ~GtkQtAccelEditor () override { g_object_unref (renderer); }
+  bool event (QEvent *e) override
+  {
+    /* Tab and the like are keys to grab too */
+    if (e->type () == QEvent::ShortcutOverride) { e->accept (); return true; }
+    return QLineEdit::event (e);
+  }
+  void keyPressEvent (QKeyEvent *e) override
+  {
+    int k = e->key ();
+    if (k == Qt::Key_Shift || k == Qt::Key_Control || k == Qt::Key_Alt || k == Qt::Key_Meta || k == Qt::Key_AltGr ||
+        k == Qt::Key_Super_L || k == Qt::Key_Super_R || k == Qt::Key_CapsLock)
+      return;
+    Qt::KeyboardModifiers m = e->modifiers () & ~Qt::KeypadModifier;
+    QPointer<GtkQtAccelEditor> self (this);
+    if (k == Qt::Key_Escape && !m) { finish (); return; }
+    if (k == Qt::Key_Backspace && !m) {
+      GtkQtEmitGuard guard;
+      g_signal_emit_by_name (renderer, "accel-cleared", path.constData ());
+      if (self) finish ();
+      return;
+    }
+    guint keyval = gdk_keyval_to_lower (gtkqt_qt_key_to_keyval (k, e->text (), e->modifiers ()));
+    auto mods = (GdkModifierType) (gtkqt_qt_mods_to_gdk (m, Qt::NoButton) & gtk_accelerator_get_default_mod_mask ());
+    if (!gtk_accelerator_valid (keyval, mods)) { QApplication::beep (); return; }
+    GtkQtEmitGuard guard;
+    g_signal_emit_by_name (renderer, "accel-edited", path.constData (), keyval, (guint) mods, (guint) e->nativeScanCode ());
+    if (self) finish ();
+  }
+  void finish ()
+  {
+    /* closing through the delegate: the view ends editing */
+    QMetaObject::invokeMethod (this, [this] { clearFocus (); hide (); deleteLater (); }, Qt::QueuedConnection);
+  }
+};
+
 class GtkQtCellDelegate : public QStyledItemDelegate {
 public:
   using QStyledItemDelegate::QStyledItemDelegate;
+  QWidget *createEditor (QWidget *parent, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
+  {
+    auto *a = dynamic_cast<const GtkQtItemModel *> (i.model ());
+    if (QList<Cell> *cells = a ? a->prepared (i) : nullptr)
+      for (Cell &c : *cells)
+        if (g_object_get_data (G_OBJECT (c.renderer), "gtkqt-accel")) {
+          GtkTreePath *p = a->path_of (a->node (i));
+          gchar *ps = gtk_tree_path_to_string (p);
+          gtk_tree_path_free (p);
+          auto *ed = new GtkQtAccelEditor (parent, c.renderer, ps);
+          g_free (ps);
+          return ed;
+        }
+    return QStyledItemDelegate::createEditor (parent, opt, i);
+  }
+  void setModelData (QWidget *editor, QAbstractItemModel *model, const QModelIndex &i) const override
+  {
+    if (dynamic_cast<GtkQtAccelEditor *> (editor)) return;   /* signals already told the program */
+    QStyledItemDelegate::setModelData (editor, model, i);
+  }
   void paint (QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
   {
     if (i.data (Qt::AccessibleDescriptionRole).toString () == QLatin1String ("separator")) {

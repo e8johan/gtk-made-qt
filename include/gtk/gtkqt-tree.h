@@ -358,6 +358,12 @@ GType            gtk_cell_renderer_spin_get_type (void) G_GNUC_CONST;
 GType            gtk_cell_renderer_combo_get_type (void) G_GNUC_CONST;
 GtkCellRenderer *gtk_cell_renderer_text_new (void);
 GtkCellRenderer *gtk_cell_renderer_toggle_new (void);
+typedef GtkCellRenderer GtkCellRendererAccel;
+typedef enum { GTK_CELL_RENDERER_ACCEL_MODE_GTK, GTK_CELL_RENDERER_ACCEL_MODE_OTHER } GtkCellRendererAccelMode;
+#define GTK_TYPE_CELL_RENDERER_ACCEL (gtk_cell_renderer_accel_get_type ())
+#define GTK_CELL_RENDERER_ACCEL(o) ((GtkCellRendererAccel *) (o))
+GType            gtk_cell_renderer_accel_get_type (void) G_GNUC_CONST;
+GtkCellRenderer *gtk_cell_renderer_accel_new (void);
 GtkCellRenderer *gtk_cell_renderer_pixbuf_new (void);
 GtkCellRenderer *gtk_cell_renderer_progress_new (void);
 GtkCellRenderer *gtk_cell_renderer_spin_new (void);
