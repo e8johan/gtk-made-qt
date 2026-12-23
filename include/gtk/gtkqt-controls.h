@@ -304,7 +304,15 @@ guint        gtk_entry_buffer_get_length (GtkEntryBuffer *buffer);
 gsize        gtk_entry_buffer_get_bytes (GtkEntryBuffer *buffer);
 
 /* GtkComboBox / GtkComboBoxText (+ GTK 2 text-combo functions) */
-GTKQT_SIMPLE_TYPE (GtkComboBox, GtkBin)
+typedef struct _GtkComboBox { GtkBin parent_instance; } GtkComboBox;
+typedef struct _GtkComboBoxClass {
+  GtkBinClass parent_class;
+  void   (*changed)           (GtkComboBox *combo_box);
+  gchar *(*format_entry_text) (GtkComboBox *combo_box, const gchar *path);
+  gpointer reserved[3];
+} GtkComboBoxClass;
+#define GTK_COMBO_BOX_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_COMBO_BOX, GtkComboBoxClass))
+#define GTK_COMBO_BOX_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_COMBO_BOX, GtkComboBoxClass))
 GTKQT_SIMPLE_TYPE (GtkComboBoxText, GtkComboBox)
 #define GTK_TYPE_COMBO_BOX       (gtk_combo_box_get_type ())
 #define GTK_COMBO_BOX(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_COMBO_BOX, GtkComboBox))

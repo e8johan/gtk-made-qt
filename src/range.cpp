@@ -624,9 +624,79 @@ static void spin_value_cb (GtkAdjustment *, gpointer w)
 
 static void spin_changed_cb (GtkAdjustment *, gpointer w) { spin_sync ((GtkWidget *) w); }
 
+extern GtkWidget *gtkqt_spin_capture;
+extern QString gtkqt_spin_captured;
+enum { SPIN_INPUT, SPIN_OUTPUT, SPIN_WRAPPED, SPIN_LAST };
+static guint spin_signals[SPIN_LAST];
+
+/* the program's "input" and "output" handlers (or a subclass's class
+ * functions) read and write the text, as in GTK: units, names ... */
+class GtkQtSpinBox : public QDoubleSpinBox {
+public:
+  GtkWidget *gw;
+  explicit GtkQtSpinBox (GtkWidget *w) : gw (w) {}
+  bool has (int which) const
+  {
+    if (!gw || !gw->priv || gw->priv->destroyed) return false;
+    GtkSpinButtonClass *k = GTK_SPIN_BUTTON_GET_CLASS (gw);
+    if (which == SPIN_INPUT ? k->input != nullptr : k->output != nullptr) return true;
+    return g_signal_has_handler_pending (gw, spin_signals[which], 0, TRUE);
+  }
+  QString textFromValue (double v) const override
+  {
+    RangeData *d = range_data (gw);
+    /* the handlers format the adjustment's value (sizes Qt asks about
+     * other values for are measured on numbers) */
+    if (d->adj && qFuzzyCompare (1.0 + v, 1.0 + d->adj->value) && has (SPIN_OUTPUT)) {
+      GtkWidget *saved = gtkqt_spin_capture;
+      QString saved_text = gtkqt_spin_captured;
+      gtkqt_spin_capture = gw;
+      gtkqt_spin_captured = QString ();
+      gboolean handled = FALSE;
+      g_signal_emit (gw, spin_signals[SPIN_OUTPUT], 0, &handled);
+      QString out = gtkqt_spin_captured;
+      gtkqt_spin_capture = saved;
+      gtkqt_spin_captured = saved_text;
+      if (handled) return out;
+    }
+    return QDoubleSpinBox::textFromValue (v);
+  }
+  double valueFromText (const QString &text) const override
+  {
+    if (has (SPIN_INPUT)) {
+      gdouble nv = 0;
+      gint r = FALSE;
+      g_signal_emit (gw, spin_signals[SPIN_INPUT], 0, &nv, &r);
+      if (r == TRUE) return nv;
+      if (r == GTK_INPUT_ERROR) return value ();
+    }
+    return QDoubleSpinBox::valueFromText (text);
+  }
+  QValidator::State validate (QString &text, int &pos) const override
+  {
+    /* the text is the program's to read: any text may be typed */
+    if (has (SPIN_INPUT) || has (SPIN_OUTPUT)) return QValidator::Acceptable;
+    return QDoubleSpinBox::validate (text, pos);
+  }
+  void fixup (QString &text) const override
+  {
+    if (has (SPIN_INPUT) || has (SPIN_OUTPUT)) return;
+    QDoubleSpinBox::fixup (text);
+  }
+  void stepBy (int steps) override
+  {
+    double before = value ();
+    QDoubleSpinBox::stepBy (steps);
+    if (wrapping () && ((steps > 0 && value () < before) || (steps < 0 && value () > before)))
+      g_signal_emit (gw, spin_signals[SPIN_WRAPPED], 0);
+  }
+};
+
 static QObject *spin_create (GtkWidget *w)
 {
-  auto *s = new QDoubleSpinBox;
+  auto *s = new GtkQtSpinBox (w);
+  /* with handlers the text means nothing to Qt until it is finished */
+  s->setKeyboardTracking (false);
   range_data (w)->digits = 0;
   gtkqt_connect (w, s, QOverload<double>::of (&QDoubleSpinBox::valueChanged), [] (GtkWidget *sw, double v) {
     RangeData *d = range_data (sw);
@@ -644,7 +714,15 @@ static void gtk_spin_button_init (GtkSpinButton *) {}
 static void gtk_spin_button_class_init (GtkSpinButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), spin_create);
-  g_signal_new ("value-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("value-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkSpinButtonClass, value_changed), nullptr, nullptr,
+                nullptr, G_TYPE_NONE, 0);
+  spin_signals[SPIN_INPUT] = g_signal_new ("input", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkSpinButtonClass, input), nullptr,
+                                           nullptr, nullptr, G_TYPE_INT, 1, G_TYPE_POINTER);
+  spin_signals[SPIN_OUTPUT] = g_signal_new ("output", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkSpinButtonClass, output),
+                                            g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 0);
+  spin_signals[SPIN_WRAPPED] = g_signal_new ("wrapped", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkSpinButtonClass, wrapped),
+                                             nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_object ("adjustment", nullptr, nullptr, GTK_TYPE_ADJUSTMENT, RW),
               [] (GObject *o, const GValue *v) { if (auto *a = (GtkAdjustment *) g_value_get_object (v)) gtk_spin_button_set_adjustment (GTK_SPIN_BUTTON (o), a); },
               [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_spin_button_get_adjustment (GTK_SPIN_BUTTON (o))); });

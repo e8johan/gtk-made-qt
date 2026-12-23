@@ -1976,8 +1976,13 @@ const char *gtk_editable_get_text (GtkEditable *editable)
   return gtkqt_ret ((GtkWidget *) editable, l ? l->text () : QString ());
 }
 
+/* a spin button's "output" handler sets the text to show: it is taken
+ * as the text Qt asks for */
+GtkWidget *gtkqt_spin_capture = nullptr;
+QString gtkqt_spin_captured;
 void gtk_editable_set_text (GtkEditable *editable, const char *text)
 {
+  if (gtkqt_spin_capture && (GtkWidget *) editable == gtkqt_spin_capture) { gtkqt_spin_captured = gtkqt_str (text); return; }
   QLineEdit *l = editable_line (editable);
   if (!l) return;
   if (l->text () == gtkqt_str (text)) return;
@@ -2139,7 +2144,8 @@ static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = combo_dispose;
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), combo_create);
-  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkComboBoxClass, changed),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_int ("active", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_active (GTK_COMBO_BOX (o), g_value_get_int (v)); },
               [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_combo_box_get_active (GTK_COMBO_BOX (o))); });

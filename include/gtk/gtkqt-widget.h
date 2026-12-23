@@ -28,6 +28,9 @@ typedef struct _GtkCssProvider GtkCssProvider;
 typedef struct _GtkEventController GtkEventController;
 typedef struct _GtkTooltip GtkTooltip;
 
+typedef enum { GTK_WIDGET_HELP_TOOLTIP, GTK_WIDGET_HELP_WHATS_THIS } GtkWidgetHelpType;
+GType gtk_widget_help_type_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_WIDGET_HELP_TYPE (gtk_widget_help_type_get_type ())
 typedef GdkRectangle GtkAllocation;
 typedef enum { GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH, GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT, GTK_SIZE_REQUEST_CONSTANT_SIZE } GtkSizeRequestMode;
 typedef struct { gint width, height; } GtkRequisition;
@@ -160,7 +163,8 @@ struct _GtkWidgetClass {
   void     (*style_set)            (GtkWidget *widget, GtkStyle *previous_style);
   void     (*state_changed)        (GtkWidget *widget, GtkStateType previous_state);
   void     (*parent_set)           (GtkWidget *widget, GtkWidget *previous_parent);
-  gpointer gtk3_reserved[6];
+  guint    activate_signal;      /* emitted by gtk_widget_activate */
+  gpointer gtk3_reserved[5];
 
   /*< private >*/
   gpointer gtkqt_create;      /* QObject *(*)(GtkWidget *): builds the Qt side */

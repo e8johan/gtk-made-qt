@@ -127,7 +127,18 @@ GtkWidget *gtk_vscrollbar_new (GtkAdjustment *adjustment);
 
 /* GtkSpinButton */
 typedef struct _GtkSpinButton { GtkEntry parent_instance; GtkAdjustment *adjustment; guint digits; gfloat climb_rate; } GtkSpinButton;
-typedef struct _GtkSpinButtonClass { GtkEntryClass parent_class; } GtkSpinButtonClass;
+typedef struct _GtkSpinButtonClass {
+  GtkEntryClass parent_class;
+  gint (*input)         (GtkSpinButton *spin_button, gdouble *new_value);
+  gint (*output)        (GtkSpinButton *spin_button);
+  void (*value_changed) (GtkSpinButton *spin_button);
+  void (*change_value)  (GtkSpinButton *spin_button, GtkScrollType scroll);
+  void (*wrapped)       (GtkSpinButton *spin_button);
+  gpointer reserved[4];
+} GtkSpinButtonClass;
+#define GTK_INPUT_ERROR -1
+#define GTK_SPIN_BUTTON_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_SPIN_BUTTON, GtkSpinButtonClass))
+#define GTK_SPIN_BUTTON_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_SPIN_BUTTON, GtkSpinButtonClass))
 #define GTK_TYPE_SPIN_BUTTON (gtk_spin_button_get_type ())
 #define GTK_SPIN_BUTTON(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SPIN_BUTTON, GtkSpinButton))
 #define GTK_IS_SPIN_BUTTON(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_SPIN_BUTTON))

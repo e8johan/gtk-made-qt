@@ -56,6 +56,10 @@ extern "C" GType gdk_modifier_type_get_type (void)
   }
   return t;
 }
+GTKQT_ENUM (gtk_widget_help_type_get_type, "GtkWidgetHelpType", EV (GTK_WIDGET_HELP_TOOLTIP, "tooltip"),
+            EV (GTK_WIDGET_HELP_WHATS_THIS, "whats-this"))
+GTKQT_ENUM (gdk_input_mode_get_type, "GdkInputMode", EV (GDK_MODE_DISABLED, "disabled"), EV (GDK_MODE_SCREEN, "screen"),
+            EV (GDK_MODE_WINDOW, "window"))
 GTKQT_ENUM (gtk_align_get_type, "GtkAlign", EV (GTK_ALIGN_FILL, "fill"), EV (GTK_ALIGN_START, "start"),
             EV (GTK_ALIGN_END, "end"), EV (GTK_ALIGN_CENTER, "center"), EV (GTK_ALIGN_BASELINE, "baseline"))
 GTKQT_ENUM (gtk_orientation_get_type, "GtkOrientation", EV (GTK_ORIENTATION_HORIZONTAL, "horizontal"),
@@ -2314,6 +2318,8 @@ void gtk_widget_set_cursor_from_name (GtkWidget *widget, const char *name)
 
 gboolean gtk_widget_activate (GtkWidget *widget)
 {
+  /* the class's activate signal (GTK: a program's own widgets set one) */
+  if (guint sig = GTK_WIDGET_GET_CLASS (widget)->activate_signal) { g_signal_emit (widget, sig, 0); return TRUE; }
   QObject *o = gtkqt_obj (widget);
   if (auto *b = qobject_cast<QAbstractButton *> (o)) { b->click (); return TRUE; }
   if (auto *a = qobject_cast<QAction *> (o)) { a->trigger (); return TRUE; }
