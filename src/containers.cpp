@@ -1744,10 +1744,73 @@ gint gtk_paned_get_position (GtkPaned *paned)
  * ====================================================================== */
 /* GTK spreads the tabs over the whole width when a page asks for
  * tab-expand or its tab label wants to expand */
+static void notebook_tab_dragged_out (GtkWidget *nb, GtkWidget *page, QDrag *drag, Qt::DropAction result);
+static bool notebook_tab_drop (GtkWidget *dest, const QMimeData *md, QPoint pos_in_bar, bool really);
+static const char notebook_tab_mime[] = "application/x-gtkqt-notebook-tab";
+
 class GtkQtTabBar : public QTabBar {
 public:
   GtkWidget *nb;
-  explicit GtkQtTabBar (GtkWidget *n) : nb (n) { setExpanding (true); }
+  explicit GtkQtTabBar (GtkWidget *n) : nb (n) { setExpanding (true); setAcceptDrops (true); }
+  /* GTK's detachable tabs: a tab pulled off the bar becomes a drag; it
+   * goes to a notebook of the same group, or "create-window" */
+  QPoint press_pos;
+  int press_index = -1;
+  void mousePressEvent (QMouseEvent *e) override
+  {
+    press_index = e->button () == Qt::LeftButton ? tabAt (e->position ().toPoint ()) : -1;
+    press_pos = e->position ().toPoint ();
+    QTabBar::mousePressEvent (e);
+  }
+  void mouseMoveEvent (QMouseEvent *e) override
+  {
+    QPoint p = e->position ().toPoint ();
+    if (press_index >= 0 && (e->buttons () & Qt::LeftButton) && nb && !nb->priv->destroyed) {
+      GtkWidget *page = gtk_notebook_get_nth_page (GTK_NOTEBOOK (nb), press_index);
+      int off = qAbs (p.y () - press_pos.y ());
+      bool outside = p.y () < -height () / 2 || p.y () > height () * 3 / 2;
+      if (page && gtk_notebook_get_tab_detachable (GTK_NOTEBOOK (nb), page) && outside && off > QApplication::startDragDistance ()) {
+        press_index = -1;
+        /* end Qt's own tab move first */
+        QMouseEvent release (QEvent::MouseButtonRelease, e->position (), e->globalPosition (), Qt::LeftButton, Qt::NoButton, e->modifiers ());
+        QTabBar::mouseReleaseEvent (&release);
+        auto *md = new QMimeData;
+        QByteArray data;
+        data.append (reinterpret_cast<const char *> (&nb), sizeof nb);
+        data.append (reinterpret_cast<const char *> (&page), sizeof page);
+        md->setData (QLatin1String (notebook_tab_mime), data);
+        auto *drag = new QDrag (this);
+        drag->setMimeData (md);
+        QRect r = tabRect (tabAt (press_pos) >= 0 ? tabAt (press_pos) : 0);
+        drag->setPixmap (grab (r));
+        drag->setHotSpot (press_pos - r.topLeft ());
+        g_object_ref (page);
+        GtkWidget *self = nb;
+        g_object_ref (self);
+        Qt::DropAction result = drag->exec (Qt::MoveAction);
+        notebook_tab_dragged_out (self, page, drag, result);
+        g_object_unref (self);
+        g_object_unref (page);
+        return;
+      }
+    }
+    QTabBar::mouseMoveEvent (e);
+  }
+  void dragEnterEvent (QDragEnterEvent *e) override
+  {
+    if (notebook_tab_drop (nb, e->mimeData (), e->position ().toPoint (), false)) e->acceptProposedAction ();
+    else QTabBar::dragEnterEvent (e);
+  }
+  void dragMoveEvent (QDragMoveEvent *e) override
+  {
+    if (notebook_tab_drop (nb, e->mimeData (), e->position ().toPoint (), false)) e->acceptProposedAction ();
+    else QTabBar::dragMoveEvent (e);
+  }
+  void dropEvent (QDropEvent *e) override
+  {
+    if (notebook_tab_drop (nb, e->mimeData (), e->position ().toPoint (), true)) e->acceptProposedAction ();
+    else QTabBar::dropEvent (e);
+  }
   bool fill () const
   {
     if (!nb || !nb->priv || nb->priv->destroyed) return false;
@@ -1815,8 +1878,95 @@ public:
 };
 class GtkQtNotebook : public QTabWidget {
 public:
-  explicit GtkQtNotebook (GtkWidget *w) { setTabBar (new GtkQtTabBar (w)); }
+  GtkWidget *nb;
+  explicit GtkQtNotebook (GtkWidget *w) : nb (w) { setTabBar (new GtkQtTabBar (w)); setAcceptDrops (true); }
+  /* a tab is taken anywhere on the notebook, as in GTK */
+  QPoint bar_pos (const QPointF &p) const { return tabBar ()->mapFrom (this, p.toPoint ()); }
+  void dragEnterEvent (QDragEnterEvent *e) override
+  {
+    if (notebook_tab_drop (nb, e->mimeData (), bar_pos (e->position ()), false)) e->acceptProposedAction ();
+    else e->ignore ();
+  }
+  void dragMoveEvent (QDragMoveEvent *e) override
+  {
+    if (notebook_tab_drop (nb, e->mimeData (), bar_pos (e->position ()), false)) e->acceptProposedAction ();
+    else e->ignore ();
+  }
+  void dropEvent (QDropEvent *e) override
+  {
+    if (notebook_tab_drop (nb, e->mimeData (), bar_pos (e->position ()), true)) e->acceptProposedAction ();
+    else e->ignore ();
+  }
 };
+
+/* moves a page with its tab label from one notebook to another, as GTK
+ * does for a tab dropped on a notebook of the same group */
+static void notebook_move_page (GtkWidget *from, GtkWidget *page, GtkWidget *to, int index)
+{
+  GtkNotebook *src = GTK_NOTEBOOK (from), *dst = GTK_NOTEBOOK (to);
+  gboolean detachable = gtk_notebook_get_tab_detachable (src, page);
+  gboolean reorderable = gtk_notebook_get_tab_reorderable (src, page);
+  gboolean expand = g_object_get_data (G_OBJECT (page), "gtkqt-tab-expand") != nullptr;
+  g_object_ref (page);
+  /* the tab label goes along: take the notebook's reference */
+  auto *tab = (GtkWidget *) g_object_get_data (G_OBJECT (page), "gtkqt-tab-widget");
+  g_object_steal_data (G_OBJECT (page), "gtkqt-tab-widget");
+  if (tab) {
+    if (auto *t = gtkqt_q<QTabWidget> (from)) {
+      int i = t->indexOf (gtkqt_qw (page));
+      if (i >= 0 && t->tabBar ()->tabButton (i, QTabBar::LeftSide)) t->tabBar ()->setTabButton (i, QTabBar::LeftSide, nullptr);
+    }
+    if (QWidget *tw = gtkqt_qw (tab)) { tw->hide (); tw->setParent (nullptr); }
+  }
+  gtk_notebook_detach_tab (src, page);
+  gtk_notebook_insert_page (dst, page, tab, index);
+  if (tab) g_object_unref (tab);
+  gtk_notebook_set_tab_detachable (dst, page, detachable);
+  gtk_notebook_set_tab_reorderable (dst, page, reorderable);
+  if (expand) g_object_set_data (G_OBJECT (page), "gtkqt-tab-expand", GINT_TO_POINTER (1));
+  gtk_widget_show (page);
+  int n = gtk_notebook_page_num (dst, page);
+  if (n >= 0) gtk_notebook_set_current_page (dst, n);
+  g_object_unref (page);
+}
+
+/* a tab drag over a notebook: taken when both have the same group name */
+static bool notebook_tab_drop (GtkWidget *dest, const QMimeData *md, QPoint pos, bool really)
+{
+  if (!dest || dest->priv->destroyed || !md || !md->hasFormat (QLatin1String (notebook_tab_mime))) return false;
+  QByteArray data = md->data (QLatin1String (notebook_tab_mime));
+  if (data.size () != (int) (2 * sizeof (GtkWidget *))) return false;
+  GtkWidget *src, *page;
+  memcpy (&src, data.constData (), sizeof src);
+  memcpy (&page, data.constData () + sizeof src, sizeof page);
+  const gchar *g1 = gtk_notebook_get_group_name (GTK_NOTEBOOK (dest));
+  const gchar *g2 = GTK_IS_NOTEBOOK (src) ? gtk_notebook_get_group_name (GTK_NOTEBOOK (src)) : nullptr;
+  if (src != dest && (!g1 || !g2 || strcmp (g1, g2))) return false;
+  if (!really) return true;
+  if (src == dest) return true;   /* dropped back on its own bar: nothing moves */
+  auto *t = gtkqt_q<QTabWidget> (dest);
+  int index = -1;
+  if (t) {
+    QTabBar *bar = t->tabBar ();
+    for (int i = 0; i < bar->count (); i++)
+      if (pos.x () < bar->tabRect (i).center ().x ()) { index = i; break; }
+  }
+  notebook_move_page (src, page, dest, index);
+  return true;
+}
+
+/* the drag ended: dropped where no notebook took it, GTK asks the program
+ * for one ("create-window") */
+static void notebook_tab_dragged_out (GtkWidget *nb, GtkWidget *page, QDrag *, Qt::DropAction result)
+{
+  if (nb->priv->destroyed || result != Qt::IgnoreAction) return;
+  if (gtk_notebook_page_num (GTK_NOTEBOOK (nb), page) < 0) return;
+  QPoint at = QCursor::pos ();
+  GtkNotebook *dest = nullptr;
+  g_signal_emit_by_name (nb, "create-window", page, at.x (), at.y (), &dest);
+  if (dest && GTK_IS_NOTEBOOK (dest) && gtk_notebook_page_num (GTK_NOTEBOOK (nb), page) >= 0)
+    notebook_move_page (nb, page, GTK_WIDGET (dest), -1);
+}
 
 static QObject *notebook_create (GtkWidget *w)
 {
@@ -1872,6 +2022,13 @@ static void notebook_unplace (GtkContainer *c, GtkWidget *child)
   int removed = -1;
   if (t && cw) {
     removed = t->indexOf (cw);
+    /* Qt deletes a removed tab's button: the tab label is GTK's to destroy */
+    if (removed >= 0)
+      if (QWidget *b = t->tabBar ()->tabButton (removed, QTabBar::LeftSide)) {
+        t->tabBar ()->setTabButton (removed, QTabBar::LeftSide, nullptr);
+        b->hide ();
+        b->setParent (nullptr);
+      }
     if (removed >= 0) t->removeTab (removed);
     cw->hide ();
     cw->setParent (nullptr);
