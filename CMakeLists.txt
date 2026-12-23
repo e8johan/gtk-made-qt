@@ -34,6 +34,7 @@ set(GTKQT_SOURCES
     src/recent.cpp
     src/textlayout.cpp
     src/devices.cpp
+    src/gdk3.cpp
     src/treemodel.cpp
     src/treeview.cpp
     src/builder.cpp
@@ -224,8 +225,9 @@ foreach(pcname x11 xext gdk-pixbuf-2.0)
             endif()
             if(pcname STREQUAL gdk-pixbuf-2.0)
                 # GdkPixbuf is part of GTK made Qt (any GTK API version: no
-                # GTKQT_API_VERSION here)
-                file(WRITE ${out} "Name: gdk-pixbuf-2.0\nDescription: GdkPixbuf, on GTK made Qt\nVersion: 2.42.10\nRequires: glib-2.0 gobject-2.0 gio-2.0\nCflags: -I${inc}\nLibs: -L${lib} -l${l}\n")
+                # GTKQT_API_VERSION here); its header includes GDK, which needs
+                # cairo and Pango
+                file(WRITE ${out} "Name: gdk-pixbuf-2.0\nDescription: GdkPixbuf, on GTK made Qt\nVersion: 2.42.10\nRequires: glib-2.0 gobject-2.0 gio-2.0 cairo pango pangocairo\nCflags: -I${inc}\nLibs: -L${lib} -l${l}\n")
             else()
                 file(WRITE ${out} "Name: ${pcname}\nDescription: Xlib for GTK programs, on GTK made Qt\nVersion: 1.8.7\nCflags: -I${inc}\nLibs: -L${lib} -l${l}\n")
             endif()

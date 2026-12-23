@@ -1366,6 +1366,8 @@ gboolean gtkqt_emit_event (GtkWidget *w, GdkEvent *ev, const char *signal_name)
   gboolean handled = FALSE;
   /* handlers may destroy the widget (as GTK, keep it alive meanwhile) */
   g_object_ref (w);
+  GdkEvent *outer = gtkqt_current_event;
+  gtkqt_current_event = ev;
   g_signal_emit (w, widget_signals[SIG_EVENT], 0, ev, &handled);
   if (!handled && signal_name && !w->priv->destroyed) {
     guint id = g_signal_lookup (signal_name, G_OBJECT_TYPE (w));
@@ -1373,6 +1375,7 @@ gboolean gtkqt_emit_event (GtkWidget *w, GdkEvent *ev, const char *signal_name)
   }
   if (!w->priv->destroyed)
     g_signal_emit (w, widget_signals[SIG_EVENT_AFTER], 0, ev);
+  gtkqt_current_event = outer;
   g_object_unref (w);
   return handled;
 }

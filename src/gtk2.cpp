@@ -2764,6 +2764,7 @@ GdkDragAction gdk_drag_context_get_actions (GdkDragContext *c) { return c ? c->a
 GdkDragAction gdk_drag_context_get_suggested_action (GdkDragContext *c) { return c ? c->suggested_action : (GdkDragAction) 0; }
 GdkDragAction gdk_drag_context_get_selected_action (GdkDragContext *c) { return c ? c->action : (GdkDragAction) 0; }
 GdkWindow *gdk_drag_context_get_source_window (GdkDragContext *c) { return c ? c->source_window : nullptr; }
+GdkDevice *gdk_drag_context_get_device (GdkDragContext *) { return gtkqt_core_pointer (); }
 GdkWindow *gdk_drag_context_get_dest_window (GdkDragContext *c) { return c ? c->dest_window : nullptr; }
 GdkDragProtocol gdk_drag_context_get_protocol (GdkDragContext *c) { return c ? c->protocol : GDK_DRAG_PROTO_NONE; }
 GtkWidget *gtk_drag_get_source_widget (GdkDragContext *c)

@@ -37,6 +37,11 @@ typedef struct _GdkDisplay GdkDisplay;
 typedef struct _GdkScreen GdkScreen;
 typedef struct _GdkPixbuf GdkPixbuf;   /* opaque, wraps a QImage */
 typedef struct _GdkDevice GdkDevice;
+typedef struct _GdkCursor GdkCursor;
+typedef struct _GdkSeat GdkSeat;
+typedef enum { GDK_GRAB_SUCCESS, GDK_GRAB_ALREADY_GRABBED, GDK_GRAB_INVALID_TIME, GDK_GRAB_NOT_VIEWABLE, GDK_GRAB_FROZEN,
+               GDK_GRAB_FAILED } GdkGrabStatus;
+typedef enum { GDK_OWNERSHIP_NONE, GDK_OWNERSHIP_WINDOW, GDK_OWNERSHIP_APPLICATION } GdkGrabOwnership;
 typedef guint32 GdkAtom_;
 
 typedef struct { int x, y, width, height; } GdkRectangle;
@@ -83,7 +88,19 @@ typedef enum {
   GDK_SETTING = 33,
   GDK_OWNER_CHANGE = 34,
   GDK_GRAB_BROKEN = 35,
-  GDK_DAMAGE = 36
+  GDK_DAMAGE = 36,
+  GDK_TOUCH_BEGIN = 37,
+  GDK_TOUCH_UPDATE = 38,
+  GDK_TOUCH_END = 39,
+  GDK_TOUCH_CANCEL = 40,
+  GDK_TOUCHPAD_SWIPE = 41,
+  GDK_TOUCHPAD_PINCH = 42,
+  GDK_PAD_BUTTON_PRESS = 43,
+  GDK_PAD_BUTTON_RELEASE = 44,
+  GDK_PAD_RING = 45,
+  GDK_PAD_STRIP = 46,
+  GDK_PAD_GROUP_MODE = 47,
+  GDK_EVENT_LAST
 } GdkEventType;
 
 typedef enum {
@@ -130,7 +147,10 @@ typedef enum {
   GDK_PROXIMITY_OUT_MASK       = 1 << 19,
   GDK_SUBSTRUCTURE_MASK        = 1 << 20,
   GDK_SCROLL_MASK              = 1 << 21,
+  GDK_TOUCH_MASK               = 1 << 22,
   GDK_SMOOTH_SCROLL_MASK       = 1 << 23,
+  GDK_TOUCHPAD_GESTURE_MASK    = 1 << 24,
+  GDK_TABLET_PAD_MASK          = 1 << 25,
   GDK_ALL_EVENTS_MASK          = 0x3FFFFFE
 } GdkEventMask;
 
@@ -306,6 +326,75 @@ typedef struct {
   GdkWindowState new_window_state;
 } GdkEventWindowState;
 
+typedef enum {
+  GDK_TOUCHPAD_GESTURE_PHASE_BEGIN, GDK_TOUCHPAD_GESTURE_PHASE_UPDATE, GDK_TOUCHPAD_GESTURE_PHASE_END,
+  GDK_TOUCHPAD_GESTURE_PHASE_CANCEL
+} GdkTouchpadGesturePhase;
+/* a touch point (GTK 3): an opaque id */
+typedef struct _GdkEventSequence GdkEventSequence;
+typedef struct {
+  GdkEventType type;
+  GdkWindow *window;
+  gint8 send_event;
+  guint32 time;
+  gdouble x, y;
+  gdouble *axes;
+  guint state;
+  GdkEventSequence *sequence;
+  gboolean emulating_pointer;
+  GdkDevice *device;
+  gdouble x_root, y_root;
+} GdkEventTouch;
+typedef struct {
+  GdkEventType type;
+  GdkWindow *window;
+  gint8 send_event;
+  gint8 phase;
+  gint8 n_fingers;
+  guint32 time;
+  gdouble x, y;
+  gdouble dx, dy;
+  gdouble angle_delta;
+  gdouble scale;
+  gdouble x_root, y_root;
+  guint state;
+} GdkEventTouchpadPinch;
+typedef struct {
+  GdkEventType type;
+  GdkWindow *window;
+  gint8 send_event;
+  gboolean keyboard;
+  gboolean implicit;
+  GdkWindow *grab_window;
+} GdkEventGrabBroken;
+typedef struct {
+  GdkEventType type;
+  GdkWindow *window;
+  gint8 send_event;
+  guint32 time;
+  guint group;
+  guint button;
+  guint mode;
+} GdkEventPadButton;
+typedef struct {
+  GdkEventType type;
+  GdkWindow *window;
+  gint8 send_event;
+  guint32 time;
+  guint group;
+  guint index;
+  guint mode;
+  gdouble value;
+} GdkEventPadAxis;
+typedef struct {
+  GdkEventType type;
+  GdkWindow *window;
+  gint8 send_event;
+  guint32 time;
+  guint group;
+  guint mode;
+} GdkEventPadGroupMode;
+
 typedef union _GdkEvent {
   GdkEventType type;
   GdkEventAny any;
@@ -322,6 +411,12 @@ typedef union _GdkEvent {
   GdkEventVisibility visibility;
   GdkEventWindowState window_state;
   GdkEventProximity proximity;
+  GdkEventTouch touch;
+  GdkEventTouchpadPinch touchpad_pinch;
+  GdkEventGrabBroken grab_broken;
+  GdkEventPadButton pad_button;
+  GdkEventPadAxis pad_axis;
+  GdkEventPadGroupMode pad_group_mode;
 } GdkEvent;
 
 typedef enum { GDK_GRAVITY_NORTH_WEST = 1, GDK_GRAVITY_NORTH, GDK_GRAVITY_NORTH_EAST, GDK_GRAVITY_WEST, GDK_GRAVITY_CENTER,
@@ -341,6 +436,84 @@ GType gdk_rgba_get_type (void);
 GdkEventType gdk_event_get_event_type (GdkEvent *event);
 gboolean     gdk_event_get_coords (GdkEvent *event, gdouble *x, gdouble *y);
 gboolean     gdk_event_get_root_coords (GdkEvent *event, gdouble *x, gdouble *y);
+/* GTK 3 */
+typedef void (*GdkEventFunc) (GdkEvent *event, gpointer data);
+#define GDK_TYPE_EVENT_SEQUENCE (gdk_event_sequence_get_type ())
+GType       gdk_event_sequence_get_type (void) G_GNUC_CONST;
+GdkEventSequence *gdk_event_get_event_sequence (const GdkEvent *event);
+GdkWindow  *gdk_event_get_window (const GdkEvent *event);
+GdkScreen  *gdk_event_get_screen (const GdkEvent *event);
+GdkSeat    *gdk_event_get_seat (const GdkEvent *event);
+GdkDevice  *gdk_event_get_device (const GdkEvent *event);
+void        gdk_event_set_device (GdkEvent *event, GdkDevice *device);
+GdkDevice  *gdk_event_get_source_device (const GdkEvent *event);
+void        gdk_event_set_source_device (GdkEvent *event, GdkDevice *device);
+gboolean    gdk_event_is_scroll_stop_event (const GdkEvent *event);
+gboolean    gdk_event_triggers_context_menu (const GdkEvent *event);
+void        gdk_event_request_motions (const GdkEventMotion *event);
+gboolean    gdk_event_get_pointer_emulated (GdkEvent *event);
+gboolean    gdk_events_pending (void);
+GdkEvent   *gdk_event_get (void);
+GdkEvent   *gdk_event_peek (void);
+void        gdk_event_put (const GdkEvent *event);
+void        gdk_event_handler_set (GdkEventFunc func, gpointer data, GDestroyNotify notify);
+gboolean    gdk_init_check (gint *argc, gchar ***argv);
+void        gdk_set_program_class (const gchar *program_class);
+const gchar *gdk_get_program_class (void);
+gboolean    gdk_test_simulate_key (GdkWindow *window, gint x, gint y, guint keyval, GdkModifierType modifiers,
+                                   GdkEventType key_pressrelease);
+gboolean    gdk_test_simulate_button (GdkWindow *window, gint x, gint y, guint button, GdkModifierType modifiers,
+                                      GdkEventType button_pressrelease);
+
+/* frame clock: one per toplevel, ticking at the screen's refresh rate
+ * while something wants frames */
+typedef struct _GdkFrameClock GdkFrameClock;
+typedef enum {
+  GDK_FRAME_CLOCK_PHASE_NONE = 0, GDK_FRAME_CLOCK_PHASE_FLUSH_EVENTS = 1 << 0, GDK_FRAME_CLOCK_PHASE_BEFORE_PAINT = 1 << 1,
+  GDK_FRAME_CLOCK_PHASE_UPDATE = 1 << 2, GDK_FRAME_CLOCK_PHASE_LAYOUT = 1 << 3, GDK_FRAME_CLOCK_PHASE_PAINT = 1 << 4,
+  GDK_FRAME_CLOCK_PHASE_RESUME_EVENTS = 1 << 5, GDK_FRAME_CLOCK_PHASE_AFTER_PAINT = 1 << 6
+} GdkFrameClockPhase;
+#define GDK_TYPE_FRAME_CLOCK (gdk_frame_clock_get_type ())
+#define GDK_FRAME_CLOCK(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_FRAME_CLOCK, GdkFrameClock))
+#define GDK_IS_FRAME_CLOCK(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_FRAME_CLOCK))
+GType       gdk_frame_clock_get_type (void) G_GNUC_CONST;
+gint64      gdk_frame_clock_get_frame_time (GdkFrameClock *frame_clock);
+gint64      gdk_frame_clock_get_frame_counter (GdkFrameClock *frame_clock);
+void        gdk_frame_clock_request_phase (GdkFrameClock *frame_clock, GdkFrameClockPhase phase);
+void        gdk_frame_clock_begin_updating (GdkFrameClock *frame_clock);
+void        gdk_frame_clock_end_updating (GdkFrameClock *frame_clock);
+void        gdk_frame_clock_get_refresh_info (GdkFrameClock *frame_clock, gint64 base_time, gint64 *refresh_interval_return,
+                                              gint64 *presentation_time_return);
+GdkFrameClock *gdk_window_get_frame_clock (GdkWindow *window);
+
+/* drawing a window outside "draw" (GTK 3.22) */
+typedef struct _GdkDrawingContext GdkDrawingContext;
+#define GDK_TYPE_DRAWING_CONTEXT (gdk_drawing_context_get_type ())
+GType       gdk_drawing_context_get_type (void) G_GNUC_CONST;
+GdkDrawingContext *gdk_window_begin_draw_frame (GdkWindow *window, const cairo_region_t *region);
+void        gdk_window_end_draw_frame (GdkWindow *window, GdkDrawingContext *context);
+cairo_t    *gdk_drawing_context_get_cairo_context (GdkDrawingContext *context);
+GdkWindow  *gdk_drawing_context_get_window (GdkDrawingContext *context);
+cairo_region_t *gdk_drawing_context_get_clip (GdkDrawingContext *context);
+gboolean    gdk_drawing_context_is_valid (GdkDrawingContext *context);
+
+/* more of GTK 3's GdkWindow */
+GdkCursor  *gdk_window_get_cursor (GdkWindow *window);
+GdkWindow  *gdk_window_get_device_position_double (GdkWindow *window, GdkDevice *device, gdouble *x, gdouble *y,
+                                                   GdkModifierType *mask);
+GdkWindow  *gdk_window_get_effective_parent (GdkWindow *window);
+GdkWindow  *gdk_window_get_effective_toplevel (GdkWindow *window);
+gint        gdk_window_get_scale_factor (GdkWindow *window);
+void        gdk_window_scroll (GdkWindow *window, gint dx, gint dy);
+void        gdk_window_set_event_compression (GdkWindow *window, gboolean event_compression);
+gboolean    gdk_window_get_event_compression (GdkWindow *window);
+void        gdk_window_set_transient_for (GdkWindow *window, GdkWindow *parent);
+void        gdk_window_coords_to_parent (GdkWindow *window, gdouble x, gdouble y, gdouble *parent_x, gdouble *parent_y);
+void        gdk_window_coords_from_parent (GdkWindow *window, gdouble parent_x, gdouble parent_y, gdouble *x, gdouble *y);
+cairo_surface_t *gdk_offscreen_window_get_surface (GdkWindow *window);
+void        gdk_offscreen_window_set_embedder (GdkWindow *window, GdkWindow *embedder);
+GdkWindow  *gdk_offscreen_window_get_embedder (GdkWindow *window);
+void        gdk_cairo_set_source_window (cairo_t *cr, GdkWindow *window, gdouble x, gdouble y);
 gboolean     gdk_event_get_button (GdkEvent *event, guint *button);
 gboolean     gdk_event_get_keyval (GdkEvent *event, guint *keyval);
 gboolean     gdk_event_get_state (GdkEvent *event, GdkModifierType *state);
@@ -356,6 +529,9 @@ const gchar *gdk_keyval_name (guint keyval);
 guint    gdk_keyval_from_name (const gchar *keyval_name);
 guint    gdk_keyval_to_lower (guint keyval);
 guint    gdk_keyval_to_upper (guint keyval);
+void     gdk_keyval_convert_case (guint symbol, guint *lower, guint *upper);
+gboolean gdk_keyval_is_upper (guint keyval);
+gboolean gdk_keyval_is_lower (guint keyval);
 
 /* Colours */
 gboolean gdk_rgba_parse (GdkRGBA *rgba, const gchar *spec);
@@ -662,7 +838,6 @@ GdkPixbuf *gdk_pixbuf_get_from_window (GdkWindow *window, gint src_x, gint src_y
 /* Devices: the core pointer and keyboard, and the tools of graphics
  * tablets (pen, eraser ...) Qt reports, with pressure and tilt; widgets
  * get a tool's events once they ask for extension events (GTK 2) */
-typedef struct _GdkSeat GdkSeat;
 typedef struct _GdkDeviceManager GdkDeviceManager;
 typedef enum { GDK_SOURCE_MOUSE, GDK_SOURCE_PEN, GDK_SOURCE_ERASER, GDK_SOURCE_CURSOR, GDK_SOURCE_KEYBOARD,
                GDK_SOURCE_TOUCHSCREEN, GDK_SOURCE_TOUCHPAD, GDK_SOURCE_TRACKPOINT, GDK_SOURCE_TABLET_PAD } GdkInputSource;
@@ -700,9 +875,11 @@ gint        gdk_device_get_n_axes (GdkDevice *device);
 gboolean    gdk_device_get_has_cursor (GdkDevice *device);
 void        gdk_device_get_state (GdkDevice *device, GdkWindow *window, gdouble *axes, GdkModifierType *mask);
 gboolean    gdk_device_get_axis (GdkDevice *device, gdouble *axes, GdkAxisUse use, gdouble *value);
+#define GDK_MAX_TIMECOORD_AXES 128
+typedef struct _GdkTimeCoord { guint32 time; gdouble axes[GDK_MAX_TIMECOORD_AXES]; } GdkTimeCoord;
 gboolean    gdk_device_get_history (GdkDevice *device, GdkWindow *window, guint32 start, guint32 stop,
-                                    gpointer **events, gint *n_events);
-void        gdk_device_free_history (gpointer *events, gint n_events);
+                                    GdkTimeCoord ***events, gint *n_events);
+void        gdk_device_free_history (GdkTimeCoord **events, gint n_events);
 gboolean    gdk_event_get_axis (const GdkEvent *event, GdkAxisUse axis_use, gdouble *value);
 void        gdk_input_set_extension_events (GdkWindow *window, gint mask, GdkExtensionMode mode);
 GdkWindow  *gdk_window_get_device_position (GdkWindow *window, GdkDevice *device, gint *x, gint *y, GdkModifierType *mask);
@@ -715,6 +892,89 @@ GdkDevice  *gdk_seat_get_pointer (GdkSeat *seat);
 GdkDevice  *gdk_seat_get_keyboard (GdkSeat *seat);
 GdkDeviceManager *gdk_display_get_device_manager (GdkDisplay *display);
 GdkDevice  *gdk_device_manager_get_client_pointer (GdkDeviceManager *device_manager);
+
+/* GTK 3: device types and tools, seats and grabs */
+typedef enum { GDK_DEVICE_TYPE_MASTER, GDK_DEVICE_TYPE_SLAVE, GDK_DEVICE_TYPE_FLOATING } GdkDeviceType;
+typedef enum {
+  GDK_DEVICE_TOOL_TYPE_UNKNOWN, GDK_DEVICE_TOOL_TYPE_PEN, GDK_DEVICE_TOOL_TYPE_ERASER, GDK_DEVICE_TOOL_TYPE_BRUSH,
+  GDK_DEVICE_TOOL_TYPE_PENCIL, GDK_DEVICE_TOOL_TYPE_AIRBRUSH, GDK_DEVICE_TOOL_TYPE_MOUSE, GDK_DEVICE_TOOL_TYPE_LENS
+} GdkDeviceToolType;
+typedef struct _GdkDeviceTool GdkDeviceTool;
+typedef enum {
+  GDK_SEAT_CAPABILITY_NONE = 0, GDK_SEAT_CAPABILITY_POINTER = 1 << 0, GDK_SEAT_CAPABILITY_TOUCH = 1 << 1,
+  GDK_SEAT_CAPABILITY_TABLET_STYLUS = 1 << 2, GDK_SEAT_CAPABILITY_KEYBOARD = 1 << 3,
+  GDK_SEAT_CAPABILITY_ALL_POINTING = 7, GDK_SEAT_CAPABILITY_ALL = 15
+} GdkSeatCapabilities;
+typedef void (*GdkSeatGrabPrepareFunc) (GdkSeat *seat, GdkWindow *window, gpointer user_data);
+#define GDK_TYPE_SEAT (gdk_seat_get_type ())
+#define GDK_SEAT(o)   ((GdkSeat *) (o))
+#define GDK_TYPE_DEVICE_TOOL (gdk_device_tool_get_type ())
+GType          gdk_seat_get_type (void) G_GNUC_CONST;
+GType          gdk_device_tool_get_type (void) G_GNUC_CONST;
+GdkDeviceType  gdk_device_get_device_type (GdkDevice *device);
+GdkDisplay    *gdk_device_get_display (GdkDevice *device);
+GdkSeat       *gdk_device_get_seat (GdkDevice *device);
+gboolean       gdk_device_get_key (GdkDevice *device, guint index_, guint *keyval, GdkModifierType *modifiers);
+gint           gdk_device_get_n_keys (GdkDevice *device);
+const gchar   *gdk_device_get_product_id (GdkDevice *device);
+const gchar   *gdk_device_get_vendor_id (GdkDevice *device);
+GdkWindow     *gdk_device_get_window_at_position (GdkDevice *device, gint *win_x, gint *win_y);
+GList         *gdk_device_list_axes (GdkDevice *device);
+GList         *gdk_device_list_slave_devices (GdkDevice *device);
+void           gdk_device_warp (GdkDevice *device, GdkScreen *screen, gint x, gint y);
+GdkDeviceTool *gdk_event_get_device_tool (const GdkEvent *event);
+guint64        gdk_device_tool_get_hardware_id (GdkDeviceTool *tool);
+guint64        gdk_device_tool_get_serial (GdkDeviceTool *tool);
+GdkDeviceToolType gdk_device_tool_get_tool_type (GdkDeviceTool *tool);
+GdkDisplay    *gdk_seat_get_display (GdkSeat *seat);
+GdkSeatCapabilities gdk_seat_get_capabilities (GdkSeat *seat);
+GList         *gdk_seat_get_slaves (GdkSeat *seat, GdkSeatCapabilities capabilities);
+GdkGrabStatus  gdk_seat_grab (GdkSeat *seat, GdkWindow *window, GdkSeatCapabilities capabilities, gboolean owner_events,
+                              GdkCursor *cursor, const GdkEvent *event, GdkSeatGrabPrepareFunc prepare_func,
+                              gpointer prepare_func_data);
+void           gdk_seat_ungrab (GdkSeat *seat);
+GdkGrabStatus  gdk_device_grab (GdkDevice *device, GdkWindow *window, GdkGrabOwnership grab_ownership, gboolean owner_events,
+                                GdkEventMask event_mask, GdkCursor *cursor, guint32 time_);
+void           gdk_device_ungrab (GdkDevice *device, guint32 time_);
+GList         *gdk_display_list_seats (GdkDisplay *display);
+
+/* the display manager: one display, Qt's */
+typedef struct _GdkDisplayManager GdkDisplayManager;
+#define GDK_TYPE_DISPLAY_MANAGER (gdk_display_manager_get_type ())
+GType              gdk_display_manager_get_type (void) G_GNUC_CONST;
+GdkDisplayManager *gdk_display_manager_get (void);
+GSList            *gdk_display_manager_list_displays (GdkDisplayManager *manager);
+GdkDisplay        *gdk_display_manager_get_default_display (GdkDisplayManager *manager);
+
+/* the keymap: Qt's keyboard layout is not exposed, so a keycode is a key
+ * value (as with a single-group layout) */
+typedef struct _GdkKeymap GdkKeymap;
+typedef struct _GdkKeymapKey { guint keycode; gint group; gint level; } GdkKeymapKey;
+typedef enum {
+  GDK_MODIFIER_INTENT_PRIMARY_ACCELERATOR, GDK_MODIFIER_INTENT_CONTEXT_MENU, GDK_MODIFIER_INTENT_EXTEND_SELECTION,
+  GDK_MODIFIER_INTENT_MODIFY_SELECTION, GDK_MODIFIER_INTENT_NO_TEXT_INPUT, GDK_MODIFIER_INTENT_SHIFT_GROUP,
+  GDK_MODIFIER_INTENT_DEFAULT_MOD_MASK
+} GdkModifierIntent;
+#define GDK_TYPE_KEYMAP (gdk_keymap_get_type ())
+#define GDK_KEYMAP(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_KEYMAP, GdkKeymap))
+GType           gdk_keymap_get_type (void) G_GNUC_CONST;
+GdkKeymap      *gdk_keymap_get_default (void);
+GdkKeymap      *gdk_keymap_get_for_display (GdkDisplay *display);
+guint           gdk_keymap_lookup_key (GdkKeymap *keymap, const GdkKeymapKey *key);
+gboolean        gdk_keymap_translate_keyboard_state (GdkKeymap *keymap, guint hardware_keycode, GdkModifierType state,
+                                                     gint group, guint *keyval, gint *effective_group, gint *level,
+                                                     GdkModifierType *consumed_modifiers);
+gboolean        gdk_keymap_get_entries_for_keyval (GdkKeymap *keymap, guint keyval, GdkKeymapKey **keys, gint *n_keys);
+gboolean        gdk_keymap_get_entries_for_keycode (GdkKeymap *keymap, guint hardware_keycode, GdkKeymapKey **keys,
+                                                    guint **keyvals, gint *n_entries);
+void            gdk_keymap_add_virtual_modifiers (GdkKeymap *keymap, GdkModifierType *state);
+gboolean        gdk_keymap_map_virtual_modifiers (GdkKeymap *keymap, GdkModifierType *state);
+GdkModifierType gdk_keymap_get_modifier_mask (GdkKeymap *keymap, GdkModifierIntent intent);
+GdkModifierType gdk_keymap_get_modifier_state (GdkKeymap *keymap);
+gboolean        gdk_keymap_get_caps_lock_state (GdkKeymap *keymap);
+gboolean        gdk_keymap_get_num_lock_state (GdkKeymap *keymap);
+gboolean        gdk_keymap_have_bidi_layouts (GdkKeymap *keymap);
+PangoDirection  gdk_keymap_get_direction (GdkKeymap *keymap);
 void     gdk_window_clear (GdkWindow *window);
 void     gdk_window_clear_area (GdkWindow *window, gint x, gint y, gint width, gint height);
 void     gdk_window_clear_area_e (GdkWindow *window, gint x, gint y, gint width, gint height);
@@ -790,6 +1050,7 @@ GdkDragAction gdk_drag_context_get_actions (GdkDragContext *context);
 GdkDragAction gdk_drag_context_get_suggested_action (GdkDragContext *context);
 GdkDragAction gdk_drag_context_get_selected_action (GdkDragContext *context);
 GdkWindow *gdk_drag_context_get_source_window (GdkDragContext *context);
+GdkDevice *gdk_drag_context_get_device (GdkDragContext *context);
 GdkWindow *gdk_drag_context_get_dest_window (GdkDragContext *context);
 GdkDragProtocol gdk_drag_context_get_protocol (GdkDragContext *context);
 

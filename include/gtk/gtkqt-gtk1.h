@@ -278,11 +278,11 @@ gboolean   gtk_selection_convert (GtkWidget *widget, GdkAtom selection, GdkAtom 
  * ====================================================================== */
 typedef enum { GDK_INPUT_OUTPUT, GDK_INPUT_ONLY } GdkWindowClass;
 typedef enum { GDK_WINDOW_ROOT, GDK_WINDOW_TOPLEVEL, GDK_WINDOW_CHILD, GDK_WINDOW_DIALOG, GDK_WINDOW_TEMP,
-               GDK_WINDOW_PIXMAP, GDK_WINDOW_FOREIGN } GdkWindowType;
+               GDK_WINDOW_PIXMAP, GDK_WINDOW_FOREIGN,
+               GDK_WINDOW_OFFSCREEN, GDK_WINDOW_SUBSURFACE } GdkWindowType;
 typedef enum { GDK_WA_TITLE = 1 << 1, GDK_WA_X = 1 << 2, GDK_WA_Y = 1 << 3, GDK_WA_CURSOR = 1 << 4,
                GDK_WA_COLORMAP = 1 << 5, GDK_WA_VISUAL = 1 << 6, GDK_WA_WMCLASS = 1 << 7,
                GDK_WA_NOREDIR = 1 << 8 } GdkWindowAttributesType;
-typedef struct _GdkCursor GdkCursor;
 typedef struct {
   gchar *title;
   gint event_mask;
@@ -359,6 +359,9 @@ void       gdk_add_client_message_filter (GdkAtom message_type, gpointer func, g
 typedef enum { GDK_PROP_MODE_REPLACE, GDK_PROP_MODE_PREPEND, GDK_PROP_MODE_APPEND } GdkPropMode;
 void       gdk_property_change (GdkWindow *window, GdkAtom property, GdkAtom type, gint format, GdkPropMode mode,
                                 const guchar *data, gint nelements);
+gboolean   gdk_property_get (GdkWindow *window, GdkAtom property, GdkAtom type, gulong offset, gulong length, gint pdelete,
+                             GdkAtom *actual_property_type, gint *actual_format, gint *actual_length, guchar **data);
+void       gdk_property_delete (GdkWindow *window, GdkAtom property);
 void       gdk_set_sm_client_id (const gchar *sm_client_id);
 void       gdk_error_trap_push (void);
 gint       gdk_error_trap_pop (void);
@@ -374,7 +377,6 @@ gchar     *gdk_get_display (void);
 #define GDK_DECOR_ALL      (1 << 0)
 #define GDK_DECOR_BORDER   (1 << 1)
 #define GDK_DECOR_TITLE    (1 << 3)
-typedef enum { GDK_GRAB_SUCCESS, GDK_GRAB_ALREADY_GRABBED, GDK_GRAB_INVALID_TIME, GDK_GRAB_NOT_VIEWABLE, GDK_GRAB_FROZEN } GdkGrabStatus;
 
 typedef enum { GDK_INPUT_READ = 1 << 0, GDK_INPUT_WRITE = 1 << 1, GDK_INPUT_EXCEPTION = 1 << 2 } GdkInputCondition;
 typedef void (*GdkInputFunction) (gpointer data, gint source, GdkInputCondition condition);
@@ -386,14 +388,22 @@ void gdk_input_remove (gint tag);
 
 /* cursors */
 typedef enum {
-  GDK_X_CURSOR = 0, GDK_ARROW = 2, GDK_CROSSHAIR = 34, GDK_FLEUR = 52, GDK_HAND1 = 58, GDK_HAND2 = 60,
-  GDK_LEFT_PTR = 68, GDK_QUESTION_ARROW = 92, GDK_SB_H_DOUBLE_ARROW = 108, GDK_SB_V_DOUBLE_ARROW = 116,
-  GDK_TOP_LEFT_CORNER = 134, GDK_BOTTOM_RIGHT_CORNER = 14, GDK_WATCH = 150, GDK_XTERM = 152,
-  GDK_PENCIL = 86, GDK_PLUS = 90, GDK_TCROSS = 130, GDK_CIRCLE = 24, GDK_SIZING = 120,
-  GDK_BOTTOM_LEFT_CORNER = 12, GDK_BOTTOM_SIDE = 16, GDK_LEFT_SIDE = 70, GDK_RIGHT_SIDE = 96,
-  GDK_TOP_RIGHT_CORNER = 136, GDK_TOP_SIDE = 138, GDK_DOT = 38, GDK_DOTBOX = 40, GDK_HAND = 58,
-  GDK_SB_UP_ARROW = 114, GDK_SB_DOWN_ARROW = 106, GDK_SB_LEFT_ARROW = 110, GDK_SB_RIGHT_ARROW = 112,
-  GDK_TARGET = 128, GDK_LAST_CURSOR = 153,
+  GDK_X_CURSOR = 0, GDK_ARROW = 2, GDK_BASED_ARROW_DOWN = 4, GDK_BASED_ARROW_UP = 6, GDK_BOAT = 8,
+  GDK_BOGOSITY = 10, GDK_BOTTOM_LEFT_CORNER = 12, GDK_BOTTOM_RIGHT_CORNER = 14, GDK_BOTTOM_SIDE = 16,
+  GDK_BOTTOM_TEE = 18, GDK_BOX_SPIRAL = 20, GDK_CENTER_PTR = 22, GDK_CIRCLE = 24, GDK_CLOCK = 26,
+  GDK_COFFEE_MUG = 28, GDK_CROSS = 30, GDK_CROSS_REVERSE = 32, GDK_CROSSHAIR = 34, GDK_DIAMOND_CROSS = 36,
+  GDK_DOT = 38, GDK_DOTBOX = 40, GDK_DOUBLE_ARROW = 42, GDK_DRAFT_LARGE = 44, GDK_DRAFT_SMALL = 46,
+  GDK_DRAPED_BOX = 48, GDK_EXCHANGE = 50, GDK_FLEUR = 52, GDK_GOBBLER = 54, GDK_GUMBY = 56, GDK_HAND1 = 58,
+  GDK_HAND2 = 60, GDK_HEART = 62, GDK_ICON = 64, GDK_IRON_CROSS = 66, GDK_LEFT_PTR = 68, GDK_LEFT_SIDE = 70,
+  GDK_LEFT_TEE = 72, GDK_LEFTBUTTON = 74, GDK_LL_ANGLE = 76, GDK_LR_ANGLE = 78, GDK_MAN = 80,
+  GDK_MIDDLEBUTTON = 82, GDK_MOUSE = 84, GDK_PENCIL = 86, GDK_PIRATE = 88, GDK_PLUS = 90,
+  GDK_QUESTION_ARROW = 92, GDK_RIGHT_PTR = 94, GDK_RIGHT_SIDE = 96, GDK_RIGHT_TEE = 98,
+  GDK_RIGHTBUTTON = 100, GDK_RTL_LOGO = 102, GDK_SAILBOAT = 104, GDK_SB_DOWN_ARROW = 106,
+  GDK_SB_H_DOUBLE_ARROW = 108, GDK_SB_LEFT_ARROW = 110, GDK_SB_RIGHT_ARROW = 112, GDK_SB_UP_ARROW = 114,
+  GDK_SB_V_DOUBLE_ARROW = 116, GDK_SHUTTLE = 118, GDK_SIZING = 120, GDK_SPIDER = 122, GDK_SPRAYCAN = 124,
+  GDK_STAR = 126, GDK_TARGET = 128, GDK_TCROSS = 130, GDK_TOP_LEFT_ARROW = 132, GDK_TOP_LEFT_CORNER = 134,
+  GDK_TOP_RIGHT_CORNER = 136, GDK_TOP_SIDE = 138, GDK_TOP_TEE = 140, GDK_TREK = 142, GDK_UL_ANGLE = 144,
+  GDK_UMBRELLA = 146, GDK_UR_ANGLE = 148, GDK_WATCH = 150, GDK_XTERM = 152, GDK_LAST_CURSOR = 153,
   GDK_BLANK_CURSOR = -2, GDK_CURSOR_IS_PIXMAP = -1
 } GdkCursorType;
 /* public part (GTK 2's GdkCursor); our Qt data follows it */
@@ -406,6 +416,7 @@ void       gdk_cursor_unref (GdkCursor *cursor);
 GdkCursorType gdk_cursor_get_cursor_type (GdkCursor *cursor);
 GdkCursor *gdk_cursor_new_for_display (GdkDisplay *display, GdkCursorType cursor_type);
 GdkCursor *gdk_cursor_new_from_pixbuf (GdkDisplay *display, GdkPixbuf *pixbuf, gint x, gint y);
+GdkCursor *gdk_cursor_new_from_surface (GdkDisplay *display, cairo_surface_t *surface, gdouble x, gdouble y);
 GdkCursor *gdk_cursor_new_from_name (GdkDisplay *display, const gchar *name);
 GdkPixbuf *gdk_cursor_get_image (GdkCursor *cursor);
 GdkDisplay *gdk_cursor_get_display (GdkCursor *cursor);
@@ -484,6 +495,9 @@ struct _GdkVisual {
 };
 struct _GdkColormap { gint size; GdkColor *colors; };
 GdkVisual *gdk_visual_get_best (void);
+GdkVisual *gdk_screen_get_system_visual (GdkScreen *screen);
+GdkVisual *gdk_screen_get_rgba_visual (GdkScreen *screen);   /* 32-bit: windows are composited by Qt */
+GdkScreen *gdk_visual_get_screen (GdkVisual *visual);
 GdkVisual *gdk_visual_get_best_with_depth (gint depth);
 gint       gdk_visual_get_best_depth (void);
 typedef enum { GDK_IMAGE_NORMAL, GDK_IMAGE_SHARED, GDK_IMAGE_FASTEST } GdkImageType;

@@ -204,6 +204,9 @@ void gtkqt_text_restyle_now (void);
 gboolean gtkqt_emit_event (GtkWidget *widget, GdkEvent *event, const char *signal_name);
 guint    gtkqt_qt_key_to_keyval (int qt_key, const QString &text, Qt::KeyboardModifiers mods);
 int      gtkqt_keyval_to_qt_key (guint keyval);   /* keypad keys carry Qt::KeypadModifier */
+extern GdkEvent *gtkqt_current_event;   /* the event being handled (gtk_get_current_event) */
+void     gtkqt_property_change (GdkWindow *window, GdkAtom property, GdkAtom type, gint format, int mode,
+                                const guchar *data, gint nelements);
 extern bool gtkqt_synthetic_key;                 /* gtk_widget_event's own key event is on its way to Qt */
 guint    gtkqt_qt_mods_to_gdk (Qt::KeyboardModifiers mods, Qt::MouseButtons buttons);
 void     gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *event, bool *consumed);

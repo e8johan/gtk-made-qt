@@ -708,8 +708,23 @@ guint gdk_keyval_from_name (const gchar *keyval_name)
   return GDK_KEY_VoidSymbol;
 }
 
-guint gdk_keyval_to_lower (guint keyval) { return keyval < 0x100 ? (guint) g_unichar_tolower (keyval) : keyval; }
-guint gdk_keyval_to_upper (guint keyval) { return keyval < 0x100 ? (guint) g_unichar_toupper (keyval) : keyval; }
+/* case through the characters the key values stand for */
+void gdk_keyval_convert_case (guint symbol, guint *lower, guint *upper)
+{
+  guint lo = symbol, up = symbol;
+  if (gunichar c = gdk_keyval_to_unicode (symbol)) {
+    guint l = gdk_unicode_to_keyval (g_unichar_tolower (c)), u = gdk_unicode_to_keyval (g_unichar_toupper (c));
+    /* keep only conversions that have key values of their own */
+    if (!(l & 0x01000000) || (symbol & 0x01000000)) lo = l;
+    if (!(u & 0x01000000) || (symbol & 0x01000000)) up = u;
+  }
+  if (lower) *lower = lo;
+  if (upper) *upper = up;
+}
+guint gdk_keyval_to_lower (guint keyval) { guint l; gdk_keyval_convert_case (keyval, &l, nullptr); return l; }
+guint gdk_keyval_to_upper (guint keyval) { guint u; gdk_keyval_convert_case (keyval, nullptr, &u); return u; }
+gboolean gdk_keyval_is_upper (guint keyval) { return gdk_keyval_to_upper (keyval) == keyval && gdk_keyval_to_lower (keyval) != keyval; }
+gboolean gdk_keyval_is_lower (guint keyval) { return gdk_keyval_to_lower (keyval) == keyval && gdk_keyval_to_upper (keyval) != keyval; }
 
 static bool parse_color (const gchar *spec, QColor *out)
 {

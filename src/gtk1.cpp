@@ -658,8 +658,116 @@ GdkWindow *gdk_window_new (GdkWindow *, GdkWindowAttr *attr, gint mask)
     win->height = attr->height;
     win->event_mask = attr->event_mask;
     (void) mask;
+    /* an offscreen window keeps its pixels in a surface of its own */
+    if (attr->window_type == GDK_WINDOW_OFFSCREEN) {
+      win->surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, qMax (1, attr->width), qMax (1, attr->height));
+      g_object_set_data_full (G_OBJECT (win), "gtkqt-offscreen", win->surface, (GDestroyNotify) cairo_surface_destroy);
+    }
   }
   return win;
+}
+
+cairo_surface_t *gdk_offscreen_window_get_surface (GdkWindow *window)
+{
+  return window ? (cairo_surface_t *) g_object_get_data (G_OBJECT (window), "gtkqt-offscreen") : nullptr;
+}
+void gdk_offscreen_window_set_embedder (GdkWindow *window, GdkWindow *embedder)
+{
+  if (window) g_object_set_data (G_OBJECT (window), "gtkqt-embedder", embedder);
+}
+GdkWindow *gdk_offscreen_window_get_embedder (GdkWindow *window)
+{
+  return window ? (GdkWindow *) g_object_get_data (G_OBJECT (window), "gtkqt-embedder") : nullptr;
+}
+
+/* paint a window's pixels (its backing store or offscreen surface) */
+void gdk_cairo_set_source_window (cairo_t *cr, GdkWindow *window, gdouble x, gdouble y)
+{
+  if (cairo_surface_t *s = gdk_offscreen_window_get_surface (window)) { cairo_set_source_surface (cr, s, x, y); return; }
+  QWidget *qw = win_qwidget (window);
+  if (!qw) return;
+  QImage img = qw->grab ().toImage ().convertToFormat (QImage::Format_ARGB32_Premultiplied);
+  cairo_surface_t *s = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, img.width (), img.height ());
+  cairo_surface_flush (s);
+  for (int j = 0; j < img.height (); j++)
+    memcpy (cairo_image_surface_get_data (s) + j * cairo_image_surface_get_stride (s), img.constScanLine (j), img.width () * 4);
+  cairo_surface_mark_dirty (s);
+  cairo_set_source_surface (cr, s, x - window->origin_x, y - window->origin_y);
+  cairo_surface_destroy (s);
+}
+
+GdkWindow *gdk_window_get_effective_parent (GdkWindow *window)
+{
+  if (GdkWindow *e = gdk_offscreen_window_get_embedder (window)) return e;
+  return gdk_window_get_parent (window);
+}
+GdkWindow *gdk_window_get_effective_toplevel (GdkWindow *window)
+{
+  GdkWindow *w = window;
+  while (GdkWindow *e = gdk_offscreen_window_get_embedder (w)) w = e;
+  return gdk_window_get_toplevel (w);
+}
+
+void gdk_window_coords_to_parent (GdkWindow *window, gdouble x, gdouble y, gdouble *px, gdouble *py)
+{
+  gint wx = 0, wy = 0;
+  gdk_window_get_position (window, &wx, &wy);
+  if (px) *px = x + wx;
+  if (py) *py = y + wy;
+}
+void gdk_window_coords_from_parent (GdkWindow *window, gdouble px, gdouble py, gdouble *x, gdouble *y)
+{
+  gint wx = 0, wy = 0;
+  gdk_window_get_position (window, &wx, &wy);
+  if (x) *x = px - wx;
+  if (y) *y = py - wy;
+}
+
+gint gdk_window_get_scale_factor (GdkWindow *window)
+{
+  QWidget *qw = win_qwidget (window);
+  return qMax (1, (int) qRound (qw ? qw->devicePixelRatioF () : qApp ? qApp->devicePixelRatio () : 1.0));
+}
+
+/* GTK scrolls the window's pixels and exposes the uncovered strip: the
+ * widget repaints the whole of it here */
+void gdk_window_scroll (GdkWindow *window, gint dx, gint dy)
+{
+  if (!dx && !dy) return;
+  if (QWidget *qw = win_qwidget (window)) qw->update ();
+  else if (window && window->widget) gtk_widget_queue_draw (window->widget);
+}
+
+/* Qt compresses motion events itself */
+void gdk_window_set_event_compression (GdkWindow *window, gboolean on)
+{
+  if (window) g_object_set_data (G_OBJECT (window), "gtkqt-no-compression", GINT_TO_POINTER (!on));
+}
+gboolean gdk_window_get_event_compression (GdkWindow *window)
+{
+  return !window || !g_object_get_data (G_OBJECT (window), "gtkqt-no-compression");
+}
+
+void gdk_window_set_transient_for (GdkWindow *window, GdkWindow *parent)
+{
+  QWidget *qw = win_toplevel (window), *pw = win_qwidget (parent);
+  if (!qw || !pw || qw == pw->window ()) return;
+  Qt::WindowFlags f = qw->windowFlags ();
+  bool vis = qw->isVisible ();
+  qw->setParent (pw->window (), f | Qt::Dialog);
+  if (vis) qw->show ();
+}
+
+GdkWindow *gdk_window_get_device_position_double (GdkWindow *window, GdkDevice *, gdouble *x, gdouble *y, GdkModifierType *mask)
+{
+  QWidget *qw = win_qwidget (window);
+  QPointF g = QCursor::pos ();
+  QPointF p = qw ? QPointF (qw->mapFromGlobal (g.toPoint ())) - QPointF (window->origin_x, window->origin_y) : g;
+  if (x) *x = p.x ();
+  if (y) *y = p.y ();
+  if (mask) *mask = (GdkModifierType) gtkqt_qt_mods_to_gdk (QGuiApplication::queryKeyboardModifiers (), QGuiApplication::mouseButtons ());
+  /* the child window under the pointer: our windows have none of their own */
+  return window;
 }
 
 void gdk_window_destroy (GdkWindow *window)
@@ -894,7 +1002,11 @@ void gdk_window_begin_resize_drag (GdkWindow *window, GdkWindowEdge edge, gint, 
   qw->window ()->windowHandle ()->startSystemResize (edges[qBound (0, (int) edge, 7)]);
 }
 void gdk_add_client_message_filter (GdkAtom, gpointer, gpointer) {}
-void gdk_property_change (GdkWindow *, GdkAtom, GdkAtom, gint, GdkPropMode, const guchar *, gint) {}
+void gdk_property_change (GdkWindow *window, GdkAtom property, GdkAtom type, gint format, GdkPropMode mode,
+                          const guchar *data, gint nelements)
+{
+  gtkqt_property_change (window, property, type, format, mode, data, nelements);
+}
 void gdk_set_sm_client_id (const gchar *) {}
 void gdk_error_trap_push (void) {}
 gint gdk_error_trap_pop (void) { return 0; }
@@ -1014,6 +1126,10 @@ GdkCursor *gdk_cursor_new (GdkCursorType type)
   case GDK_XTERM: shape = Qt::IBeamCursor; break;
   case GDK_CIRCLE: shape = Qt::ForbiddenCursor; break;
   case GDK_DOT: case GDK_DOTBOX: shape = Qt::CrossCursor; break;
+  case GDK_TOP_LEFT_ARROW: case GDK_LEFT_PTR: case GDK_ARROW: case GDK_X_CURSOR: shape = Qt::ArrowCursor; break;
+  case GDK_EXCHANGE: shape = Qt::BusyCursor; break;
+  case GDK_DIAMOND_CROSS: case GDK_CROSS: case GDK_CROSS_REVERSE: shape = Qt::CrossCursor; break;
+  case GDK_DOUBLE_ARROW: shape = Qt::SizeVerCursor; break;
   case GDK_BLANK_CURSOR: shape = Qt::BlankCursor; break;
   default: break;
   }
@@ -1098,9 +1214,28 @@ void gdk_cursor_unref (GdkCursor *cursor)
 void gdk_cursor_destroy (GdkCursor *cursor) { gdk_cursor_unref (cursor); }
 void gdk_window_set_cursor (GdkWindow *window, GdkCursor *cursor)
 {
+  if (window) {
+    if (cursor) gdk_cursor_ref (cursor);
+    g_object_set_data_full (G_OBJECT (window), "gtkqt-cursor", cursor, cursor ? (GDestroyNotify) gdk_cursor_unref : nullptr);
+  }
   QWidget *qw = win_qwidget (window);
   if (!qw) return;
   if (cursor) qw->setCursor (cursor_of (cursor)); else qw->unsetCursor ();
+}
+GdkCursor *gdk_window_get_cursor (GdkWindow *window)
+{
+  return window ? (GdkCursor *) g_object_get_data (G_OBJECT (window), "gtkqt-cursor") : nullptr;
+}
+
+GdkCursor *gdk_cursor_new_from_surface (GdkDisplay *, cairo_surface_t *surface, gdouble x, gdouble y)
+{
+  gtkqt_ensure_app ();
+  QImage img = gtkqt_surface_image (surface);
+  if (img.isNull ()) return gdk_cursor_new (GDK_LEFT_PTR);
+  double sx = 1, sy = 1;
+  cairo_surface_get_device_scale (surface, &sx, &sy);
+  img.setDevicePixelRatio (sx);
+  return cursor_new (GDK_CURSOR_IS_PIXMAP, QCursor (QPixmap::fromImage (img), qRound (x * sx), qRound (y * sy)), img);
 }
 
 } /* extern "C" */

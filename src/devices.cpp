@@ -295,13 +295,17 @@ gboolean gdk_device_get_axis (GdkDevice *d, gdouble *axes, GdkAxisUse use, gdoub
 }
 
 /* motion history is not kept: every motion comes as an event */
-gboolean gdk_device_get_history (GdkDevice *, GdkWindow *, guint32, guint32, gpointer **events, gint *n_events)
+gboolean gdk_device_get_history (GdkDevice *, GdkWindow *, guint32, guint32, GdkTimeCoord ***events, gint *n_events)
 {
   if (events) *events = nullptr;
   if (n_events) *n_events = 0;
   return FALSE;
 }
-void gdk_device_free_history (gpointer *events, gint) { g_free (events); }
+void gdk_device_free_history (GdkTimeCoord **events, gint n_events)
+{
+  for (gint i = 0; events && i < n_events; i++) g_free (events[i]);
+  g_free (events);
+}
 
 gboolean gdk_event_get_axis (const GdkEvent *event, GdkAxisUse use, gdouble *value)
 {
@@ -345,10 +349,46 @@ GdkExtensionMode gtk_widget_get_extension_events (GtkWidget *widget)
 }
 
 /* ---------- GTK 3's view of the same devices ---------- */
-struct _GdkSeat { int unused; };
+struct _GdkSeat { GObject parent_instance; };
+typedef struct { GObjectClass parent_class; } GdkSeatClass;
+G_DEFINE_TYPE (GdkSeat, gdk_seat, G_TYPE_OBJECT)
+static void gdk_seat_init (GdkSeat *) {}
+static void gdk_seat_class_init (GdkSeatClass *klass)
+{
+  for (const char *name : { "device-added", "device-removed", "tool-added", "tool-removed" })
+    g_signal_new (name, G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+}
+static GdkSeat *default_seat ()
+{
+  static GdkSeat *seat = (GdkSeat *) g_object_new (gdk_seat_get_type (), nullptr);
+  return seat;
+}
 struct _GdkDeviceManager { int unused; };
-static GdkSeat default_seat;
 static GdkDeviceManager device_manager;
+
+/* a tablet tool: GTK 3 hands one with the tool's events; here each tool
+ * is a device of its own, and its tool says which kind it is */
+struct _GdkDeviceTool { GObject parent_instance; GdkDeviceToolType type; guint64 serial; };
+typedef struct { GObjectClass parent_class; } GdkDeviceToolClass;
+G_DEFINE_TYPE (GdkDeviceTool, gdk_device_tool, G_TYPE_OBJECT)
+static void gdk_device_tool_init (GdkDeviceTool *) {}
+static void gdk_device_tool_class_init (GdkDeviceToolClass *) {}
+static GdkDeviceTool *device_tool (GdkDevice *d)
+{
+  if (!d || d->source == GDK_SOURCE_MOUSE || d->source == GDK_SOURCE_KEYBOARD) return nullptr;
+  auto *t = (GdkDeviceTool *) g_object_get_data (G_OBJECT (d), "gtkqt-tool");
+  if (!t) {
+    t = (GdkDeviceTool *) g_object_new (gdk_device_tool_get_type (), nullptr);
+    t->type = d->source == GDK_SOURCE_ERASER ? GDK_DEVICE_TOOL_TYPE_ERASER
+            : d->source == GDK_SOURCE_CURSOR ? GDK_DEVICE_TOOL_TYPE_MOUSE : GDK_DEVICE_TOOL_TYPE_PEN;
+    t->serial = qHash (extra (d)->key);
+    g_object_set_data_full (G_OBJECT (d), "gtkqt-tool", t, g_object_unref);
+  }
+  return t;
+}
+
+/* pointer and keyboard grabs of a seat, through the GTK 1/2 grabs */
+static bool seat_grabbed_pointer, seat_grabbed_keyboard;
 
 GdkDevice *gtk_get_current_event_device (void) { return gtkqt_core_pointer (); }
 
@@ -366,7 +406,133 @@ void gdk_device_get_position (GdkDevice *, GdkScreen **screen, gint *x, gint *y)
 }
 
 GdkDevice *gdk_device_get_associated_device (GdkDevice *d) { return d == gtkqt_core_pointer () ? core_keyboard () : gtkqt_core_pointer (); }
-GdkSeat *gdk_display_get_default_seat (GdkDisplay *) { return &default_seat; }
+GdkSeat *gdk_display_get_default_seat (GdkDisplay *) { return default_seat (); }
+GList *gdk_display_list_seats (GdkDisplay *) { return g_list_prepend (nullptr, default_seat ()); }
+GdkDisplay *gdk_seat_get_display (GdkSeat *) { return gdk_display_get_default (); }
+GdkSeatCapabilities gdk_seat_get_capabilities (GdkSeat *)
+{
+  gtkqt_devices_init ();
+  int caps = GDK_SEAT_CAPABILITY_POINTER | GDK_SEAT_CAPABILITY_KEYBOARD;
+  for (GdkDevice *d : devices ()) if (d->source == GDK_SOURCE_PEN || d->source == GDK_SOURCE_ERASER) caps |= GDK_SEAT_CAPABILITY_TABLET_STYLUS;
+  return (GdkSeatCapabilities) caps;
+}
+
+/* the physical devices: the tablet tools, and the core pointer standing
+ * for the mouse */
+GList *gdk_seat_get_slaves (GdkSeat *, GdkSeatCapabilities caps)
+{
+  gtkqt_ensure_app ();
+  gtkqt_devices_init ();
+  GList *l = nullptr;
+  for (GdkDevice *d : devices ()) {
+    bool tool = d->source == GDK_SOURCE_PEN || d->source == GDK_SOURCE_ERASER || d->source == GDK_SOURCE_CURSOR;
+    if ((tool && (caps & GDK_SEAT_CAPABILITY_TABLET_STYLUS)) || (d->source == GDK_SOURCE_MOUSE && (caps & GDK_SEAT_CAPABILITY_POINTER))
+        || (d->source == GDK_SOURCE_KEYBOARD && (caps & GDK_SEAT_CAPABILITY_KEYBOARD)))
+      l = g_list_append (l, d);
+  }
+  return l;
+}
+
+GdkGrabStatus gdk_seat_grab (GdkSeat *seat, GdkWindow *window, GdkSeatCapabilities caps, gboolean owner_events,
+                             GdkCursor *cursor, const GdkEvent *, GdkSeatGrabPrepareFunc prepare, gpointer prepare_data)
+{
+  if (prepare) prepare (seat, window, prepare_data);
+  if (caps & GDK_SEAT_CAPABILITY_ALL_POINTING) {
+    GdkGrabStatus st = (GdkGrabStatus) gdk_pointer_grab (window, owner_events, 0, nullptr, cursor, 0);
+    if (st != GDK_GRAB_SUCCESS) return st;
+    seat_grabbed_pointer = true;
+  }
+  if (caps & GDK_SEAT_CAPABILITY_KEYBOARD) {
+    GdkGrabStatus st = (GdkGrabStatus) gdk_keyboard_grab (window, owner_events, 0);
+    if (st != GDK_GRAB_SUCCESS) {
+      if (seat_grabbed_pointer) gdk_pointer_ungrab (0);
+      seat_grabbed_pointer = false;
+      return st;
+    }
+    seat_grabbed_keyboard = true;
+  }
+  return GDK_GRAB_SUCCESS;
+}
+
+void gdk_seat_ungrab (GdkSeat *)
+{
+  if (seat_grabbed_pointer) gdk_pointer_ungrab (0);
+  if (seat_grabbed_keyboard) gdk_keyboard_ungrab (0);
+  seat_grabbed_pointer = seat_grabbed_keyboard = false;
+}
+
+GdkGrabStatus gdk_device_grab (GdkDevice *d, GdkWindow *window, GdkGrabOwnership, gboolean owner_events, GdkEventMask mask,
+                               GdkCursor *cursor, guint32 time_)
+{
+  if (d && d->source == GDK_SOURCE_KEYBOARD) return (GdkGrabStatus) gdk_keyboard_grab (window, owner_events, time_);
+  return (GdkGrabStatus) gdk_pointer_grab (window, owner_events, mask, nullptr, cursor, time_);
+}
+
+void gdk_device_ungrab (GdkDevice *d, guint32 time_)
+{
+  if (d && d->source == GDK_SOURCE_KEYBOARD) gdk_keyboard_ungrab (time_); else gdk_pointer_ungrab (time_);
+}
+
+/* the core pointer and keyboard are the "master" devices; the tools are
+ * physical ones */
+GdkDeviceType gdk_device_get_device_type (GdkDevice *d)
+{
+  return d == gtkqt_core_pointer () || d == core_keyboard () ? GDK_DEVICE_TYPE_MASTER : GDK_DEVICE_TYPE_SLAVE;
+}
+GdkDisplay *gdk_device_get_display (GdkDevice *) { return gdk_display_get_default (); }
+GdkSeat *gdk_device_get_seat (GdkDevice *) { return default_seat (); }
+gint gdk_device_get_n_keys (GdkDevice *d) { return d ? d->num_keys : 0; }
+gboolean gdk_device_get_key (GdkDevice *d, guint index_, guint *keyval, GdkModifierType *modifiers)
+{
+  if (!d || (gint) index_ >= d->num_keys) return FALSE;
+  if (keyval) *keyval = d->keys[index_].keyval;
+  if (modifiers) *modifiers = d->keys[index_].modifiers;
+  return d->keys[index_].keyval != 0;
+}
+/* Qt gives no USB ids */
+const gchar *gdk_device_get_vendor_id (GdkDevice *) { return nullptr; }
+const gchar *gdk_device_get_product_id (GdkDevice *) { return nullptr; }
+
+GList *gdk_device_list_axes (GdkDevice *d)
+{
+  static const char *names[] = { "Abs X", "Abs X", "Abs Y", "Abs Pressure", "Abs Tilt X", "Abs Tilt Y", "Abs Wheel" };
+  GList *l = nullptr;
+  for (int i = 0; d && i < d->num_axes; i++)
+    l = g_list_append (l, gdk_atom_intern_static_string (names[qBound (0, (int) d->axes[i].use, 6)]));
+  return l;
+}
+
+GList *gdk_device_list_slave_devices (GdkDevice *d)
+{
+  if (d != gtkqt_core_pointer ()) return nullptr;
+  GList *l = nullptr;
+  for (GdkDevice *t : devices ()) if (t != gtkqt_core_pointer () && t != core_keyboard ()) l = g_list_append (l, t);
+  return l;
+}
+
+GdkWindow *gdk_device_get_window_at_position (GdkDevice *, gint *win_x, gint *win_y)
+{
+  gtkqt_ensure_app ();
+  QPoint gp = QCursor::pos ();
+  QWidget *under = QApplication::widgetAt (gp);
+  for (QWidget *q = under; q; q = q->parentWidget ())
+    if (GtkWidget *g = gtkqt_from_qobject (q); g && g->window) {
+      QPoint lp = q->mapFromGlobal (gp);
+      if (win_x) *win_x = lp.x () - g->window->origin_x;
+      if (win_y) *win_y = lp.y () - g->window->origin_y;
+      return g->window;
+    }
+  if (win_x) *win_x = 0;
+  if (win_y) *win_y = 0;
+  return nullptr;
+}
+
+void gdk_device_warp (GdkDevice *, GdkScreen *, gint x, gint y) { QCursor::setPos (x, y); }
+
+GdkDeviceTool *gdk_event_get_device_tool (const GdkEvent *e) { return device_tool (gdk_event_get_device (e)); }
+guint64 gdk_device_tool_get_hardware_id (GdkDeviceTool *) { return 0; }
+guint64 gdk_device_tool_get_serial (GdkDeviceTool *t) { return t ? t->serial : 0; }
+GdkDeviceToolType gdk_device_tool_get_tool_type (GdkDeviceTool *t) { return t ? t->type : GDK_DEVICE_TOOL_TYPE_UNKNOWN; }
 GdkDevice *gdk_seat_get_pointer (GdkSeat *) { return gtkqt_core_pointer (); }
 GdkDevice *gdk_seat_get_keyboard (GdkSeat *) { return core_keyboard (); }
 GdkDeviceManager *gdk_display_get_device_manager (GdkDisplay *) { return &device_manager; }
