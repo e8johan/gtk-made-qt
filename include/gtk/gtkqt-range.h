@@ -92,6 +92,20 @@ void       gtk_range_set_value (GtkRange *range, gdouble value);
 void       gtk_range_set_range (GtkRange *range, gdouble min, gdouble max);
 void       gtk_range_set_increments (GtkRange *range, gdouble step, gdouble page);
 void       gtk_range_set_inverted (GtkRange *range, gboolean setting);
+typedef enum { GTK_SENSITIVITY_AUTO, GTK_SENSITIVITY_ON, GTK_SENSITIVITY_OFF } GtkSensitivityType;
+gboolean   gtk_range_get_inverted (GtkRange *range);
+void       gtk_range_set_flippable (GtkRange *range, gboolean flippable);
+gboolean   gtk_range_get_flippable (GtkRange *range);
+void       gtk_range_set_round_digits (GtkRange *range, gint round_digits);
+gint       gtk_range_get_round_digits (GtkRange *range);
+void       gtk_range_set_lower_stepper_sensitivity (GtkRange *range, GtkSensitivityType sensitivity);
+void       gtk_range_set_upper_stepper_sensitivity (GtkRange *range, GtkSensitivityType sensitivity);
+GtkSensitivityType gtk_range_get_lower_stepper_sensitivity (GtkRange *range);
+GtkSensitivityType gtk_range_get_upper_stepper_sensitivity (GtkRange *range);
+void       gtk_range_set_slider_size_fixed (GtkRange *range, gboolean size_fixed);
+gboolean   gtk_range_get_slider_size_fixed (GtkRange *range);
+void       gtk_range_get_range_rect (GtkRange *range, GdkRectangle *range_rect);
+void       gtk_range_get_slider_range (GtkRange *range, gint *slider_start, gint *slider_end);
 void       gtk_range_set_update_policy (GtkRange *range, GtkUpdateType policy);   /* GTK 2 */
 GtkWidget *gtk_scale_new (GtkOrientation orientation, GtkAdjustment *adjustment);
 GtkWidget *gtk_scale_new_with_range (GtkOrientation orientation, gdouble min, gdouble max, gdouble step);
@@ -132,6 +146,16 @@ void       gtk_spin_button_set_numeric (GtkSpinButton *spin_button, gboolean num
 void       gtk_spin_button_set_wrap (GtkSpinButton *spin_button, gboolean wrap);
 void       gtk_spin_button_set_update_policy (GtkSpinButton *spin_button, GtkSpinButtonUpdatePolicy policy);
 void       gtk_spin_button_update (GtkSpinButton *spin_button);
+typedef enum {
+  GTK_SPIN_STEP_FORWARD, GTK_SPIN_STEP_BACKWARD, GTK_SPIN_PAGE_FORWARD, GTK_SPIN_PAGE_BACKWARD, GTK_SPIN_HOME,
+  GTK_SPIN_END, GTK_SPIN_USER_DEFINED
+} GtkSpinType;
+void       gtk_spin_button_configure (GtkSpinButton *spin_button, GtkAdjustment *adjustment, gdouble climb_rate, guint digits);
+guint      gtk_spin_button_get_digits (GtkSpinButton *spin_button);
+void       gtk_spin_button_get_increments (GtkSpinButton *spin_button, gdouble *step, gdouble *page);
+void       gtk_spin_button_get_range (GtkSpinButton *spin_button, gdouble *min, gdouble *max);
+gboolean   gtk_spin_button_get_wrap (GtkSpinButton *spin_button);
+void       gtk_spin_button_spin (GtkSpinButton *spin_button, GtkSpinType direction, gdouble increment);
 
 /* GtkProgressBar */
 typedef struct _GtkProgressBar {
@@ -156,6 +180,8 @@ void       gtk_progress_bar_pulse (GtkProgressBar *pbar);
 void       gtk_progress_bar_set_pulse_step (GtkProgressBar *pbar, gdouble fraction);
 void       gtk_progress_bar_set_text (GtkProgressBar *pbar, const gchar *text);
 void       gtk_progress_bar_set_show_text (GtkProgressBar *pbar, gboolean show_text);
+void       gtk_progress_bar_set_ellipsize (GtkProgressBar *pbar, PangoEllipsizeMode mode);
+PangoEllipsizeMode gtk_progress_bar_get_ellipsize (GtkProgressBar *pbar);
 void       gtk_progress_bar_set_inverted (GtkProgressBar *pbar, gboolean inverted);
 void       gtk_progress_bar_set_orientation (GtkProgressBar *pbar, GtkProgressBarOrientation orientation);
 

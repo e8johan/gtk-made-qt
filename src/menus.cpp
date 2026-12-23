@@ -1424,6 +1424,8 @@ void gtk_popover_popup (GtkPopover *popover)
   if (!rel) rel = w->parent;
   QWidget *anchor = rel ? gtkqt_qw (rel) : nullptr;
   QPoint pos = anchor ? anchor->mapToGlobal (QPoint (0, anchor->height ())) : QCursor::pos ();
+  if (auto *r = (GdkRectangle *) g_object_get_data (G_OBJECT (popover), "gtkqt-pointing-to"); r && anchor)
+    pos = anchor->mapToGlobal (QPoint (r->x, r->y + r->height));
   QObject *o = gtkqt_obj (w);
   if (auto *m = qobject_cast<QMenu *> (o)) {
     m->popup (pos);
@@ -1433,6 +1435,31 @@ void gtk_popover_popup (GtkPopover *popover)
     qw->move (pos);
     qw->show ();
   }
+}
+
+/* modal popovers close on a click outside (a Qt popup); others stay */
+void gtk_popover_set_modal (GtkPopover *popover, gboolean modal)
+{
+  g_object_set_data (G_OBJECT (popover), "gtkqt-not-modal", GINT_TO_POINTER (!modal));
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (popover)); qw && !qobject_cast<QMenu *> (qw)) {
+    bool vis = qw->isVisible ();
+    qw->setWindowFlags (modal ? Qt::Popup : (Qt::Tool | Qt::FramelessWindowHint));
+    if (vis) qw->show ();
+  }
+}
+gboolean gtk_popover_get_modal (GtkPopover *popover) { return !g_object_get_data (G_OBJECT (popover), "gtkqt-not-modal"); }
+
+/* the rectangle (in the relative-to widget) the popover points at */
+void gtk_popover_set_pointing_to (GtkPopover *popover, const GdkRectangle *rect)
+{
+  GdkRectangle *r = rect ? (GdkRectangle *) g_memdup2 (rect, sizeof *rect) : nullptr;
+  g_object_set_data_full (G_OBJECT (popover), "gtkqt-pointing-to", r, g_free);
+}
+gboolean gtk_popover_get_pointing_to (GtkPopover *popover, GdkRectangle *rect)
+{
+  auto *r = (GdkRectangle *) g_object_get_data (G_OBJECT (popover), "gtkqt-pointing-to");
+  if (rect && r) *rect = *r;
+  return r != nullptr;
 }
 
 void gtk_popover_popdown (GtkPopover *popover)
@@ -1870,6 +1897,57 @@ GtkWidget *gtk_tool_button_get_icon_widget (GtkToolButton *button)
 {
   return (GtkWidget *) g_object_get_data (G_OBJECT (button), "gtkqt-icon-widget");
 }
+/* a label widget: the button shows its text (Qt's tool button draws its
+ * own label), following changes */
+static void tool_button_take_label (GtkToolButton *button)
+{
+  auto *lw = (GtkWidget *) g_object_get_data (G_OBJECT (button), "gtkqt-label-widget");
+  auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button));
+  if (!b) return;
+  if (lw && GTK_IS_LABEL (lw)) b->setText (gtkqt_str (gtk_label_get_text (GTK_LABEL (lw))).replace ('&', QStringLiteral ("&&")));
+  else tool_button_sync_text (button);
+}
+void gtk_tool_button_set_label_widget (GtkToolButton *button, GtkWidget *label_widget)
+{
+  if (label_widget) g_object_ref_sink (label_widget);
+  g_object_set_data_full (G_OBJECT (button), "gtkqt-label-widget", label_widget, label_widget ? g_object_unref : nullptr);
+  if (label_widget && GTK_IS_LABEL (label_widget))
+    g_signal_connect_object (label_widget, "notify::label", G_CALLBACK (+[] (GObject *, GParamSpec *, gpointer b) {
+      tool_button_take_label (GTK_TOOL_BUTTON (b));
+    }), button, (GConnectFlags) 0);
+  tool_button_take_label (button);
+}
+GtkWidget *gtk_tool_button_get_label_widget (GtkToolButton *button)
+{
+  return (GtkWidget *) g_object_get_data (G_OBJECT (button), "gtkqt-label-widget");
+}
+
+GtkToolItem *gtk_toolbar_get_nth_item (GtkToolbar *toolbar, gint n)
+{
+  return n < 0 ? nullptr : (GtkToolItem *) g_list_nth_data (GTK_WIDGET (toolbar)->priv->children, n);
+}
+
+/* the item the menu shows as selected (its QAction is the active one) */
+GtkWidget *gtk_menu_shell_get_selected_item (GtkMenuShell *shell)
+{
+  QAction *active = nullptr;
+  if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (shell))) active = m->activeAction ();
+  else if (auto *mb = gtkqt_q<QMenuBar> (GTK_WIDGET (shell))) active = mb->activeAction ();
+  if (!active) return nullptr;
+  for (GList *l = GTK_WIDGET (shell)->priv->children; l; l = l->next)
+    if (gtkqt_obj ((GtkWidget *) l->data) == active) return (GtkWidget *) l->data;
+  return nullptr;
+}
+
+void gtk_menu_shell_select_item (GtkMenuShell *shell, GtkWidget *menu_item)
+{
+  auto *a = qobject_cast<QAction *> (gtkqt_obj (menu_item));
+  if (!a) return;
+  if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (shell))) m->setActiveAction (a);
+  else if (auto *mb = gtkqt_q<QMenuBar> (GTK_WIDGET (shell))) mb->setActiveAction (a);
+  g_signal_emit_by_name (menu_item, "select");
+}
+
 void gtk_tool_item_set_visible_horizontal (GtkToolItem *item, gboolean visible)
 {
   g_object_set_data (G_OBJECT (item), "gtkqt-hide-horizontal", GINT_TO_POINTER (!visible));

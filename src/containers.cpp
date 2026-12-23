@@ -729,6 +729,7 @@ struct BoxData {
   int spacing = 0;
   bool homogeneous = false;
   int button_box_style = 0;
+  GtkWidget *center = nullptr;   /* gtk_box_set_center_widget */
 };
 
 static BoxData *box_data (GtkWidget *w)
@@ -818,6 +819,7 @@ static void box_rebuild (GtkWidget *box)
   QList<GtkWidget *> start, end;
   for (GList *li = box->priv->children; li; li = li->next) {
     auto *c = (GtkWidget *) li->data;
+    if (c == d->center) continue;
     if (c->priv->pack_type == GTK_PACK_END) end.prepend (c); else start.append (c);
   }
   /* a button box lays its buttons out by its style, at their natural
@@ -860,6 +862,16 @@ static void box_rebuild (GtkWidget *box)
     if (c->priv->pack_padding) l->addSpacing (c->priv->pack_padding);
   };
   for (GtkWidget *c : start) add (c);
+  if (d->center) {
+    /* GTK keeps the centre widget centred in the box: equal room either side */
+    if (QWidget *cw = gtkqt_qw (d->center)) {
+      l->addStretch (1);
+      l->addWidget (cw, 0, gtkqt_child_alignment (d->center, d->orientation, TRUE));
+      l->addStretch (1);
+    }
+    for (GtkWidget *c : end) add (c);
+    return;
+  }
   if (!any_expand) l->addStretch (1);
   for (GtkWidget *c : end) add (c);
   if (d->button_box_style == GTK_BUTTONBOX_END && !any_expand) {
@@ -893,6 +905,7 @@ static void box_unplace (GtkContainer *c, GtkWidget *child)
 
 static void box_remove (GtkContainer *c, GtkWidget *child)
 {
+  if (box_data (GTK_WIDGET (c))->center == child) box_data (GTK_WIDGET (c))->center = nullptr;
   gtkqt_container_release (c, child);
   if (!GTK_WIDGET (c)->priv->destroyed) box_rebuild (GTK_WIDGET (c));
 }
@@ -1011,6 +1024,21 @@ void gtk_box_reorder_child (GtkBox *box, GtkWidget *child, gint position)
   box_rebuild (GTK_WIDGET (box));
   gtkqt_sync_public_children (GTK_WIDGET (box));
 }
+
+void gtk_box_set_center_widget (GtkBox *box, GtkWidget *widget)
+{
+  BoxData *d = box_data (GTK_WIDGET (box));
+  if (d->center == widget) return;
+  if (d->center) gtk_container_remove (GTK_CONTAINER (box), d->center);
+  d->center = widget;
+  if (!widget) { box_rebuild (GTK_WIDGET (box)); return; }
+  widget->priv->pack_expand = FALSE;
+  widget->priv->pack_fill = TRUE;
+  widget->priv->pack_padding = 0;
+  widget->priv->pack_type = GTK_PACK_START;
+  gtkqt_container_adopt (GTK_CONTAINER (box), widget);
+}
+GtkWidget *gtk_box_get_center_widget (GtkBox *box) { return box_data (GTK_WIDGET (box))->center; }
 
 void gtk_box_set_homogeneous (GtkBox *box, gboolean homogeneous)
 {
@@ -1630,6 +1658,14 @@ GtkShadowType gtk_frame_get_shadow_type (GtkFrame *frame)
   return t ? (GtkShadowType) (t - 1) : GTK_SHADOW_ETCHED_IN;
 }
 
+void gtk_frame_get_label_align (GtkFrame *frame, gfloat *xalign, gfloat *yalign)
+{
+  auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame));
+  Qt::Alignment a = g ? g->alignment () : Qt::AlignLeft;
+  if (xalign) *xalign = a & Qt::AlignRight ? 1.0f : a & Qt::AlignHCenter ? 0.5f : 0.0f;
+  if (yalign) *yalign = 0.5f;
+}
+
 void gtk_frame_set_label_align (GtkFrame *frame, gfloat xalign, gfloat)
 {
   if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame)))
@@ -1758,6 +1794,16 @@ void gtk_paned_set_start_child (GtkPaned *paned, GtkWidget *child) { paned_set (
 void gtk_paned_set_end_child (GtkPaned *paned, GtkWidget *child) { paned_set (paned, child, 1, TRUE); }
 GtkWidget *gtk_paned_get_start_child (GtkPaned *paned) { return paned_child (paned, 0); }
 GtkWidget *gtk_paned_get_end_child (GtkPaned *paned) { return paned_child (paned, 1); }
+GtkWidget *gtk_paned_get_child1 (GtkPaned *paned) { return paned_child (paned, 0); }
+GtkWidget *gtk_paned_get_child2 (GtkPaned *paned) { return paned_child (paned, 1); }
+/* a wide handle: GTK 3's is a separator-width bar */
+void gtk_paned_set_wide_handle (GtkPaned *paned, gboolean wide)
+{
+  g_object_set_data (G_OBJECT (paned), "gtkqt-wide-handle", GINT_TO_POINTER (wide));
+  if (auto *sp = gtkqt_q<QSplitter> (GTK_WIDGET (paned)))
+    sp->setHandleWidth (wide ? qMax (6, sp->style ()->pixelMetric (QStyle::PM_SplitterWidth) * 2) : sp->style ()->pixelMetric (QStyle::PM_SplitterWidth));
+}
+gboolean gtk_paned_get_wide_handle (GtkPaned *paned) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (paned), "gtkqt-wide-handle")); }
 
 void gtk_paned_set_position (GtkPaned *paned, gint position)
 {
@@ -2142,6 +2188,61 @@ gint gtk_notebook_append_page (GtkNotebook *notebook, GtkWidget *child, GtkWidge
 { return gtk_notebook_insert_page (notebook, child, tab_label, -1); }
 gint gtk_notebook_prepend_page (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label)
 { return gtk_notebook_insert_page (notebook, child, tab_label, 0); }
+
+/* the page menu: the menu label's text, else the tab label's */
+void gtk_notebook_set_menu_label (GtkNotebook *notebook, GtkWidget *child, GtkWidget *menu_label)
+{
+  (void) notebook;
+  if (menu_label) g_object_ref_sink (menu_label);
+  g_object_set_data_full (G_OBJECT (child), "gtkqt-menu-label", menu_label, menu_label ? g_object_unref : nullptr);
+}
+GtkWidget *gtk_notebook_get_menu_label (GtkNotebook *, GtkWidget *child)
+{
+  return (GtkWidget *) g_object_get_data (G_OBJECT (child), "gtkqt-menu-label");
+}
+void gtk_notebook_set_menu_label_text (GtkNotebook *notebook, GtkWidget *child, const gchar *text)
+{
+  gtk_notebook_set_menu_label (notebook, child, gtk_label_new (text));
+}
+
+gint gtk_notebook_insert_page_menu (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label, gint position)
+{
+  if (menu_label) gtk_notebook_set_menu_label (notebook, child, menu_label);
+  return gtk_notebook_insert_page (notebook, child, tab_label, position);
+}
+gint gtk_notebook_append_page_menu (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label)
+{ return gtk_notebook_insert_page_menu (notebook, child, tab_label, menu_label, -1); }
+gint gtk_notebook_prepend_page_menu (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label)
+{ return gtk_notebook_insert_page_menu (notebook, child, tab_label, menu_label, 0); }
+
+/* a right click on the tabs lists the pages, as GTK's popup menu does */
+void gtk_notebook_popup_enable (GtkNotebook *notebook)
+{
+  auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook));
+  g_object_set_data (G_OBJECT (notebook), "gtkqt-popup", GINT_TO_POINTER (1));
+  if (!t || t->tabBar ()->property ("_gtkqt_popup").toBool ()) return;
+  t->tabBar ()->setProperty ("_gtkqt_popup", true);
+  t->tabBar ()->setContextMenuPolicy (Qt::CustomContextMenu);
+  GtkWidget *nw = GTK_WIDGET (notebook);
+  QObject::connect (t->tabBar (), &QWidget::customContextMenuRequested, t, [t, nw] (const QPoint &p) {
+    if (!g_object_get_data (G_OBJECT (nw), "gtkqt-popup")) return;
+    QMenu menu;
+    int n = gtk_notebook_get_n_pages (GTK_NOTEBOOK (nw));
+    for (int i = 0; i < n; i++) {
+      GtkWidget *page = gtk_notebook_get_nth_page (GTK_NOTEBOOK (nw), i);
+      if (!page || !page->priv->visible) continue;
+      QString text;
+      if (auto *ml = (GtkWidget *) g_object_get_data (G_OBJECT (page), "gtkqt-menu-label"); ml && GTK_IS_LABEL (ml))
+        text = gtkqt_str (gtk_label_get_text (GTK_LABEL (ml)));
+      else if (const char *tl = gtk_notebook_get_tab_label_text (GTK_NOTEBOOK (nw), page)) text = gtkqt_str (tl);
+      if (text.isEmpty ()) text = QStringLiteral ("Page %1").arg (i + 1);
+      QAction *a = menu.addAction (text.replace ('&', QStringLiteral ("&&")));
+      QObject::connect (a, &QAction::triggered, t, [nw, i] { gtk_notebook_set_current_page (GTK_NOTEBOOK (nw), i); });
+    }
+    menu.exec (t->tabBar ()->mapToGlobal (p));
+  });
+}
+void gtk_notebook_popup_disable (GtkNotebook *notebook) { g_object_set_data (G_OBJECT (notebook), "gtkqt-popup", nullptr); }
 
 void gtk_notebook_remove_page (GtkNotebook *notebook, gint page_num)
 {
@@ -2704,6 +2805,13 @@ static GtkWidget *scrolled_bar (GtkScrolledWindow *sw, bool vertical)
   GtkAdjustment *adj = vertical ? gtk_scrolled_window_get_vadjustment (sw) : gtk_scrolled_window_get_hadjustment (sw);
   return gtkqt_scrollbar_wrap (sb, adj, GTK_WIDGET (sw));
 }
+/* overlay scroll bars are the style's business (Qt styles that have them
+ * use transient bars); kept for the program */
+void gtk_scrolled_window_set_overlay_scrolling (GtkScrolledWindow *sw, gboolean overlay)
+{
+  g_object_set_data (G_OBJECT (sw), "gtkqt-no-overlay", GINT_TO_POINTER (!overlay));
+}
+gboolean gtk_scrolled_window_get_overlay_scrolling (GtkScrolledWindow *sw) { return !g_object_get_data (G_OBJECT (sw), "gtkqt-no-overlay"); }
 GtkWidget *gtk_scrolled_window_get_hscrollbar (GtkScrolledWindow *sw) { return scrolled_bar (sw, false); }
 GtkWidget *gtk_scrolled_window_get_vscrollbar (GtkScrolledWindow *sw) { return scrolled_bar (sw, true); }
 }
@@ -2716,12 +2824,21 @@ static QObject *expander_create (GtkWidget *w)
   auto *qw = new QWidget;
   auto *l = new QVBoxLayout (qw);
   l->setContentsMargins (0, 0, 0, 0);
-  auto *btn = new QToolButton (qw);
+  /* the header: the arrow button (with the label text), then a label
+   * widget when the program gives one */
+  auto *header = new QWidget (qw);
+  header->setObjectName (QStringLiteral ("gtkqt-expander-header"));
+  auto *hl = new QHBoxLayout (header);
+  hl->setContentsMargins (0, 0, 0, 0);
+  hl->setSpacing (2);
+  auto *btn = new QToolButton (header);
   btn->setToolButtonStyle (Qt::ToolButtonTextBesideIcon);
   btn->setArrowType (Qt::RightArrow);
   btn->setCheckable (true);
   btn->setAutoRaise (true);
-  l->addWidget (btn, 0, Qt::AlignLeft);
+  hl->addWidget (btn, 0);
+  hl->addStretch (1);
+  l->addWidget (header, 0);
   auto *content = new QWidget (qw);
   auto *cl = new QVBoxLayout (content);
   cl->setContentsMargins (12, 0, 0, 0);
@@ -2768,6 +2885,82 @@ gboolean gtk_expander_get_expanded (GtkExpander *e)
   auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e));
   return b && b->isChecked ();
 }
+GtkWidget *gtk_expander_new_with_mnemonic (const gchar *label)
+{
+  GtkWidget *w = (GtkWidget *) g_object_new (GTK_TYPE_EXPANDER, nullptr);
+  if (auto *b = gtkqt_inner<QToolButton> (w)) b->setText (gtkqt_mnemonic (label));
+  return w;
+}
+
+void gtk_expander_set_label (GtkExpander *e, const gchar *label)
+{
+  gtk_expander_set_label_widget (e, nullptr);
+  if (auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e))) b->setText (gtkqt_mnemonic (label));
+}
+
+const gchar *gtk_expander_get_label (GtkExpander *e)
+{
+  auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e));
+  return gtkqt_ret (GTK_WIDGET (e), b ? b->text ().remove (QLatin1Char ('&')) : QString ());
+}
+
+/* the label widget goes beside the arrow; it is the expander's child in
+ * GTK's sense (parent set), not the bin's child */
+void gtk_expander_set_label_widget (GtkExpander *e, GtkWidget *label_widget)
+{
+  GtkWidget *w = GTK_WIDGET (e);
+  auto *old = (GtkWidget *) g_object_get_data (G_OBJECT (e), "gtkqt-label-widget");
+  if (old == label_widget) return;
+  auto *b = gtkqt_inner<QToolButton> (w);
+  if (old) {
+    if (QWidget *oq = gtkqt_qw (old)) { oq->hide (); oq->setParent (nullptr); }
+    old->parent = nullptr;
+    g_object_set_data (G_OBJECT (e), "gtkqt-label-widget", nullptr);
+    g_object_unref (old);
+  }
+  if (!label_widget) return;
+  g_object_ref_sink (label_widget);
+  label_widget->parent = w;
+  g_object_set_data (G_OBJECT (e), "gtkqt-label-widget", label_widget);
+  if (b) b->setText (QString ());
+  if (QWidget *lq = gtkqt_qw (label_widget))
+    if (b && b->parentWidget ()) {
+      auto *hl = static_cast<QHBoxLayout *> (b->parentWidget ()->layout ());
+      hl->insertWidget (1, lq, g_object_get_data (G_OBJECT (e), "gtkqt-label-fill") ? 1 : 0);
+    }
+  gtkqt_sync_visible (label_widget);
+}
+
+GtkWidget *gtk_expander_get_label_widget (GtkExpander *e) { return (GtkWidget *) g_object_get_data (G_OBJECT (e), "gtkqt-label-widget"); }
+
+void gtk_expander_set_label_fill (GtkExpander *e, gboolean fill)
+{
+  g_object_set_data (G_OBJECT (e), "gtkqt-label-fill", GINT_TO_POINTER (fill));
+  auto *lw = gtk_expander_get_label_widget (e);
+  auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e));
+  if (lw && b && b->parentWidget ())
+    if (QWidget *lq = gtkqt_qw (lw)) static_cast<QHBoxLayout *> (b->parentWidget ()->layout ())->setStretchFactor (lq, fill ? 1 : 0);
+}
+gboolean gtk_expander_get_label_fill (GtkExpander *e) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (e), "gtkqt-label-fill")); }
+
+/* the toplevel grows and shrinks with the expander */
+void gtk_expander_set_resize_toplevel (GtkExpander *e, gboolean resize)
+{
+  g_object_set_data (G_OBJECT (e), "gtkqt-resize-toplevel", GINT_TO_POINTER (resize));
+  if (auto *b = gtkqt_inner<QToolButton> (GTK_WIDGET (e))) {
+    if (!resize) return;
+    if (b->property ("_gtkqt_resize_hooked").toBool ()) return;
+    b->setProperty ("_gtkqt_resize_hooked", true);
+    GtkWidget *w = GTK_WIDGET (e);
+    QObject::connect (b, &QToolButton::toggled, b, [w] {
+      if (!g_object_get_data (G_OBJECT (w), "gtkqt-resize-toplevel")) return;
+      if (QWidget *top = gtkqt_qw (gtk_widget_get_toplevel (w)); top && top->isWindow ())
+        QTimer::singleShot (0, top, [top] { top->adjustSize (); });
+    });
+  }
+}
+gboolean gtk_expander_get_resize_toplevel (GtkExpander *e) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (e), "gtkqt-resize-toplevel")); }
+
 void gtk_expander_set_child (GtkExpander *e, GtkWidget *child)
 {
   if (GtkWidget *old = GTK_BIN (e)->child) gtk_container_remove (GTK_CONTAINER (e), old);

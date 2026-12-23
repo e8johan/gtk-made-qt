@@ -412,6 +412,99 @@ void gtk_range_set_inverted (GtkRange *range, gboolean setting)
     sl->setInvertedAppearance (qobject_cast<QSlider *> (sl) && sl->orientation () == Qt::Vertical ? !setting : setting);
 }
 
+gboolean gtk_range_get_inverted (GtkRange *range)
+{
+  auto *sl = gtkqt_inner<QAbstractSlider> (GTK_WIDGET (range));
+  if (!sl) return FALSE;
+  bool inv = sl->invertedAppearance ();
+  return qobject_cast<QSlider *> (sl) && sl->orientation () == Qt::Vertical ? !inv : inv;
+}
+
+/* flippable: a horizontal range runs right to left in RTL locales */
+void gtk_range_set_flippable (GtkRange *range, gboolean flippable)
+{
+  g_object_set_data (G_OBJECT (range), "gtkqt-flippable", GINT_TO_POINTER (flippable));
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (range)))
+    qw->setLayoutDirection (flippable ? QGuiApplication::layoutDirection () : Qt::LeftToRight);
+}
+gboolean gtk_range_get_flippable (GtkRange *range) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-flippable")); }
+
+/* values the user sets are rounded to this many digits (GTK's "change-value") */
+void gtk_range_set_round_digits (GtkRange *range, gint round_digits)
+{
+  g_object_set_data (G_OBJECT (range), "gtkqt-round-digits", GINT_TO_POINTER (round_digits + 1));
+}
+gint gtk_range_get_round_digits (GtkRange *range) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-round-digits")) - 1; }
+
+/* the steppers are the style's: they follow the value's limits there */
+void gtk_range_set_lower_stepper_sensitivity (GtkRange *range, GtkSensitivityType s)
+{
+  g_object_set_data (G_OBJECT (range), "gtkqt-lower-stepper", GINT_TO_POINTER (s));
+}
+void gtk_range_set_upper_stepper_sensitivity (GtkRange *range, GtkSensitivityType s)
+{
+  g_object_set_data (G_OBJECT (range), "gtkqt-upper-stepper", GINT_TO_POINTER (s));
+}
+GtkSensitivityType gtk_range_get_lower_stepper_sensitivity (GtkRange *range)
+{
+  return (GtkSensitivityType) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-lower-stepper"));
+}
+GtkSensitivityType gtk_range_get_upper_stepper_sensitivity (GtkRange *range)
+{
+  return (GtkSensitivityType) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-upper-stepper"));
+}
+
+void gtk_range_set_slider_size_fixed (GtkRange *range, gboolean size_fixed)
+{
+  g_object_set_data (G_OBJECT (range), "gtkqt-slider-fixed", GINT_TO_POINTER (size_fixed));
+}
+gboolean gtk_range_get_slider_size_fixed (GtkRange *range) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-slider-fixed")); }
+
+static void slider_option (QAbstractSlider *sl, QStyleOptionSlider *opt)
+{
+  opt->initFrom (sl);
+  opt->orientation = sl->orientation ();
+  opt->minimum = sl->minimum ();
+  opt->maximum = sl->maximum ();
+  opt->sliderPosition = sl->sliderPosition ();
+  opt->sliderValue = sl->value ();
+  opt->singleStep = sl->singleStep ();
+  opt->pageStep = sl->pageStep ();
+  opt->upsideDown = sl->invertedAppearance () != (sl->orientation () == Qt::Horizontal && sl->layoutDirection () == Qt::RightToLeft);
+  if (auto *s = qobject_cast<QSlider *> (sl)) { opt->tickPosition = s->tickPosition (); opt->tickInterval = s->tickInterval (); }
+}
+
+/* the trough, in the range's coordinates */
+void gtk_range_get_range_rect (GtkRange *range, GdkRectangle *rect)
+{
+  auto *sl = gtkqt_inner<QAbstractSlider> (GTK_WIDGET (range));
+  QRect r;
+  if (sl) {
+    QStyleOptionSlider opt;
+    slider_option (sl, &opt);
+    QStyle::ComplexControl cc = qobject_cast<QScrollBar *> (sl) ? QStyle::CC_ScrollBar : QStyle::CC_Slider;
+    r = sl->style ()->subControlRect (cc, &opt, cc == QStyle::CC_ScrollBar ? QStyle::SC_ScrollBarGroove : QStyle::SC_SliderGroove, sl);
+    if (QWidget *qw = gtkqt_qw (GTK_WIDGET (range))) r.translate (sl->mapTo (qw, QPoint (0, 0)));
+  }
+  if (rect) *rect = { r.x (), r.y (), r.width (), r.height () };
+}
+
+/* where the slider starts and ends along the trough */
+void gtk_range_get_slider_range (GtkRange *range, gint *start, gint *end)
+{
+  auto *sl = gtkqt_inner<QAbstractSlider> (GTK_WIDGET (range));
+  QRect r;
+  if (sl) {
+    QStyleOptionSlider opt;
+    slider_option (sl, &opt);
+    QStyle::ComplexControl cc = qobject_cast<QScrollBar *> (sl) ? QStyle::CC_ScrollBar : QStyle::CC_Slider;
+    r = sl->style ()->subControlRect (cc, &opt, cc == QStyle::CC_ScrollBar ? QStyle::SC_ScrollBarSlider : QStyle::SC_SliderHandle, sl);
+  }
+  bool h = !sl || sl->orientation () == Qt::Horizontal;
+  if (start) *start = h ? r.left () : r.top ();
+  if (end) *end = h ? r.right () + 1 : r.bottom () + 1;
+}
+
 void gtk_range_set_update_policy (GtkRange *range, GtkUpdateType policy)
 {
   if (auto *sl = gtkqt_inner<QAbstractSlider> (GTK_WIDGET (range))) sl->setTracking (policy == GTK_UPDATE_CONTINUOUS);
@@ -648,6 +741,61 @@ void gtk_spin_button_set_value (GtkSpinButton *spin, gdouble value)
 void gtk_spin_button_set_numeric (GtkSpinButton *, gboolean) {}
 void gtk_spin_button_set_wrap (GtkSpinButton *spin, gboolean wrap) { if (auto *s = gtkqt_q<QDoubleSpinBox> (GTK_WIDGET (spin))) s->setWrapping (wrap); }
 void gtk_spin_button_set_update_policy (GtkSpinButton *, GtkSpinButtonUpdatePolicy) {}
+void gtk_spin_button_configure (GtkSpinButton *spin, GtkAdjustment *adjustment, gdouble climb_rate, guint digits)
+{
+  if (adjustment) gtk_spin_button_set_adjustment (spin, adjustment);
+  g_object_set_data_full (G_OBJECT (spin), "gtkqt-climb-rate", g_memdup2 (&climb_rate, sizeof climb_rate), g_free);
+  gtk_spin_button_set_digits (spin, digits);
+}
+
+guint gtk_spin_button_get_digits (GtkSpinButton *spin) { return range_data (GTK_WIDGET (spin))->digits; }
+
+void gtk_spin_button_get_increments (GtkSpinButton *spin, gdouble *step, gdouble *page)
+{
+  GtkAdjustment *a = range_data (GTK_WIDGET (spin))->adj;
+  if (step) *step = a ? a->step_increment : 0;
+  if (page) *page = a ? a->page_increment : 0;
+}
+
+void gtk_spin_button_get_range (GtkSpinButton *spin, gdouble *min, gdouble *max)
+{
+  GtkAdjustment *a = range_data (GTK_WIDGET (spin))->adj;
+  if (min) *min = a ? a->lower : 0;
+  if (max) *max = a ? a->upper : 0;
+}
+
+gboolean gtk_spin_button_get_wrap (GtkSpinButton *spin)
+{
+  auto *sb = gtkqt_inner<QAbstractSpinBox> (GTK_WIDGET (spin));
+  return sb && sb->wrapping ();
+}
+
+/* GTK's spin: steps and pages wrap around at the ends when wrapping */
+void gtk_spin_button_spin (GtkSpinButton *spin, GtkSpinType direction, gdouble increment)
+{
+  GtkAdjustment *a = range_data (GTK_WIDGET (spin))->adj;
+  if (!a) return;
+  gdouble v = gtk_spin_button_get_value (spin), nv = v;
+  bool wrap = gtk_spin_button_get_wrap (spin);
+  auto step = [&] (gdouble inc) {
+    nv = v + inc;
+    if (wrap) {
+      if (inc > 0 && v >= a->upper) nv = a->lower;
+      else if (inc < 0 && v <= a->lower) nv = a->upper;
+    }
+  };
+  switch (direction) {
+  case GTK_SPIN_STEP_FORWARD: step (increment != 0 ? increment : a->step_increment); break;
+  case GTK_SPIN_STEP_BACKWARD: step (-(increment != 0 ? increment : a->step_increment)); break;
+  case GTK_SPIN_PAGE_FORWARD: step (increment != 0 ? increment : a->page_increment); break;
+  case GTK_SPIN_PAGE_BACKWARD: step (-(increment != 0 ? increment : a->page_increment)); break;
+  case GTK_SPIN_HOME: nv = a->lower; break;
+  case GTK_SPIN_END: nv = a->upper; break;
+  case GTK_SPIN_USER_DEFINED: step (increment); break;
+  }
+  gtk_adjustment_set_value (a, CLAMP (nv, a->lower, a->upper));
+}
+
 void gtk_spin_button_update (GtkSpinButton *spin) { if (auto *s = gtkqt_q<QDoubleSpinBox> (GTK_WIDGET (spin))) s->interpretText (); }
 
 } /* extern "C" */
@@ -655,9 +803,26 @@ void gtk_spin_button_update (GtkSpinButton *spin) { if (auto *s = gtkqt_q<QDoubl
 /* ======================================================================
  * GtkProgressBar / GtkLevelBar
  * ====================================================================== */
+class GtkQtProgressBar : public QProgressBar {
+public:
+  Qt::TextElideMode elide = Qt::ElideNone;
+  QString text () const override
+  {
+    QString t = QProgressBar::text ();
+    if (elide == Qt::ElideNone) return t;
+    return fontMetrics ().elidedText (t, elide, qMax (0, (orientation () == Qt::Horizontal ? width () : height ()) - 8));
+  }
+  QSize minimumSizeHint () const override
+  {
+    QSize s = QProgressBar::minimumSizeHint ();
+    if (elide != Qt::ElideNone) s.setWidth (qMin (s.width (), fontMetrics ().horizontalAdvance (QStringLiteral ("...")) + 8));
+    return s;
+  }
+};
+
 static QObject *progress_create (GtkWidget *)
 {
-  auto *p = new QProgressBar;
+  auto *p = new GtkQtProgressBar;
   p->setRange (0, 10000);
   p->setValue (0);
   p->setTextVisible (false);
@@ -719,6 +884,23 @@ void gtk_progress_bar_set_text (GtkProgressBar *pbar, const gchar *text)
 void gtk_progress_bar_set_show_text (GtkProgressBar *pbar, gboolean show_text)
 {
   if (auto *p = gtkqt_q<QProgressBar> (GTK_WIDGET (pbar))) p->setTextVisible (show_text);
+}
+
+/* the text is cut to fit as Pango would: Qt draws it, so the format
+ * string is elided to the bar's width when it is laid out */
+void gtk_progress_bar_set_ellipsize (GtkProgressBar *pbar, PangoEllipsizeMode mode)
+{
+  g_object_set_data (G_OBJECT (pbar), "gtkqt-ellipsize", GINT_TO_POINTER (mode));
+  if (auto *p = dynamic_cast<GtkQtProgressBar *> (gtkqt_q<QProgressBar> (GTK_WIDGET (pbar)))) {
+    p->elide = mode == PANGO_ELLIPSIZE_START ? Qt::ElideLeft : mode == PANGO_ELLIPSIZE_MIDDLE ? Qt::ElideMiddle
+               : mode == PANGO_ELLIPSIZE_END ? Qt::ElideRight : Qt::ElideNone;
+    p->updateGeometry ();
+    p->update ();
+  }
+}
+PangoEllipsizeMode gtk_progress_bar_get_ellipsize (GtkProgressBar *pbar)
+{
+  return (PangoEllipsizeMode) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (pbar), "gtkqt-ellipsize"));
 }
 
 void gtk_progress_bar_set_inverted (GtkProgressBar *pbar, gboolean inverted)

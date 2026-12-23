@@ -39,6 +39,9 @@ void       gtk_dialog_response (GtkDialog *dialog, gint response_id);
 gint       gtk_dialog_run (GtkDialog *dialog);
 GtkWidget *gtk_dialog_get_content_area (GtkDialog *dialog);
 GtkWidget *gtk_dialog_get_action_area (GtkDialog *dialog);
+void       gtk_dialog_set_alternative_button_order (GtkDialog *dialog, gint first_response_id, ...);
+void       gtk_dialog_set_alternative_button_order_from_array (GtkDialog *dialog, gint n_params, gint *new_order);
+GtkWidget *gtk_dialog_get_header_bar (GtkDialog *dialog);
 void       gtk_dialog_set_has_separator (GtkDialog *dialog, gboolean setting);
 
 GMountOperation *gtk_mount_operation_new (GtkWindow *parent);

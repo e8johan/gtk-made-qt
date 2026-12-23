@@ -196,6 +196,34 @@ GtkWidget *gtk_dialog_get_content_area (GtkDialog *dialog) { return dialog->vbox
 GtkWidget *gtk_dialog_get_action_area (GtkDialog *dialog) { return dialog->action_area; }
 void gtk_dialog_set_has_separator (GtkDialog *, gboolean) {}
 
+/* GTK reorders the buttons only when gtk-alternative-button-order is set
+ * (Windows-style order); that setting is FALSE here, as on GNOME */
+void gtk_dialog_set_alternative_button_order_from_array (GtkDialog *dialog, gint n_params, gint *new_order)
+{
+  gboolean alt = FALSE;
+  g_object_get (gtk_settings_get_default (), "gtk-alternative-button-order", &alt, nullptr);
+  if (!alt || !dialog->action_area) return;
+  for (gint i = 0; i < n_params; i++)
+    if (GtkWidget *b = gtk_dialog_get_widget_for_response (dialog, new_order[i]))
+      gtk_box_reorder_child (GTK_BOX (dialog->action_area), b, i);
+}
+
+void gtk_dialog_set_alternative_button_order (GtkDialog *dialog, gint first_response_id, ...)
+{
+  QList<gint> order;
+  va_list ap;
+  va_start (ap, first_response_id);
+  for (gint id = first_response_id; id != -1; id = va_arg (ap, gint)) order << id;
+  va_end (ap);
+  gtk_dialog_set_alternative_button_order_from_array (dialog, order.size (), order.data ());
+}
+
+/* dialogs here have no header bar (use-header-bar is FALSE) */
+GtkWidget *gtk_dialog_get_header_bar (GtkDialog *dialog)
+{
+  return (GtkWidget *) g_object_get_data (G_OBJECT (dialog), "gtkqt-header-bar");
+}
+
 } /* extern "C" */
 
 /* ======================================================================
