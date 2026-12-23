@@ -1145,15 +1145,25 @@ void gdk_input_remove (gint tag) { g_source_remove ((guint) tag); }
  * Cursors
  * ====================================================================== */
 } /* extern "C" */
-struct GtkQtCursor : _GdkCursor { QCursor cursor; QImage image; };
-static QCursor cursor_of (GdkCursor *cursor) { return static_cast<GtkQtCursor *> (cursor)->cursor; }
+struct GtkQtCursor { QCursor cursor; QImage image; };
+static GtkQtCursor *qcur (GdkCursor *c) { return static_cast<GtkQtCursor *> (c->gtkqt_priv); }
+static QCursor cursor_of (GdkCursor *cursor) { return qcur (cursor)->cursor; }
+typedef struct { GObjectClass parent_class; } GdkCursorClass;
+G_DEFINE_TYPE (GdkCursor, gdk_cursor, G_TYPE_OBJECT)
+static void gdk_cursor_init (GdkCursor *c) { c->gtkqt_priv = new GtkQtCursor; c->ref_count = 1; }
+static void gdk_cursor_class_init (GdkCursorClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = [] (GObject *o) {
+    delete qcur (GDK_CURSOR (o));
+    G_OBJECT_CLASS (gdk_cursor_parent_class)->finalize (o);
+  };
+}
 static GdkCursor *cursor_new (GdkCursorType type, const QCursor &qc, const QImage &image = QImage ())
 {
-  auto *c = new GtkQtCursor;
+  auto *c = (GdkCursor *) g_object_new (GDK_TYPE_CURSOR, nullptr);
   c->type = type;
-  c->ref_count = 1;
-  c->cursor = qc;
-  c->image = image;
+  qcur (c)->cursor = qc;
+  qcur (c)->image = image;
   return c;
 }
 extern "C" {
@@ -1251,17 +1261,14 @@ GdkCursor *gdk_cursor_new_from_name (GdkDisplay *, const gchar *name)
 }
 GdkPixbuf *gdk_cursor_get_image (GdkCursor *cursor)
 {
-  auto *c = static_cast<GtkQtCursor *> (cursor);
+  auto *c = qcur (cursor);
   if (!c || c->image.isNull ()) return nullptr;
   return gtkqt_pixbuf_from_image (c->image);
 }
 GdkCursorType gdk_cursor_get_cursor_type (GdkCursor *cursor) { return cursor ? cursor->type : GDK_LEFT_PTR; }
 GdkDisplay *gdk_cursor_get_display (GdkCursor *) { return gdk_display_get_default (); }
-GdkCursor *gdk_cursor_ref (GdkCursor *cursor) { if (cursor) cursor->ref_count++; return cursor; }
-void gdk_cursor_unref (GdkCursor *cursor)
-{
-  if (cursor && --cursor->ref_count == 0) delete static_cast<GtkQtCursor *> (cursor);
-}
+GdkCursor *gdk_cursor_ref (GdkCursor *cursor) { if (cursor) g_object_ref (cursor); return cursor; }
+void gdk_cursor_unref (GdkCursor *cursor) { if (cursor) g_object_unref (cursor); }
 void gdk_cursor_destroy (GdkCursor *cursor) { gdk_cursor_unref (cursor); }
 void gdk_window_set_cursor (GdkWindow *window, GdkCursor *cursor)
 {

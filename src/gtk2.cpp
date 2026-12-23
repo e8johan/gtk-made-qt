@@ -5440,6 +5440,22 @@ void gtk_render_background (GtkStyleContext *c, cairo_t *cr, gdouble x, gdouble 
   cairo_fill (cr);
   cairo_restore (cr);
 }
+/* an arrow pointing at angle (0 up, clockwise, in radians), size wide,
+ * in the context's colour, as the symbolic pan icons GTK's themes use */
+void gtk_render_arrow (GtkStyleContext *c, cairo_t *cr, gdouble angle, gdouble x, gdouble y, gdouble size)
+{
+  cairo_save (cr);
+  ctx_source (c, cr, false);
+  cairo_translate (cr, x + size / 2, y + size / 2);
+  cairo_rotate (cr, angle);
+  double h = size / 4;
+  cairo_move_to (cr, -size / 2 + h / 2, h);
+  cairo_line_to (cr, 0, -h);
+  cairo_line_to (cr, size / 2 - h / 2, h);
+  cairo_close_path (cr);
+  cairo_fill (cr);
+  cairo_restore (cr);
+}
 /* GTK's themes draw frames only where CSS gives a border: the Qt
  * widgets draw their own, so nothing here */
 void gtk_render_frame (GtkStyleContext *, cairo_t *, gdouble, gdouble, gdouble, gdouble) {}

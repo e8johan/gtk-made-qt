@@ -259,6 +259,7 @@ void       gtk_entry_set_position (GtkEntry *entry, gint position);
 void       gtk_spin_button_set_shadow_type (GtkSpinButton *spin_button, GtkShadowType shadow_type);
 void       gtk_spin_button_set_snap_to_ticks (GtkSpinButton *spin_button, gboolean snap_to_ticks);
 gfloat     gtk_spin_button_get_value_as_float (GtkSpinButton *spin_button);
+typedef enum { GTK_RESIZE_PARENT, GTK_RESIZE_QUEUE, GTK_RESIZE_IMMEDIATE } GtkResizeMode;
 void       gtk_container_set_resize_mode (GtkContainer *container, gint resize_mode);
 void       gtk_container_set_focus_vadjustment (GtkContainer *container, GtkAdjustment *adjustment);
 void       gtk_container_set_focus_hadjustment (GtkContainer *container, GtkAdjustment *adjustment);
@@ -407,7 +408,12 @@ typedef enum {
   GDK_BLANK_CURSOR = -2, GDK_CURSOR_IS_PIXMAP = -1
 } GdkCursorType;
 /* public part (GTK 2's GdkCursor); our Qt data follows it */
-struct _GdkCursor { GdkCursorType type; guint ref_count; };
+/* a GObject since GTK 3 (programs g_object_unref it); type stays readable */
+struct _GdkCursor { GObject parent_instance; GdkCursorType type; guint ref_count; gpointer gtkqt_priv; };
+GType gdk_cursor_get_type (void) G_GNUC_CONST;
+#define GDK_TYPE_CURSOR   (gdk_cursor_get_type ())
+#define GDK_CURSOR(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_CURSOR, GdkCursor))
+#define GDK_IS_CURSOR(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_CURSOR))
 GdkCursor *gdk_cursor_new (GdkCursorType cursor_type);
 GdkCursor *gdk_cursor_new_from_pixmap (GdkPixmap *source, GdkPixmap *mask, const GdkColor *fg, const GdkColor *bg, gint x, gint y);
 void       gdk_cursor_destroy (GdkCursor *cursor);

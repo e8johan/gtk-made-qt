@@ -40,6 +40,7 @@ typedef struct _GtkPaperSize GtkPaperSize;
 #define GTK_PRINT_SETTINGS(o)     ((GtkPrintSettings *) (o))
 #define GTK_TYPE_PAGE_SETUP       (gtk_page_setup_get_type ())
 #define GTK_PAGE_SETUP(o)         ((GtkPageSetup *) (o))
+#define GTK_IS_PAGE_SETUP(o)      (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_PAGE_SETUP))
 #define GTK_PRINT_OPERATION_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_PRINT_OPERATION, GtkPrintOperationClass))
 #define GTK_PRINT_OPERATION_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_PRINT_OPERATION, GtkPrintOperationClass))
 /* public so programs can subclass it (GTK 3's layout) */

@@ -203,6 +203,9 @@ void gtk_application_set_menubar (GtkApplication *app, GMenuModel *menubar)
 }
 
 GMenuModel *gtk_application_get_menubar (GtkApplication *app) { return app_data (app)->menubar; }
+/* GTK prefers one only under a shell that shows it (GNOME 3.x); Qt has no
+ * such place, so the menu stays in the window */
+gboolean gtk_application_prefers_app_menu (GtkApplication *) { return FALSE; }
 void gtk_application_set_app_menu (GtkApplication *app, GMenuModel *app_menu)
 {
   /* There is no app menu on Qt platforms; show it as a menubar if none is set. */

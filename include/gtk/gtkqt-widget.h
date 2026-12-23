@@ -433,6 +433,7 @@ void       gtk_style_context_add_class (GtkStyleContext *context, const gchar *c
 void       gtk_style_context_remove_class (GtkStyleContext *context, const gchar *class_name);
 gboolean   gtk_style_context_has_class (GtkStyleContext *context, const gchar *class_name);
 void       gtk_style_context_add_provider (GtkStyleContext *context, gpointer provider, guint priority);
+void       gtk_render_arrow (GtkStyleContext *context, cairo_t *cr, gdouble angle, gdouble x, gdouble y, gdouble size);
 void       gtk_style_context_add_provider_for_screen (GdkScreen *screen, gpointer provider, guint priority);
 void       gtk_style_context_add_provider_for_display (GdkDisplay *display, gpointer provider, guint priority);
 GType      gtk_css_provider_get_type (void) G_GNUC_CONST;
@@ -489,7 +490,10 @@ void       gtk_render_line (GtkStyleContext *context, cairo_t *cr, gdouble x0, g
 void       gtk_render_icon (GtkStyleContext *context, cairo_t *cr, GdkPixbuf *pixbuf, gdouble x, gdouble y);
 void       gtk_render_icon_surface (GtkStyleContext *context, cairo_t *cr, cairo_surface_t *surface, gdouble x, gdouble y);
 void       gtk_css_provider_load_from_resource (GtkCssProvider *provider, const char *resource_path);
-#define GTK_STYLE_PROVIDER(o) ((gpointer) (o))
+typedef struct _GtkStyleProvider GtkStyleProvider;   /* a GtkCssProvider here */
+#define GTK_STYLE_PROVIDER(o) ((GtkStyleProvider *) (o))
+#define GTK_CSS_PROVIDER(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_CSS_PROVIDER, GtkCssProvider))
+#define GTK_IS_CSS_PROVIDER(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_CSS_PROVIDER))
 #define GTK_STYLE_PROVIDER_PRIORITY_FALLBACK     1
 #define GTK_STYLE_PROVIDER_PRIORITY_THEME      200
 #define GTK_STYLE_PROVIDER_PRIORITY_SETTINGS   400
