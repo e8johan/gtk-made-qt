@@ -13,6 +13,7 @@
 #include "gtkqt-private.h"
 #include <gobject/gvaluecollector.h>
 
+#include <QPainter>
 #include <QtWidgets>
 #include <QEventLoop>
 #include <QKeySequence>
@@ -1131,9 +1132,11 @@ static void gtk_widget_dispose (GObject *o)
   GtkWidgetPrivate *p = w->priv;
   if (!p->in_destruction) {
     p->in_destruction = true;
-    g_signal_emit (w, widget_signals[SIG_DESTROY], 0);   /* containers destroy their children here */
+    /* as GTK: out of the parent first (its "remove" handlers still see the
+     * widget whole), then "destroy", where containers destroy their children */
     if (w->parent && GTK_IS_CONTAINER (w->parent))
       gtk_container_remove (GTK_CONTAINER (w->parent), w);
+    g_signal_emit (w, widget_signals[SIG_DESTROY], 0);
     gtkqt_controllers_release (w);
     for (GActionGroup *g : p->action_groups) g_object_unref (g);
     p->action_groups.clear ();
@@ -1569,6 +1572,38 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 
   GdkEvent ev = {};
   switch (e->type ()) {
+  case QEvent::Paint:
+    /* GTK emits "draw" on every widget: Qt paints the widget, then the
+     * program's handlers draw over it (and learn it is on screen) */
+    if (watched == w->priv->obj.data () && !qw->property ("_gtkqt_draws").toBool ()
+        && !qobject_cast<QAbstractScrollArea *> (qw)
+        && g_signal_has_handler_pending (w, widget_signals[SIG_DRAW], 0, FALSE)) {
+      qw->removeEventFilter (this);
+      QCoreApplication::sendEvent (qw, e);
+      qw->installEventFilter (this);
+      if (w->priv->destroyed) return true;
+      qreal dpr = qw->devicePixelRatioF ();
+      QImage img (qw->size () * dpr, QImage::Format_ARGB32_Premultiplied);
+      if (img.isNull ()) return true;
+      img.setDevicePixelRatio (dpr);
+      img.fill (Qt::transparent);
+      cairo_surface_t *s = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
+                                                                img.bytesPerLine ());
+      cairo_surface_set_device_scale (s, dpr, dpr);
+      cairo_t *cr = cairo_create (s);
+      for (const QRect &r : static_cast<QPaintEvent *> (e)->region ()) cairo_rectangle (cr, r.x (), r.y (), r.width (), r.height ());
+      cairo_clip (cr);
+      gtkqt_cairo_set_window (cr, w->window);
+      gboolean handled = FALSE;
+      g_signal_emit (w, widget_signals[SIG_DRAW], 0, cr, &handled);
+      cairo_destroy (cr);
+      cairo_surface_flush (s);
+      cairo_surface_destroy (s);
+      QPainter p (qw);
+      p.drawImage (0, 0, img);
+      return true;
+    }
+    return false;
   case QEvent::ToolTip:
     return gtkqt_tooltip_event (w, qw, static_cast<QHelpEvent *> (e));
   case QEvent::ContextMenu:

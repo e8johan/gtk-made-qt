@@ -49,6 +49,7 @@ public:
   cairo_surface_t *surface = nullptr;
   bool blit_only = false, flush_pending = false, painting = false;
 
+  GtkQtDrawingWidget () { setProperty ("_gtkqt_draws", true); }   /* emits "draw" itself */
   ~GtkQtDrawingWidget () override { if (surface) cairo_surface_destroy (surface); }
 
   /* does the program draw on this widget? (otherwise a window with children

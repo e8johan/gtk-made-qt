@@ -50,6 +50,8 @@ static QWidget *find_widget (const QString &specIn)
   }
   auto matches = [&spec] (QWidget *w, QWidget *top) {
     if (w->objectName () == spec) return true;
+    /* a widget by its GTK type ("GimpCanvas"): the one whose own Qt widget this is */
+    if (GtkWidget *g = gtkqt_from_qobject (w)) if (gtkqt_qw (g) == w && spec == G_OBJECT_TYPE_NAME (g)) return true;
     if (spec == "textview") return qobject_cast<QTextEdit *> (w) != nullptr;
     if (spec == "entry") return qobject_cast<QLineEdit *> (w) != nullptr;
     if (spec == "treeview") return qobject_cast<QAbstractItemView *> (w) != nullptr;

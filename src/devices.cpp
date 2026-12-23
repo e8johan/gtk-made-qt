@@ -37,7 +37,14 @@ static void device_finalize (GObject *o)
   delete static_cast<DeviceExtra *> (g_object_get_data (o, "gtkqt-device"));
   G_OBJECT_CLASS (gdk_device_parent_class)->finalize (o);
 }
-static void gdk_device_class_init (GdkDeviceClass *klass) { G_OBJECT_CLASS (klass)->finalize = device_finalize; }
+static void gdk_device_class_init (GdkDeviceClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = device_finalize;
+  /* GTK 3: the device's axes changed; a tablet device's current tool changed */
+  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("tool-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1,
+                G_TYPE_OBJECT);
+}
 
 static DeviceExtra *extra (GdkDevice *d) { return static_cast<DeviceExtra *> (g_object_get_data (G_OBJECT (d), "gtkqt-device")); }
 
@@ -383,6 +390,7 @@ static GdkDeviceTool *device_tool (GdkDevice *d)
             : d->source == GDK_SOURCE_CURSOR ? GDK_DEVICE_TOOL_TYPE_MOUSE : GDK_DEVICE_TOOL_TYPE_PEN;
     t->serial = qHash (extra (d)->key);
     g_object_set_data_full (G_OBJECT (d), "gtkqt-tool", t, g_object_unref);
+    g_signal_emit_by_name (d, "tool-changed", t);   /* the device's tool is known from now on */
   }
   return t;
 }

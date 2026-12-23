@@ -2890,6 +2890,15 @@ static void gtk_entry_completion_class_init (GtkEntryCompletionClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("popup-completion", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->popup_completion = g_value_get_boolean (v); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->popup_completion); });
+  gtkqt_prop (klass, g_param_spec_boolean ("inline-selection", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->inline_selection = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->inline_selection); });
+  gtkqt_prop (klass, g_param_spec_boolean ("popup-set-width", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->popup_set_width = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->popup_set_width); });
+  gtkqt_prop (klass, g_param_spec_boolean ("popup-single-match", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->popup_single_match = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->popup_single_match); });
 }
 
 extern "C" {
