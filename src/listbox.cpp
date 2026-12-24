@@ -164,7 +164,16 @@ static void row_place (GtkContainer *c, GtkWidget *child)
   if (!q || !cw) return;
   cw->setParent (q);
   q->layout ()->addWidget (cw);
+  gtkqt_row_child_align (GTK_WIDGET (c), child);
   if (child->priv->visible) cw->show ();
+}
+
+/* a row's child keeps its halign / valign inside the row, as in GTK
+ * (GIMP centres its colour area in the toolbox's flow box) */
+void gtkqt_row_child_align (GtkWidget *row, GtkWidget *child)
+{
+  QWidget *q = gtkqt_qw (row), *cw = gtkqt_qw (child);
+  if (q && cw && q->layout ()) q->layout ()->setAlignment (cw, gtkqt_child_alignment (child, Qt::Horizontal, TRUE));
 }
 
 /* the row's colours follow its selection */

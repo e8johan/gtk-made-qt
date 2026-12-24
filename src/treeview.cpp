@@ -1828,6 +1828,25 @@ class GtkQtTreeView : public QTreeView {
 public:
   GtkWidget *gw;
   explicit GtkQtTreeView (GtkWidget *w) : gw (w) { setStyle (focus_visible_style ()); }
+  /* gtk_tree_view_focus_to_cursor: focus with no cursor puts it on the
+   * first row (Qt does that much) and, unless the selection is multiple
+   * or none, selects it (GIMP's preferences show their first page so) */
+  void focusInEvent (QFocusEvent *e) override
+  {
+    bool had_cursor = currentIndex ().isValid ();
+    QTreeView::focusInEvent (e);
+    if (had_cursor || !gw || gw->priv->destroyed || !selectionModel ()) return;
+    QModelIndex i = currentIndex ();
+    if (!i.isValid ()) {
+      i = model () ? model ()->index (0, 0, rootIndex ()) : QModelIndex ();
+      if (!i.isValid ()) return;
+      selectionModel ()->setCurrentIndex (i, QItemSelectionModel::NoUpdate);
+    }
+    GtkSelectionMode mode = gtk_tree_selection_get_mode (gtk_tree_view_get_selection (GTK_TREE_VIEW (gw)));
+    if (mode == GTK_SELECTION_MULTIPLE || mode == GTK_SELECTION_NONE || selectionModel ()->hasSelection ()) return;
+    GtkQtEmitGuard guard;
+    selectionModel ()->select (i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+  }
   void keyPressEvent (QKeyEvent *e) override
   {
     /* moving the cursor with the keyboard shows it, as in GTK */

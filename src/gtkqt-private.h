@@ -176,6 +176,7 @@ void gtkqt_toplevel_register (GtkWidget *window);
 void gtkqt_layout_insert_widget (QBoxLayout *layout, int index, GtkWidget *child, Qt::Orientation orientation,
                                  gboolean expand, gboolean fill);
 Qt::Alignment gtkqt_child_alignment (GtkWidget *child, Qt::Orientation box_orientation, gboolean fill);
+void gtkqt_row_child_align (GtkWidget *row, GtkWidget *child);   /* list box rows, flow box children */
 int  gtkqt_child_stretch (GtkWidget *child, Qt::Orientation orientation, gboolean expand);
 void gtkqt_box_relayout (GtkWidget *box);         /* recompute stretches after hexpand changes */
 void gtkqt_bin_place_simple (GtkContainer *container, GtkWidget *child);

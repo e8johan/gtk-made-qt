@@ -310,3 +310,22 @@ Things that cost time once; check here before debugging something similar.
 - GTK 3 changed some GDK signatures from GdkRegion to cairo_region_t
   (gdk_window_invalidate_region, shape_combine_region): the real symbol is
   GTK 3's, older generations reach theirs through gtkqt-compat.h.
+- QSplitter goes back to its remembered sizes whenever a child's size
+  hints change. When a child's minimum depends on what the program shows
+  (GIMP's statusbar text follows the canvas size), the panes, the canvas
+  and the program's tick callback chase each other at 100% CPU. GtkPaned
+  keeps a position a minimum forced on it: remember the forced sizes.
+- Labels re-set to the same text must not relayout: programs do it on
+  every frame.
+- GtkDialog turns a delete event into a DELETE_EVENT response with a
+  signal handler connected in its init, not in its class delete_event:
+  subclasses (GimpDialog) override delete_event to return TRUE and still
+  get the response. Escape emits the dialog's "close" action signal,
+  which subclasses override too.
+- GTK_POLICY_NEVER on a scrolled window means "ask for the whole child in
+  that direction" (GIMP's preference pages widen the dialog); a Qt scroll
+  area with its bar off just clips. A GtkScrolledWindow never takes focus.
+- A GtkTreeView that gets focus with no cursor selects its first row
+  (unless the selection is multiple or none): programs show their first
+  page from that "changed" (GIMP's preferences).
+- QObject::findChild<T> on a class without Q_OBJECT matches any child.

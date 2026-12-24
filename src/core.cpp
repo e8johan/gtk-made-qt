@@ -2374,12 +2374,16 @@ void gtk_widget_set_halign (GtkWidget *widget, GtkAlign align)
 {
   widget->priv->halign = align;
   if (widget->parent) gtkqt_box_relayout (widget->parent);
+  if (widget->parent && (GTK_IS_LIST_BOX_ROW (widget->parent) || GTK_IS_FLOW_BOX_CHILD (widget->parent)))
+    gtkqt_row_child_align (widget->parent, widget);
 }
 GtkAlign gtk_widget_get_halign (GtkWidget *widget) { return widget->priv->halign; }
 void gtk_widget_set_valign (GtkWidget *widget, GtkAlign align)
 {
   widget->priv->valign = align;
   if (widget->parent) gtkqt_box_relayout (widget->parent);
+  if (widget->parent && (GTK_IS_LIST_BOX_ROW (widget->parent) || GTK_IS_FLOW_BOX_CHILD (widget->parent)))
+    gtkqt_row_child_align (widget->parent, widget);
 }
 GtkAlign gtk_widget_get_valign (GtkWidget *widget) { return widget->priv->valign; }
 

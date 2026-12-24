@@ -3384,6 +3384,14 @@ void gtk_main_do_event (GdkEvent *event)
 {
   GtkWidget *w = gtk_get_event_widget (event);
   if (!w) return;
+  if (event->type == GDK_DELETE) {
+    /* as GTK: a window nobody keeps is destroyed */
+    GtkWidget *top = gtk_widget_get_toplevel (w);
+    g_object_ref (top);
+    if (!gtk_widget_event (top, event)) gtk_widget_destroy (top);
+    g_object_unref (top);
+    return;
+  }
   if (event->type != GDK_KEY_PRESS && event->type != GDK_KEY_RELEASE) { gtk_widget_event (w, event); return; }
   QWidget *top = gtkqt_qw (gtk_widget_get_toplevel (w));
   if (!top) return;

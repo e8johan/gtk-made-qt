@@ -52,10 +52,22 @@ static WindowData *window_data (GtkWindow *w)
   return d;
 }
 
-/* QDialog with GTK semantics for Escape (it should behave like closing). */
+/* QDialog with GTK semantics for Escape: GtkDialog's "close" key binding
+ * (subclasses override it: GimpDialog sends itself a delete event) */
 class GtkQtDialogWidget : public QDialog {
 public:
-  void reject () override { close (); }
+  void reject () override
+  {
+    GtkWidget *w = gtkqt_from_qobject (this);
+    if (w && GTK_IS_DIALOG (w) && !w->priv->destroyed) {
+      GtkQtEmitGuard guard;
+      g_object_ref (w);
+      g_signal_emit_by_name (w, "close");
+      g_object_unref (w);
+    } else {
+      close ();
+    }
+  }
 };
 
 static QObject *window_create (GtkWidget *w)
@@ -2650,7 +2662,41 @@ void gtk_stack_switcher_set_stack (GtkStackSwitcher *switcher, GtkStack *stack)
  * GtkScrolledWindow
  * ====================================================================== */
 struct ScrollData { Qt::ScrollBarPolicy h = Qt::ScrollBarAsNeeded, v = Qt::ScrollBarAsNeeded; bool frame = true;
+                    bool h_never = false, v_never = false;   /* GTK_POLICY_NEVER (not EXTERNAL) */
                     GtkCornerType placement = GTK_CORNER_TOP_LEFT; };
+
+/* The area around a child that does not scroll itself. With
+ * GTK_POLICY_NEVER in a direction, GTK's scrolled window asks for its
+ * child's whole size in that direction (GIMP's preference pages are
+ * never scrolled sideways and widen the dialog); and it leaves room for
+ * the other scroll bar unless that one is never shown. */
+class GtkQtScrollArea : public QScrollArea {
+public:
+  bool h_never = false, v_never = false;
+  explicit GtkQtScrollArea (QWidget *parent) : QScrollArea (parent)
+  {
+    setFocusPolicy (Qt::NoFocus);   /* a GtkScrolledWindow never takes focus; its child may */
+    setWidgetResizable (true);
+  }
+  QSize grown (QSize s) const
+  {
+    QWidget *c = widget ();
+    if (!c || (!h_never && !v_never)) return s;
+    QSize cm = c->minimumSizeHint ().expandedTo (c->minimumSize ()).expandedTo (QSize (0, 0));
+    int f = 2 * frameWidth ();
+    int sb = style ()->pixelMetric (QStyle::PM_ScrollBarExtent, nullptr, this);
+    if (h_never) s.setWidth (qMax (s.width (), cm.width () + f + (verticalScrollBarPolicy () != Qt::ScrollBarAlwaysOff ? sb : 0)));
+    if (v_never) s.setHeight (qMax (s.height (), cm.height () + f + (horizontalScrollBarPolicy () != Qt::ScrollBarAlwaysOff ? sb : 0)));
+    return s;
+  }
+  QSize minimumSizeHint () const override { return grown (QScrollArea::minimumSizeHint ()); }
+  QSize sizeHint () const override { return grown (QScrollArea::sizeHint ()); }
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    if (o == widget () && e->type () == QEvent::LayoutRequest && (h_never || v_never)) updateGeometry ();
+    return QScrollArea::eventFilter (o, e);
+  }
+};
 
 static ScrollData *scroll_data (GtkWidget *w)
 {
@@ -2676,12 +2722,81 @@ static QAbstractScrollArea *scrolled_area (GtkWidget *sw)
   return qw ? qw->findChild<QAbstractScrollArea *> (QString (), Qt::FindDirectChildrenOnly) : nullptr;
 }
 
+/* A tree or list view that never scrolls sideways is as wide as its
+ * columns (GIMP's preference categories) */
+namespace {
+class ItemViewWidth : public QObject {
+public:
+  QAbstractItemView *view;
+  bool pending = false;
+  explicit ItemViewWidth (QAbstractItemView *v) : QObject (v), view (v) { v->installEventFilter (this); }
+  void schedule ()
+  {
+    if (pending) return;
+    pending = true;
+    QTimer::singleShot (0, this, [this] { pending = false; apply (); });
+  }
+  void apply ()
+  {
+    int w = 0;
+    if (auto *tv = qobject_cast<QTreeView *> (view)) {
+      for (int i = 0; tv->model () && i < tv->model ()->columnCount (tv->rootIndex ()); i++)
+        if (!tv->isColumnHidden (i)) w += qMax (static_cast<QAbstractItemView *> (tv)->sizeHintForColumn (i), tv->header ()->isHidden () ? 0 : tv->header ()->sectionSizeHint (i));
+    } else {
+      w = view->sizeHintForColumn (0);
+    }
+    if (w <= 0) return;
+    w += 2 * view->frameWidth ();
+    if (view->verticalScrollBarPolicy () != Qt::ScrollBarAlwaysOff)
+      w += view->style ()->pixelMetric (QStyle::PM_ScrollBarExtent, nullptr, view);
+    if (view->minimumWidth () != w) view->setMinimumWidth (w);
+  }
+  bool eventFilter (QObject *, QEvent *e) override
+  {
+    if (e->type () == QEvent::Show || e->type () == QEvent::LayoutRequest || e->type () == QEvent::FontChange) schedule ();
+    return false;
+  }
+};
+}
+
+static void scrolled_item_view_never (QAbstractItemView *iv, bool never)
+{
+  /* (no Q_OBJECT, so findChild can't tell it apart: kept in a property) */
+  auto *iw = static_cast<ItemViewWidth *> (iv->property ("_gtkqt_never_width").value<QObject *> ());
+  if (!never) {
+    if (iw) { iv->setProperty ("_gtkqt_never_width", QVariant ()); delete iw; iv->setMinimumWidth (0); }
+    return;
+  }
+  if (!iw) {
+    iw = new ItemViewWidth (iv);
+    iv->setProperty ("_gtkqt_never_width", QVariant::fromValue<QObject *> (iw));
+    auto again = [iw] { iw->schedule (); };
+    if (auto *tv = qobject_cast<QTreeView *> (iv)) {
+      QObject::connect (tv, &QTreeView::expanded, iw, again);
+      QObject::connect (tv, &QTreeView::collapsed, iw, again);
+    }
+    if (iv->model ()) {
+      QObject::connect (iv->model (), &QAbstractItemModel::rowsInserted, iw, again);
+      QObject::connect (iv->model (), &QAbstractItemModel::dataChanged, iw, again);
+      QObject::connect (iv->model (), &QAbstractItemModel::modelReset, iw, again);
+    }
+  }
+  iw->schedule ();
+}
+
 static void scrolled_apply (GtkWidget *sw)
 {
   ScrollData *d = scroll_data (sw);
   if (QAbstractScrollArea *a = scrolled_area (sw)) {
     a->setHorizontalScrollBarPolicy (d->h);
     a->setVerticalScrollBarPolicy (d->v);
+    if (auto *ga = dynamic_cast<GtkQtScrollArea *> (a)) {
+      ga->h_never = d->h_never;
+      ga->v_never = d->v_never;
+      ga->updateGeometry ();
+    } else if (auto *iv = qobject_cast<QAbstractItemView *> (a)) {
+      scrolled_item_view_never (iv, d->h_never);
+    }
     a->setFrameShape (d->frame ? QFrame::StyledPanel : QFrame::NoFrame);
     /* content in a right corner puts the vertical scroll bar on the left:
        the area is laid out right to left, its contents and the horizontal
@@ -2722,8 +2837,7 @@ static void scrolled_place (GtkContainer *c, GtkWidget *child)
     ph->setProperty ("gtkqt-placeholder", false);
     ph->setWidget (cw);
   } else {
-    auto *area = new QScrollArea (qw);
-    area->setWidgetResizable (true);
+    auto *area = new GtkQtScrollArea (qw);
     area->setWidget (cw);
     qw->layout ()->addWidget (area);
   }
@@ -2808,6 +2922,8 @@ void gtk_scrolled_window_set_policy (GtkScrolledWindow *sw, GtkPolicyType h, Gtk
   ScrollData *d = scroll_data (GTK_WIDGET (sw));
   d->h = conv (h);
   d->v = conv (v);
+  d->h_never = h == GTK_POLICY_NEVER;
+  d->v_never = v == GTK_POLICY_NEVER;
   scrolled_apply (GTK_WIDGET (sw));
 }
 
@@ -2861,8 +2977,7 @@ static GtkWidget *scrolled_bar (GtkScrolledWindow *sw, bool vertical)
   if (!a) {
     QWidget *qw = gtkqt_qw (GTK_WIDGET (sw));
     if (!qw) return nullptr;
-    auto *ph = new QScrollArea (qw);
-    ph->setWidgetResizable (true);
+    auto *ph = new GtkQtScrollArea (qw);
     ph->setProperty ("gtkqt-placeholder", true);
     qw->layout ()->addWidget (ph);
     scrolled_apply (GTK_WIDGET (sw));

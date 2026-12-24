@@ -21,8 +21,10 @@ G_DEFINE_TYPE (GtkDialog, gtk_dialog, GTK_TYPE_WINDOW)
 /* GTK layout: the content vbox fills the window; the action area is packed
  * at its end. GTK 2 code reaches both through the public fields. They exist
  * from instance init on, as in GTK: subclasses pack into them in theirs. */
+static gboolean dialog_delete_event_handler (GtkWidget *w, GdkEvent *, gpointer);
 static void gtk_dialog_init (GtkDialog *d)
 {
+  g_signal_connect (d, "delete-event", G_CALLBACK (dialog_delete_event_handler), nullptr);
   d->vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
   g_object_ref_sink (d->vbox);
   d->action_area = gtk_button_box_new (GTK_ORIENTATION_HORIZONTAL);
@@ -53,7 +55,10 @@ static void dialog_dispose (GObject *o)
   G_OBJECT_CLASS (gtk_dialog_parent_class)->dispose (o);
 }
 
-static gboolean dialog_delete_event (GtkWidget *w, GdkEventAny *)
+/* GTK turns a delete event into a DELETE_EVENT response with a handler,
+ * not the class method: it runs before subclasses' delete_event, which
+ * may return TRUE to keep the dialog (GimpDialog does) */
+static gboolean dialog_delete_event_handler (GtkWidget *w, GdkEvent *, gpointer)
 {
   gtk_dialog_response (GTK_DIALOG (w), GTK_RESPONSE_DELETE_EVENT);
   return FALSE;   /* destroy by default, like GTK */
@@ -63,7 +68,6 @@ static void gtk_dialog_class_init (GtkDialogClass *klass)
 {
   G_OBJECT_CLASS (klass)->constructed = dialog_constructed;
   G_OBJECT_CLASS (klass)->dispose = dialog_dispose;
-  GTK_WIDGET_CLASS (klass)->delete_event = dialog_delete_event;
   g_signal_new ("response", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkDialogClass, response),
                 nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
   g_signal_new ("close", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION),
