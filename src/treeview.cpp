@@ -818,6 +818,7 @@ GtkStateFlags gtk_cell_renderer_get_state (GtkCellRenderer *c, GtkWidget *w, Gtk
 struct Cell {
   GtkCellRenderer *renderer;
   bool expand = true;
+  bool end = false;   /* packed at the end: laid out from the right */
   QList<QPair<QByteArray, int>> attrs;
   GtkTreeCellDataFunc func = nullptr;
   gpointer func_data = nullptr;
@@ -1310,12 +1311,13 @@ static void cells_add_attributes (QList<Cell> &cells, GtkCellRenderer *cell, va_
   }
 }
 
-static void cells_pack (QList<Cell> &cells, GtkCellRenderer *cell, bool expand = true)
+static void cells_pack (QList<Cell> &cells, GtkCellRenderer *cell, bool expand = true, bool end = false)
 {
   g_object_ref_sink (cell);
   Cell c;
   c.renderer = cell;
   c.expand = expand;
+  c.end = end;
   cells << c;
 }
 
@@ -1336,7 +1338,7 @@ GtkTreeViewColumn *gtk_tree_view_column_new_with_attributes (const gchar *title,
 }
 
 void gtk_tree_view_column_pack_start (GtkTreeViewColumn *c, GtkCellRenderer *cell, gboolean expand) { cells_pack (cd (c)->cells, cell, expand); column_changed (c); }
-void gtk_tree_view_column_pack_end (GtkTreeViewColumn *c, GtkCellRenderer *cell, gboolean expand) { cells_pack (cd (c)->cells, cell, expand); column_changed (c); }
+void gtk_tree_view_column_pack_end (GtkTreeViewColumn *c, GtkCellRenderer *cell, gboolean expand) { cells_pack (cd (c)->cells, cell, expand, true); column_changed (c); }
 
 void gtk_tree_view_column_add_attribute (GtkTreeViewColumn *c, GtkCellRenderer *cell, const gchar *attribute, gint column)
 {
@@ -1592,19 +1594,36 @@ public:
       total += nt;
       if (c.expand) expanders++;
     }
-    int extra = qMax (0, r.width () - total), x = r.x ();
+    /* start cells from the left, end cells from the right (the first
+     * packed at the end is rightmost), as GtkCellAreaBox does */
+    int extra = qMax (0, r.width () - total), x = r.x (), xr = r.right () + 1;
+    int last = -1;
+    for (int k = 0; k < cells->size (); k++) if ((*cells)[k].renderer->visible) last = k;
+    QVector<int> wds (cells->size ());
     for (int k = 0; k < cells->size (); k++) {
       const Cell &c = (*cells)[k];
       if (!c.renderer->visible) continue;
       int wd = nat[k];
-      if (expanders ? c.expand : k == cells->size () - 1) {
+      if (expanders ? c.expand : k == last) {
         int share = expanders ? extra / expanders : extra;
         wd += share;
         extra -= share;
         if (expanders) expanders--;
       }
-      out[k] = QRect (x, r.y (), qMin (wd, r.right () + 1 - x), r.height ());
-      x += wd;
+      wds[k] = wd;
+    }
+    for (int k = 0; k < cells->size (); k++) {
+      const Cell &c = (*cells)[k];
+      if (!c.renderer->visible || c.end) continue;
+      out[k] = QRect (x, r.y (), qMax (0, qMin (wds[k], r.right () + 1 - x)), r.height ());
+      x += wds[k];
+    }
+    for (int k = 0; k < cells->size (); k++) {
+      const Cell &c = (*cells)[k];
+      if (!c.renderer->visible || !c.end) continue;
+      int wd = qMax (0, qMin (wds[k], xr - x));
+      xr -= wd;
+      out[k] = QRect (xr, r.y (), wd, r.height ());
     }
     return out;
   }
@@ -2530,6 +2549,49 @@ bool gtkqt_combo_ellipsizes (GtkWidget *combo)
   return false;
 }
 
+/* a combo box with cells packed at the end (GIMP's "Mode ... Normal":
+ * a label at the start, the value right-aligned at the end) draws its
+ * current row with the cells laid out as GtkCellAreaBox does; false when
+ * Qt's own face (icon and text) will do */
+bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled)
+{
+  if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
+  bool any_end = false;
+  for (const Cell &c : *layout_cells (GTK_CELL_LAYOUT (combo))) any_end |= c.end;
+  if (!any_end) return false;
+  auto *qc = gtkqt_q<QComboBox> (combo);
+  auto *a = qc ? dynamic_cast<GtkQtItemModel *> (qc->model ()) : nullptr;
+  if (!a || qc->currentIndex () < 0 || r.isEmpty ()) return false;
+  QModelIndex i = a->index (qc->currentIndex (), qc->modelColumn (), qc->rootModelIndex ());
+  QList<Cell> *cells = i.isValid () ? a->prepared (i) : nullptr;
+  if (!cells) return false;
+  QVector<QRect> areas = GtkQtCellDelegate::layout_cells (cells, combo, QRect (0, 0, r.width (), r.height ()));
+  guint flags = enabled ? 0 : GTK_CELL_RENDERER_INSENSITIVE;
+  qreal dpr = qc->devicePixelRatioF ();
+  QImage img (QSize (qCeil (r.width () * dpr), qCeil (r.height () * dpr)), QImage::Format_ARGB32_Premultiplied);
+  img.setDevicePixelRatio (dpr);
+  img.fill (Qt::transparent);
+  cairo_surface_t *surf = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
+                                                               img.bytesPerLine ());
+  cairo_surface_set_device_scale (surf, dpr, dpr);
+  cairo_t *cr = cairo_create (surf);
+  for (int k = 0; k < cells->size (); k++) {
+    GtkCellRenderer *c = (*cells)[k].renderer;
+    if (!c->visible || areas[k].isEmpty ()) continue;
+    GdkRectangle area = { areas[k].x (), areas[k].y (), areas[k].width (), areas[k].height () };
+    cairo_save (cr);
+    cairo_rectangle (cr, area.x, area.y, area.width, area.height);
+    cairo_clip (cr);
+    gtk_cell_renderer_render (c, cr, combo, &area, &area, (GtkCellRendererState) flags);
+    cairo_restore (cr);
+  }
+  cairo_destroy (cr);
+  cairo_surface_flush (surf);
+  cairo_surface_destroy (surf);
+  p->drawImage (r.topLeft (), img);
+  return true;
+}
+
 static void combo_refresh (GtkComboBox *combo)
 {
   auto *c = gtkqt_q<QComboBox> (GTK_WIDGET (combo));
@@ -2543,14 +2605,15 @@ static void combo_refresh (GtkComboBox *combo)
 
 extern "C" {
 
-void gtk_cell_layout_pack_start (GtkCellLayout *l, GtkCellRenderer *cell, gboolean)
+static void cell_layout_pack (GtkCellLayout *l, GtkCellRenderer *cell, gboolean expand, bool end)
 {
-  cells_pack (*layout_cells (l), cell);
+  cells_pack (*layout_cells (l), cell, expand, end);
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
   else if (GTK_IS_ICON_VIEW (l)) icon_cells_changed (GTK_ICON_VIEW (l));
 }
 
-void gtk_cell_layout_pack_end (GtkCellLayout *l, GtkCellRenderer *cell, gboolean expand) { gtk_cell_layout_pack_start (l, cell, expand); }
+void gtk_cell_layout_pack_start (GtkCellLayout *l, GtkCellRenderer *cell, gboolean expand) { cell_layout_pack (l, cell, expand, false); }
+void gtk_cell_layout_pack_end (GtkCellLayout *l, GtkCellRenderer *cell, gboolean expand) { cell_layout_pack (l, cell, expand, true); }
 
 void gtk_cell_layout_add_attribute (GtkCellLayout *l, GtkCellRenderer *cell, const gchar *attribute, gint column)
 {

@@ -712,10 +712,24 @@ public:
       if (g.right () > right) { g.setRight (right); le->setGeometry (g); }
     }
   }
+  /* GTK 3: the wider of the range's ends as "%.*f" (at least 30px), the
+   * entry's padding and border (theme, else 8px and 1px a side), then the
+   * buttons */
   QSize sizeHint () const override
   {
     QSize h = QDoubleSpinBox::sizeHint ();
-    if (down) h.rwidth () += 2 * button_width ();
+    if (!down) return h;
+    QFontMetrics fm (lineEdit () ? lineEdit ()->font () : font ());
+    int text = 30;
+    for (double v : { maximum (), minimum () }) {
+      QString s = QString::number (qBound (-1e7, v, 1e7), 'f', decimals ());
+      if (s.startsWith ('-') && s.mid (1).count (QRegularExpression ("[1-9]")) == 0) s.remove (0, 1);
+      text = qMax (text, fm.horizontalAdvance (s));
+    }
+    GtkQtCssBox box = gw && gw->priv && !gw->priv->destroyed ? entry_cache.get (gw, {}) : GtkQtCssBox ();
+    int pad = box.set ? box.padding[1] + box.padding[3] : 16;
+    int border = box.set ? box.border[1] + box.border[3] : 2;
+    h.setWidth (text + pad + border + 2 * button_width ());
     return h;
   }
   /* GTK's minimum is the natural width: room for the range's widest value */
@@ -738,6 +752,7 @@ public:
     }
     return r;
   }
+  mutable GtkQtCssBoxCache entry_cache;
   mutable GtkQtCssBoxCache box_cache;
   bool has (int which) const
   {

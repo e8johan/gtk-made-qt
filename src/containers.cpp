@@ -1917,7 +1917,7 @@ static const char notebook_tab_mime[] = "application/x-gtkqt-notebook-tab";
 class GtkQtTabBar : public QTabBar {
 public:
   GtkWidget *nb;
-  explicit GtkQtTabBar (GtkWidget *n) : nb (n) { setExpanding (true); setAcceptDrops (true); }
+  explicit GtkQtTabBar (GtkWidget *n) : nb (n) { setExpanding (false); setAcceptDrops (true); }
   /* GTK's detachable tabs: a tab pulled off the bar becomes a drag; it
    * goes to a notebook of the same group, or "create-window" */
   QPoint press_pos;
@@ -2053,12 +2053,38 @@ public:
     return s;
   }
   void resizeEvent (QResizeEvent *e) override { QTabBar::resizeEvent (e); stretch_buttons (); }
+  /* Qt sizes a tab's widget once, when it is set: a tab label whose size
+   * changed later (GIMP's image preview, square until the image is set)
+   * is measured again when it asks for a new layout */
+  bool event (QEvent *e) override
+  {
+    if (e->type () == QEvent::LayoutRequest) {
+      bool changed = false;
+      for (int i = 0; i < count (); i++)
+        for (ButtonPosition side : { LeftSide, RightSide })
+          if (QWidget *b = tabButton (i, side)) {
+            QSize want = b->sizeHint ();
+            bool fills = side == LeftSide && tabText (i).isEmpty () && (last_fill || css_box ());
+            if (b->height () != want.height () || (!fills && b->width () != want.width ())) {
+              b->resize (fills ? b->width () : want.width (), want.height ());
+              changed = true;
+            }
+          }
+      if (changed) {
+        for (int i = 0; i < count (); i++) setTabText (i, tabText (i));   /* Qt lays the tabs out again */
+        updateGeometry ();
+        stretch_buttons ();
+      }
+    }
+    return QTabBar::event (e);
+  }
   /* tab labels shown or set to expand after the page was added: lay out again */
   void paintEvent (QPaintEvent *e) override
   {
     bool f = fill ();
     if (f != last_fill) {
       last_fill = f;
+      setExpanding (f);   /* GTK spreads only tabs set to expand */
       QPointer<QWidget> tw = parentWidget ();
       QTimer::singleShot (0, tw, [tw] {
         if (!tw) return;
@@ -2428,7 +2454,7 @@ void gtk_notebook_set_show_tabs (GtkNotebook *notebook, gboolean show_tabs)
 void gtk_notebook_set_show_border (GtkNotebook *notebook, gboolean show_border)
 {
   notebook->show_border = show_border;
-  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) { t->setDocumentMode (!show_border); t->tabBar ()->setExpanding (true); }   /* document mode turns it off */
+  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) { t->setDocumentMode (!show_border); auto *tb = dynamic_cast<GtkQtTabBar *> (t->tabBar ()); t->tabBar ()->setExpanding (tb && tb->last_fill); }   /* document mode resets it */
 }
 
 void gtk_notebook_set_scrollable (GtkNotebook *notebook, gboolean scrollable)

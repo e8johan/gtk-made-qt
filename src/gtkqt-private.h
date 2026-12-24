@@ -322,6 +322,8 @@ bool gtkqt_css_subnode_box (GtkWidget *widget, const QList<QByteArray> &subnodes
 int gtkqt_css_generation (void);
 extern int gtkqt_icon_style;   /* CSS -gtk-icon-style on *: 0 requested, 1 regular, 2 symbolic */
 bool gtkqt_combo_ellipsizes (GtkWidget *combo);   /* its text cell ellipsizes */
+class QPainter;
+bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled);   /* draws cells packed at the end */
 void gtkqt_emit_style_updated (GtkWidget *widget);   /* GTK 3 "style-updated" */
 void gtkqt_style_updated_all (void);   /* soon, to every widget with a style */
 bool gtkqt_css_style_property (GtkWidget *widget, GParamSpec *pspec, GValue *value);   /* -Type-name: from CSS */

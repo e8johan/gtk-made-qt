@@ -1058,6 +1058,21 @@ bool gtkqt_class_size (GtkWidget *w, QSize qt_hint, QSize qt_min, QSize *hint, Q
   base_size_widget = outer; base_hint = oh; base_min = om;
   if (hint) *hint = QSize (nw, nh);
   if (min) *min = QSize (mw, mh);
+  /* GTK caches a widget's request until gtk_widget_queue_resize, so
+   * programs ask for it and queue a resize only when it differs from
+   * what they now compute (GimpView, after its image is set). We always
+   * answer fresh, so notice the change ourselves and lay out again */
+  static GQuark last_q = g_quark_from_static_string ("gtkqt-class-size");
+  auto *last = static_cast<QRect *> (g_object_get_qdata (G_OBJECT (w), last_q));
+  QRect now (mw, mh, nw, nh);
+  if (!last) g_object_set_qdata_full (G_OBJECT (w), last_q, new QRect (now), [] (gpointer p) { delete static_cast<QRect *> (p); });
+  else if (*last != now) {
+    *last = now;
+    if (QWidget *qw = gtkqt_qw (w)) {
+      QPointer<QWidget> guard (qw);
+      QTimer::singleShot (0, qw, [guard] { if (guard) guard->updateGeometry (); });
+    }
+  }
   return true;
 }
 

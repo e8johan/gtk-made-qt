@@ -363,4 +363,16 @@ Things that cost time once; check here before debugging something similar.
   node selector matches internal nodes of any widget.
 - An ellipsizing text cell lets a GtkComboBox shrink to "…" (GIMP's
   paint options fit their dock only so).
+- GTK answers gtk_widget_get_preferred_size from a cache until
+  gtk_widget_queue_resize. Programs compare it with what they now want and
+  queue a resize only if it differs (GimpView once its image is set); we
+  answer fresh, so a change in a program class's size has to trigger the
+  relayout itself.
+- QTabBar sizes a tab's widget once, when it is set; it must be measured
+  again when the widget asks for a new layout. QTabBar's "expanding"
+  stretches a lone tab across the bar; GTK only spreads tabs whose page
+  has tab-expand.
+- A GtkComboBox draws its current row with the cells laid out as
+  GtkCellAreaBox does: cells packed at the end come from the right
+  (GIMP's "Mode ... Normal" with the value right-aligned).
 

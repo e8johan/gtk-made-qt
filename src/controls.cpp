@@ -2231,6 +2231,20 @@ public:
     return QSize (qMin (h.width (), m.width ()), h.height ());
   }
 protected:
+  void paintEvent (QPaintEvent *e) override
+  {
+    if (isEditable () || !gw || !gw->priv || gw->priv->destroyed) { QComboBox::paintEvent (e); return; }
+    QStyleOptionComboBox opt;
+    initStyleOption (&opt);
+    QRect field = style ()->subControlRect (QStyle::CC_ComboBox, &opt, QStyle::SC_ComboBoxEditField, this);
+    QPainter p (this);
+    QStyleOptionComboBox bare = opt;
+    bare.currentText.clear ();
+    bare.currentIcon = QIcon ();
+    style ()->drawComplexControl (QStyle::CC_ComboBox, &bare, &p, this);
+    if (!gtkqt_combo_paint_cells (gw, &p, field, isEnabled ()))
+      style ()->drawControl (QStyle::CE_ComboBoxLabel, &opt, &p, this);
+  }
   void initStyleOption (QStyleOptionComboBox *opt) const override
   {
     QComboBox::initStyleOption (opt);
