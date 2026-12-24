@@ -84,8 +84,12 @@ struct Selector {
   bool text_outer = false;           /* the bare textview node: its background is not the text's */
 };
 struct CssRule { Selector sel; StyleProps props; int order; };
+/* box declarations (padding, border, margin, min sizes): only internal
+ * nodes ask for them (gtkqt_css_subnode_box), widgets keep Qt's metrics */
+struct BoxRule { Selector sel; QList<QPair<QByteArray, QByteArray>> decls; int order; };
 struct CssData {
   QList<CssRule> rules;
+  QList<BoxRule> boxes;
   QHash<QByteArray, GdkRGBA> colors;   /* @define-color */
   QByteArray source;                   /* gtk_css_provider_to_string */
 };
@@ -822,6 +826,22 @@ bool parse_selector (QByteArray text, Selector &out)
   return true;
 }
 
+/* a selector for internal nodes: kept whole ("notebook header tabs tab"),
+ * and only for the plain state */
+bool parse_box_selector (const QByteArray &text, Selector &out)
+{
+  QByteArray t = text.trimmed ();
+  if (t.isEmpty () || t.contains ('+') || t.contains ('~')) return false;
+  Selector tmp;
+  /* parse_selector strips text/selection subnodes; boxes don't want those */
+  if (t.endsWith (" text") || t.endsWith (" selection")) return false;
+  if (!parse_selector (t, tmp)) return false;
+  if (tmp.state != GTK_STATE_NORMAL) return false;
+  for (const Compound &c : tmp.parts) if (c.bad) return false;
+  out = tmp;
+  return true;
+}
+
 /* font-size: 12pt, 16px, 1.2em, 120%, larger, small ... */
 void css_font_size (const QByteArray &v, PangoFontDescription *d)
 {
@@ -1051,7 +1071,16 @@ void css_parse (CssData &d, const QByteArray &input, const QString &dir, int dep
         }
       }
     }
+    QList<QPair<QByteArray, QByteArray>> box_decls;
+    for (const auto &dl : decls)
+      if (dl.first.startsWith ("padding") || dl.first.startsWith ("margin") || dl.first.startsWith ("border")
+          || dl.first == "min-width" || dl.first == "min-height")
+        box_decls << dl;
     for (const QByteArray &one : split_args (selectors)) {
+      if (!box_decls.isEmpty ()) {
+        BoxRule b;
+        if (parse_box_selector (one, b.sel)) { b.decls = box_decls; b.order = css_order++; d.boxes << b; }
+      }
       CssRule r;
       if (!parse_selector (one, r.sel)) continue;
       PangoFontDescription *font = pango_font_description_new ();
@@ -1312,8 +1341,105 @@ void gtkqt_rc_program_reset (GtkWidget *widget)
   style_tree (widget, false);
 }
 
+static int css_generation = 0;
+int gtkqt_css_generation (void) { return css_generation; }
+
+/* lengths: "1px", "2", "0.5em" (em by the application font) */
+static int css_px (const QByteArray &v)
+{
+  QByteArray t = v.trimmed ().toLower ();
+  double em = QFontInfo (QApplication::font ()).pixelSize ();
+  if (t.endsWith ("px")) return qRound (t.chopped (2).toDouble ());
+  if (t.endsWith ("em")) return qRound (t.chopped (2).toDouble () * em);
+  if (t.endsWith ("pt")) return qRound (t.chopped (2).toDouble () * 96.0 / 72.0);
+  bool ok = false;
+  double d = t.toDouble (&ok);
+  return ok ? qRound (d) : -1;
+}
+
+/* "a", "a b", "a b c", "a b c d" -> top right bottom left */
+static void css_sides (const QByteArray &v, int out[4])
+{
+  QList<QByteArray> w = v.simplified ().split (' ');
+  QList<int> n;
+  for (const QByteArray &x : w) { int p = css_px (x); if (p >= 0) n << p; }
+  if (n.isEmpty ()) return;
+  int t = n[0], r = n.value (1, t), b = n.value (2, t), l = n.value (3, r);
+  out[0] = t; out[1] = r; out[2] = b; out[3] = l;
+}
+
+bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, GtkQtCssBox *out)
+{
+  *out = GtkQtCssBox ();
+  if (!w || subnodes.isEmpty ()) return false;
+  struct Hit { guint prio; int spec, order; const BoxRule *r; };
+  QList<Hit> hits;
+  auto collect = [&] (const QList<ProviderRef> &list) {
+    for (const ProviderRef &p : list) {
+      CssData *d = static_cast<CssData *> (g_object_get_data (G_OBJECT (p.provider), "gtkqt-css"));
+      if (!d) continue;
+      for (const BoxRule &r : d->boxes) {
+        const QList<Compound> &parts = r.sel.parts;
+        int n = subnodes.size ();
+        if (parts.size () <= n) continue;
+        bool ok = true;
+        for (int k = 0; k < n && ok; k++) {
+          const Compound &c = parts[parts.size () - n + k];
+          ok = c.element == subnodes[k] && c.id.isEmpty () && c.classes.isEmpty ();
+        }
+        if (!ok) continue;
+        Selector head = r.sel;
+        head.parts = parts.mid (0, parts.size () - n);
+        head.combinators = r.sel.combinators.mid (0, head.parts.size () - 1);
+        if (selector_matches (head, w)) hits << Hit { p.priority, r.sel.specificity, r.order, &r };
+      }
+    }
+  };
+  collect (global_providers ());
+  if (QList<ProviderRef> *own = widget_providers (w)) collect (*own);
+  if (hits.isEmpty ()) return false;
+  std::sort (hits.begin (), hits.end (), [] (const Hit &a, const Hit &b) {
+    if (a.prio != b.prio) return a.prio < b.prio;
+    if (a.spec != b.spec) return a.spec < b.spec;
+    return a.order < b.order;
+  });
+  static const char *side[4] = { "top", "right", "bottom", "left" };
+  for (const Hit &h : hits)
+    for (const auto &dl : h.r->decls) {
+      const QByteArray &k = dl.first, &v = dl.second;
+      if (k == "padding") css_sides (v, out->padding);
+      else if (k == "margin") css_sides (v, out->margin);
+      else if (k == "border-width") css_sides (v, out->border);
+      else if (k == "border" || k == "border-style") {
+        if (v.trimmed () == "none" || v.trimmed () == "0") { for (int &x : out->border) x = 0; continue; }
+        if (k == "border-style") continue;
+        for (const QByteArray &x : v.simplified ().split (' '))
+          if (int p = css_px (x); p >= 0 && !x.isEmpty () && (isdigit ((unsigned char) x[0]) || x[0] == '.')) { for (int &y : out->border) y = p; break; }
+      } else if (k == "min-width") out->min_width = css_px (v);
+      else if (k == "min-height") out->min_height = css_px (v);
+      else
+        for (int i = 0; i < 4; i++) {
+          if (k == QByteArray ("padding-") + side[i]) out->padding[i] = css_px (v);
+          else if (k == QByteArray ("margin-") + side[i]) out->margin[i] = css_px (v);
+          else if (k == QByteArray ("border-") + side[i] + "-width") out->border[i] = css_px (v);
+          else if (k == QByteArray ("border-") + side[i]) {
+            for (const QByteArray &x : v.simplified ().split (' '))
+              if (!x.isEmpty () && (isdigit ((unsigned char) x[0]) || x[0] == '.')) { out->border[i] = css_px (x); break; }
+          }
+        }
+    }
+  for (int i = 0; i < 4; i++) {
+    out->padding[i] = qMax (0, out->padding[i]);
+    out->margin[i] = qMax (0, out->margin[i]);
+    out->border[i] = qMax (0, out->border[i]);
+  }
+  out->set = true;
+  return true;
+}
+
 void gtkqt_rc_restyle_all (void)
 {
+  css_generation++;
   if (!QCoreApplication::instance ()) return;
   if (!any_rules () && !widget_providers_exist && applied ().isEmpty ()) return;
   const auto all = QApplication::allWidgets ();

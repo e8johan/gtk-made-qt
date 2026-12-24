@@ -299,6 +299,16 @@ void       gtkqt_rc_restyle_all (void);
 void       gtkqt_rc_program_reset (GtkWidget *widget);              /* after modify_*(NULL) */
 bool       gtkqt_widget_path_match (GtkWidget *widget, int path_type, const char *pattern);   /* GtkPathType */
 QList<GtkBindingSet *> gtkqt_css_binding_sets (GtkWidget *widget);  /* -gtk-key-bindings */
+/* the CSS box of an internal node below a widget, e.g. {"header", "tabs",
+ * "tab"} under a notebook: sides are top, right, bottom, left; false when
+ * no rule sets any of it. The generation changes when providers do. */
+struct GtkQtCssBox {
+  int padding[4] = { 0, 0, 0, 0 }, border[4] = { 0, 0, 0, 0 }, margin[4] = { 0, 0, 0, 0 };
+  int min_width = -1, min_height = -1;
+  bool set = false;
+};
+bool gtkqt_css_subnode_box (GtkWidget *widget, const QList<QByteArray> &subnodes, GtkQtCssBox *out);
+int gtkqt_css_generation (void);
 void       gtkqt_style_rc_color (GtkWidget *w, int kind, GtkStateType state, const GdkColor *c);  /* 0 fg 1 bg 2 text 3 base */
 void       gtkqt_style_rc_font (GtkWidget *w, const PangoFontDescription *font_desc);
 QImage     gtkqt_pixbuf_image (GdkPixbuf *pixbuf);

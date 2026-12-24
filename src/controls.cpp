@@ -609,6 +609,24 @@ static void toggle_connect (GtkWidget *w, QAbstractButton *b)
   });
 }
 
+/* A GtkButton with a child widget (an image, a box) instead of its own
+ * text is as wide as GTK makes it: the child, 8px padding a side, a 16px
+ * minimum and the border; Qt's push button metrics made GIMP's dock menu
+ * buttons 42px wide and pushed the dock tabs into scrolling. The height
+ * stays Qt's. */
+class GtkQtPushButton : public QPushButton {
+public:
+  QSize gtk_size (QSize qt) const
+  {
+    if (!text ().isEmpty () || !icon ().isNull () || !layout ()) return qt;
+    QSize l = layout ()->sizeHint ();   /* the child and the layout's 8px margins */
+    int frame = style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, nullptr, this);
+    return QSize (qMax (l.width (), 16 + 16) + 2 * qMin (frame, 1), qMax (qt.height (), l.height ()));
+  }
+  QSize sizeHint () const override { return gtk_size (QPushButton::sizeHint ()); }
+  QSize minimumSizeHint () const override { return gtk_size (QPushButton::minimumSizeHint ()); }
+};
+
 static QObject *button_create (GtkWidget *w)
 {
   /* a tool button's inner button is its QToolButton (GTK 2/3 programs
@@ -619,7 +637,7 @@ static QObject *button_create (GtkWidget *w)
       g_object_set_data (G_OBJECT (w), "gtkqt-borrowed-from", w->parent);
       return tb;
     }
-  auto *b = new QPushButton;
+  auto *b = new GtkQtPushButton;
   button_connect (w, b);
   return b;
 }

@@ -329,3 +329,13 @@ Things that cost time once; check here before debugging something similar.
   (unless the selection is multiple or none): programs show their first
   page from that "changed" (GIMP's preferences).
 - QObject::findChild<T> on a class without Q_OBJECT matches any child.
+- Themes size internal nodes Qt has no widget for ("notebook header tabs
+  tab" in GIMP's theme: 1px padding and border, 2px margins, 30px
+  minimum). The CSS engine keeps box declarations apart and answers them
+  per internal node (gtkqt_css_subnode_box); GTK's min-width/min-height
+  are for the content box, padding, border and margin come on top.
+- A GtkButton holding only an image is GTK-narrow (16px minimum, 8px
+  padding a side); Qt's push button metrics are wider and squeeze what
+  shares the row (GIMP's dock tabs).
+- Icon names that are also old stock ids (GIMP's "gtk-select-font") are
+  looked up as they are first: GTK 3 does not map them.

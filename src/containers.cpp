@@ -1956,14 +1956,52 @@ public:
   /* expanded tabs: a tab label widget fills its tab, as in GTK */
   void stretch_buttons ()
   {
-    if (!last_fill) return;
+    const GtkQtCssBox *box = css_box ();
+    if (!last_fill && !box) return;
     for (int i = 0; i < count (); i++) {
       QWidget *b = tabButton (i, LeftSide);
       if (!b || !tabText (i).isEmpty ()) continue;
-      QRect r = tabRect (i).adjusted (6, 0, -6, 0);
-      int h = b->height ();
-      b->setGeometry (r.x (), r.y () + (r.height () - h) / 2, r.width (), h);
+      QRect r = box ? tabRect (i).adjusted (box->margin[3] + box->border[3] + box->padding[3], box->margin[0] + box->border[0] + box->padding[0],
+                                            -(box->margin[1] + box->border[1] + box->padding[1]), -(box->margin[2] + box->border[2] + box->padding[2]))
+                    : tabRect (i).adjusted (6, 0, -6, 0);
+      int h = qMin (b->sizeHint ().height (), r.height ());
+      int w = last_fill ? r.width () : qMin (b->sizeHint ().width (), r.width ());
+      b->setGeometry (r.x () + (r.width () - w) / 2, r.y () + (r.height () - h) / 2, w, h);
     }
+  }
+  /* the theme's "notebook header tabs tab" box (GIMP's: 1px padding and
+   * border, 2px margins, 30px minimum): tabs as narrow as in GTK */
+  const GtkQtCssBox *css_box () const
+  {
+    bool horiz = shape () == RoundedNorth || shape () == RoundedSouth || shape () == TriangularNorth || shape () == TriangularSouth;
+    if (!horiz || !nb || !nb->priv || nb->priv->destroyed) return nullptr;
+    if (box_generation != gtkqt_css_generation ()) {
+      box_generation = gtkqt_css_generation ();
+      gtkqt_css_subnode_box (nb, { "header", "tabs", "tab" }, &box);
+    }
+    return box.set ? &box : nullptr;
+  }
+  mutable GtkQtCssBox box;
+  mutable int box_generation = -1;
+  QSize css_tab_size (int index) const
+  {
+    const GtkQtCssBox *b = css_box ();
+    QSize content (0, 0);
+    if (!tabText (index).isEmpty ()) content = QSize (fontMetrics ().horizontalAdvance (tabText (index)), fontMetrics ().height ());
+    if (!tabIcon (index).isNull ()) content = QSize (content.width () + iconSize ().width () + (content.width () ? 4 : 0), qMax (content.height (), iconSize ().height ()));
+    for (ButtonPosition side : { LeftSide, RightSide })
+      if (QWidget *w = tabButton (index, side)) {
+        QSize h = w->sizeHint ().expandedTo (w->minimumSizeHint ());
+        content = QSize (content.width () + h.width () + (content.width () ? 4 : 0), qMax (content.height (), h.height ()));
+      }
+    int w = qMax (b->min_width, content.width ()) + b->padding[1] + b->padding[3] + b->border[1] + b->border[3] + b->margin[1] + b->margin[3];
+    int h = qMax (b->min_height, content.height ()) + b->padding[0] + b->padding[2] + b->border[0] + b->border[2] + b->margin[0] + b->margin[2];
+    return QSize (w, h);
+  }
+  QSize minimumTabSizeHint (int index) const override
+  {
+    if (css_box ()) return css_tab_size (index);
+    return QTabBar::minimumTabSizeHint (index);
   }
   void tabLayoutChange () override { QTabBar::tabLayoutChange (); stretch_buttons (); }
   /* Qt measures a tab by its button's current size, which stretch_buttons
@@ -1971,6 +2009,7 @@ public:
    * the tab */
   QSize tabSizeHint (int index) const override
   {
+    if (css_box ()) return css_tab_size (index);
     QSize s = QTabBar::tabSizeHint (index);
     for (ButtonPosition side : { LeftSide, RightSide })
       if (QWidget *b = tabButton (index, side)) {

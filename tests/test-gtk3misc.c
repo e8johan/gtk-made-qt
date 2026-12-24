@@ -231,6 +231,18 @@ int main (int argc, char **argv)
   gtk_widget_get_allocation (sw, &sa);
   gtk_widget_get_allocation (wide, &la);
   CHECK (la.width > 200 && sa.width >= la.width);
+  /* ---------- a button holding only an image is as narrow as GTK's ---------- */
+  GtkWidget *ib = gtk_button_new ();
+  GtkWidget *ii = gtk_image_new_from_icon_name ("go-previous", GTK_ICON_SIZE_MENU);
+  gtk_image_set_pixel_size (GTK_IMAGE (ii), 12);
+  gtk_container_add (GTK_CONTAINER (ib), ii);
+  gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (kd))), ib, FALSE, FALSE, 0);
+  gtk_widget_show_all (kd);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  GtkRequisition ibr;
+  gtk_widget_get_preferred_size (ib, NULL, &ibr);
+  CHECK (ibr.width > 0 && ibr.width <= 36);   /* GTK: 16px minimum, 8px padding a side, border */
+
   gtk_widget_destroy (kd);
   CHECK (kd_alive == NULL);
 
