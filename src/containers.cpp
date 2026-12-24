@@ -1480,12 +1480,45 @@ void gtk_fixed_remove (GtkFixed *fixed, GtkWidget *widget) { gtk_container_remov
 class GtkQtFrame : public QGroupBox {
 public:
   bool bold_title = false;
+  /* a frame without a shadow has no padding in GTK: only the title's room
+   * (QGroupBox puts the style's margins back on every change) */
+  /* GTK 3's theme can take the border away ("border { border: 0 }", as
+   * GIMP's does): then it is a frame without a shadow */
+  bool borderless () const
+  {
+    if (isFlat ()) return true;
+    auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
+    if (!gw || gtkqt_api < 3) return false;
+    const GtkQtCssBox &b = border_cache.get (gw, { "border" });
+    return b.set && !b.border[0] && !b.border[1] && !b.border[2] && !b.border[3] && !b.padding[0] && !b.padding[1] && !b.padding[2] && !b.padding[3];
+  }
+  void flat_margins ()
+  {
+    if (!borderless ()) return;
+    QMargins m = contentsMargins ();
+    if (m.left () || m.right () || m.bottom ()) setContentsMargins (0, m.top (), 0, 0);
+    if (layout () && layout ()->contentsMargins () != QMargins ()) layout ()->setContentsMargins (QMargins ());
+  }
+  bool event (QEvent *e) override
+  {
+    bool r = QGroupBox::event (e);
+    switch (e->type ()) {
+    case QEvent::StyleChange: case QEvent::FontChange: case QEvent::Polish: case QEvent::Show: case QEvent::LayoutRequest:
+      flat_margins ();
+      break;
+    default:
+      if (e->type () == (QEvent::Type) GTKQT_EVENT_SIZES_CHANGED) flat_margins ();
+      break;
+    }
+    return r;
+  }
+  mutable GtkQtCssBoxCache border_cache;
   void paintEvent (QPaintEvent *) override
   {
     QStylePainter p (this);
     QStyleOptionGroupBox opt;
     initStyleOption (&opt);
-    if (isFlat ()) opt.subControls &= ~QStyle::SC_GroupBoxFrame;
+    if (borderless ()) opt.subControls &= ~QStyle::SC_GroupBoxFrame;
     if (bold_title) { QFont f = font (); f.setBold (true); p.setFont (f); }
     p.drawComplexControl (QStyle::CC_GroupBox, opt);
   }
@@ -1596,7 +1629,10 @@ GtkWidget *gtk_frame_new (const gchar *label)
 
 void gtk_frame_set_label (GtkFrame *frame, const gchar *label)
 {
-  if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame))) g->setTitle (gtkqt_str (label));
+  if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame))) {
+    g->setTitle (gtkqt_str (label));
+    if (auto *f = dynamic_cast<GtkQtFrame *> (g)) f->flat_margins ();
+  }
 }
 
 const gchar *gtk_frame_get_label (GtkFrame *frame)
@@ -1671,6 +1707,7 @@ void gtk_frame_set_shadow_type (GtkFrame *frame, GtkShadowType type)
   g_object_set_data (G_OBJECT (frame), "gtkqt-shadow", GINT_TO_POINTER (type + 1));
   if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame))) {
     g->setFlat (type == GTK_SHADOW_NONE);
+    if (auto *f = dynamic_cast<GtkQtFrame *> (g)) f->flat_margins ();
     /* no frame, no padding: the child's own margins place it, as in GTK */
     if (g->layout ()) g->layout ()->setContentsMargins (type == GTK_SHADOW_NONE ? QMargins () : QMargins (6, 6, 6, 6));
     g->update ();
@@ -1975,14 +2012,10 @@ public:
   {
     bool horiz = shape () == RoundedNorth || shape () == RoundedSouth || shape () == TriangularNorth || shape () == TriangularSouth;
     if (!horiz || !nb || !nb->priv || nb->priv->destroyed) return nullptr;
-    if (box_generation != gtkqt_css_generation ()) {
-      box_generation = gtkqt_css_generation ();
-      gtkqt_css_subnode_box (nb, { "header", "tabs", "tab" }, &box);
-    }
+    const GtkQtCssBox &box = box_cache.get (nb, { "header", "tabs", "tab" });
     return box.set ? &box : nullptr;
   }
-  mutable GtkQtCssBox box;
-  mutable int box_generation = -1;
+  mutable GtkQtCssBoxCache box_cache;
   QSize css_tab_size (int index) const
   {
     const GtkQtCssBox *b = css_box ();
@@ -3541,6 +3574,7 @@ public:
       size_group_schedule (group);
       break;
     default:
+      if (e->type () == (QEvent::Type) GTKQT_EVENT_SIZES_CHANGED) size_group_schedule (group);
       break;
     }
     return false;

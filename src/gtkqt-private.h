@@ -307,9 +307,21 @@ struct GtkQtCssBox {
   int min_width = -1, min_height = -1;
   bool set = false;
 };
+/* the box of a widget's node, looked up again when the style sheets change
+ * or the widget moves to another window (its ancestors decide) */
+/* sent to a widget whose size may have changed without Qt knowing (it
+ * moved to another window, and the theme's boxes depend on the ancestors) */
+enum { GTKQT_EVENT_SIZES_CHANGED = 1000 + 0x6b1 };   /* QEvent::User + n */
+struct GtkQtCssBoxCache {
+  int generation = -1;
+  GtkWidget *toplevel = nullptr;
+  GtkQtCssBox box;
+  const GtkQtCssBox &get (GtkWidget *w, const QList<QByteArray> &subnodes);
+};
 bool gtkqt_css_subnode_box (GtkWidget *widget, const QList<QByteArray> &subnodes, GtkQtCssBox *out);
 int gtkqt_css_generation (void);
 extern int gtkqt_icon_style;   /* CSS -gtk-icon-style on *: 0 requested, 1 regular, 2 symbolic */
+bool gtkqt_combo_ellipsizes (GtkWidget *combo);   /* its text cell ellipsizes */
 void gtkqt_emit_style_updated (GtkWidget *widget);   /* GTK 3 "style-updated" */
 void gtkqt_style_updated_all (void);   /* soon, to every widget with a style */
 bool gtkqt_css_style_property (GtkWidget *widget, GParamSpec *pspec, GValue *value);   /* -Type-name: from CSS */

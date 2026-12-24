@@ -339,3 +339,28 @@ Things that cost time once; check here before debugging something similar.
   shares the row (GIMP's dock tabs).
 - Icon names that are also old stock ids (GIMP's "gtk-select-font") are
   looked up as they are first: GTK 3 does not map them.
+- GTK 3 reads style properties (gtk_widget_style_get) from CSS:
+  "-GimpToolPalette-tool-icon-size: large-toolbar". Widgets get
+  "style-updated" once they are in a window, after a screen provider
+  change and when their classes change; programs read their style
+  properties only there (GIMP's toolbox icon size).
+- "* { -gtk-icon-style: symbolic }" makes GTK prefer an icon's -symbolic
+  form, and a -symbolic icon is drawn in the text colour (the SVGs are grey
+  placeholders). Qt's theme lookup falls back to shorter names ("foo-
+  symbolic" finds a colour "foo"): check the theme really has the file
+  before recolouring.
+- GTK 3 spin buttons are an entry followed by "-" and "+" buttons, sized
+  by the theme's "spinbutton button" box; their minimum width is the
+  natural one (the range's widest value), unlike Qt's spin box.
+- A theme box depends on the widget's ancestors ("GimpDock :not(toolbutton)
+  > button"): cache it per window as well as per style sheet, and measure
+  again when a widget moves to another window. Qt's default layout
+  constraint copies a child layout's minimum into the widget only when the
+  layout runs, which hidden notebook pages put off: run it when the
+  margins change. Size groups measure again too.
+- GTK 3 frames get their border from the theme's "border" node; GIMP's
+  "border { border: 0 }" makes every frame a padding-less one. A bare
+  node selector matches internal nodes of any widget.
+- An ellipsizing text cell lets a GtkComboBox shrink to "…" (GIMP's
+  paint options fit their dock only so).
+

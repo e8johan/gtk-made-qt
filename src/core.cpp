@@ -2869,6 +2869,12 @@ static void hierarchy_changed (GtkWidget *w, GtkWidget *previous)
 {
   g_object_ref (w);
   if (!previous) style_updated_first (w);   /* now in a window: it has a style */
+  /* the theme's boxes depend on the ancestors: sizes are asked again */
+  if (QWidget *qw = qobject_cast<QWidget *> (w->priv ? w->priv->obj.data () : nullptr)) {
+    qw->updateGeometry ();
+    QEvent sizes ((QEvent::Type) GTKQT_EVENT_SIZES_CHANGED);   /* size groups measure again */
+    QCoreApplication::sendEvent (qw, &sizes);
+  }
   g_signal_emit_by_name (w, "hierarchy-changed", previous);
   for (GList *l = w->priv ? w->priv->children : nullptr; l; l = l->next) hierarchy_changed ((GtkWidget *) l->data, previous);
   g_object_unref (w);

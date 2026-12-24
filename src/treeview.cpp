@@ -2520,6 +2520,16 @@ struct SeparatorFunc {
 /* a new look for the rows (cells, attributes, separators) keeps the
  * active row; it is not a change of the selection */
 static void icon_cells_changed (GtkIconView *v);
+/* a combo box whose text cell ellipsizes can be as narrow as "…" (GIMP's
+ * "Blend Color Space" in the paint options) */
+bool gtkqt_combo_ellipsizes (GtkWidget *combo)
+{
+  if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
+  for (const Cell &c : *layout_cells (GTK_CELL_LAYOUT (combo)))
+    if (rd (G_OBJECT (c.renderer))->kind == R_TEXT && rd (G_OBJECT (c.renderer))->ellipsize != PANGO_ELLIPSIZE_NONE) return true;
+  return false;
+}
+
 static void combo_refresh (GtkComboBox *combo)
 {
   auto *c = gtkqt_q<QComboBox> (GTK_WIDGET (combo));

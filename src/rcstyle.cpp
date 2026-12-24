@@ -74,7 +74,8 @@ struct Compound {
   QByteArray id;
   QList<QByteArray> classes;
   int state = -1;                    /* GtkStateType from a pseudo-class */
-  bool bad = false;                  /* something we cannot match (:not, :focus ...) */
+  bool bad = false;                  /* something we cannot match (:focus, ::before ...) */
+  QList<Compound> nots;              /* :not(element.class#id): none of them may match */
 };
 struct Selector {
   QList<Compound> parts;             /* left to right */
@@ -696,6 +697,11 @@ const char *node_name (GType t)
     { "GtkActionBar", "actionbar" }, { "GtkInfoBar", "infobar" }, { "GtkPopover", "popover" },
     { "GtkColorButton", "colorbutton" }, { "GtkFontButton", "fontbutton" }, { "GtkAccelLabel", "accellabel" },
     { "GtkLayout", "layout" }, { "GtkFixed", "fixed" }, { "GtkEventBox", "eventbox" },
+    { "GtkToolItem", "toolitem" }, { "GtkToolButton", "toolbutton" }, { "GtkSeparatorToolItem", "separator" },
+    { "GtkToolPalette", "toolpalette" }, { "GtkToolItemGroup", "toolitemgroup" }, { "GtkMenuButton", "button" },
+    { "GtkLinkButton", "button" }, { "GtkScaleButton", "button" }, { "GtkLockButton", "button" },
+    { "GtkSearchEntry", "entry" }, { "GtkAspectFrame", "frame" }, { "GtkButtonBox", "buttonbox" },
+    { "GtkRevealer", "revealer" }, { "GtkPlacesSidebar", "placessidebar" }, { "GtkAppChooserButton", "combobox" },
   };
   static QHash<GType, const char *> cache;
   if (cache.contains (t)) return cache.value (t);
@@ -725,6 +731,8 @@ bool compound_matches (const Compound &c, GtkWidget *w)
     if (cls == "view" && (GTK_IS_TEXT_VIEW (w) || GTK_IS_TREE_VIEW (w))) continue;   /* implicit */
     return false;
   }
+  for (const Compound &n : c.nots)
+    if (compound_matches (n, w)) return false;
   return true;
 }
 
@@ -800,7 +808,15 @@ bool parse_selector (QByteArray text, Selector &out)
       QByteArray n = wd.mid (st, i - st);
       if (kind == '#') { comp.id = n; out.specificity += 10000; }
       else if (kind == '.') { comp.classes << n; out.specificity += 100; }
-      else {
+      else if (n.startsWith ("not(") && n.endsWith (')')) {
+        /* :not(simple selector): parsed as a one-part selector of its own */
+        Selector inner;
+        QByteArray arg = n.mid (4, n.size () - 5).trimmed ();
+        if (arg.isEmpty () || !parse_selector (arg, inner) || inner.parts.size () != 1 || inner.state != GTK_STATE_NORMAL
+            || inner.parts[0].bad || !inner.parts[0].nots.isEmpty ())
+          comp.bad = true;
+        else { comp.nots << inner.parts[0]; out.specificity += inner.specificity; }
+      } else {
         int ps = pseudo_state (n);
         if (ps < 0) comp.bad = true;                   /* :backdrop, :focus, :not() ...: not tracked */
         else comp.state = ps;
@@ -1388,10 +1404,23 @@ static void css_sides (const QByteArray &v, int out[4])
   out[0] = t; out[1] = r; out[2] = b; out[3] = l;
 }
 
+const GtkQtCssBox &GtkQtCssBoxCache::get (GtkWidget *w, const QList<QByteArray> &subnodes)
+{
+  if (!w || !w->priv || w->priv->destroyed || w->priv->in_destruction) { box = GtkQtCssBox (); return box; }
+  GtkWidget *top = w;
+  while (top && top->parent) top = top->parent;
+  if (generation != gtkqt_css_generation () || toplevel != top) {
+    generation = gtkqt_css_generation ();
+    toplevel = top;
+    gtkqt_css_subnode_box (w, subnodes, &box);
+  }
+  return box;
+}
+
 bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, GtkQtCssBox *out)
 {
   *out = GtkQtCssBox ();
-  if (!w || subnodes.isEmpty ()) return false;
+  if (!w) return false;
   struct Hit { guint prio; int spec, order; const BoxRule *r; };
   QList<Hit> hits;
   auto collect = [&] (const QList<ProviderRef> &list) {
@@ -1401,7 +1430,11 @@ bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, Gtk
       for (const BoxRule &r : d->boxes) {
         const QList<Compound> &parts = r.sel.parts;
         int n = subnodes.size ();
-        if (parts.size () <= n) continue;
+        if (n == 0) {   /* the widget's own node */
+          if (selector_matches (r.sel, w)) hits << Hit { p.priority, r.sel.specificity, r.order, &r };
+          continue;
+        }
+        if (parts.size () < n) continue;   /* (a bare "border { }" is every border node) */
         bool ok = true;
         for (int k = 0; k < n && ok; k++) {
           const Compound &c = parts[parts.size () - n + k];

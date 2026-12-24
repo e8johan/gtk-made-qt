@@ -614,6 +614,7 @@ static void spin_sync (GtkWidget *w)
   s->setSingleStep (d->adj->step_increment > 0 ? d->adj->step_increment : 1);
   s->setValue (d->adj->value);
   d->syncing = false;
+  for (QAbstractButton *b : s->findChildren<QAbstractButton *> (Qt::FindDirectChildrenOnly)) b->update ();   /* limits */
 }
 
 static void spin_value_cb (GtkAdjustment *, gpointer w)
@@ -630,11 +631,114 @@ enum { SPIN_INPUT, SPIN_OUTPUT, SPIN_WRAPPED, SPIN_LAST };
 static guint spin_signals[SPIN_LAST];
 
 /* the program's "input" and "output" handlers (or a subclass's class
- * functions) read and write the text, as in GTK: units, names ... */
+ * functions) read and write the text, as in GTK: units, names ...
+ * GTK 3 and 4 show a "-" and a "+" button side by side after the text,
+ * inside the entry's frame, sized by the theme's "spinbutton button". */
 class GtkQtSpinBox : public QDoubleSpinBox {
 public:
   GtkWidget *gw;
-  explicit GtkQtSpinBox (GtkWidget *w) : gw (w) {}
+  class StepButton : public QAbstractButton {
+  public:
+    StepButton (GtkQtSpinBox *spin, int dir) : QAbstractButton (spin), spin (spin), dir (dir)
+    {
+      setFocusPolicy (Qt::NoFocus);
+      setAutoRepeat (true);
+      setAttribute (Qt::WA_Hover);
+      setCursor (Qt::ArrowCursor);
+      connect (this, &QAbstractButton::pressed, this, [this] { step (); });
+      connect (this, &QAbstractButton::clicked, this, [this] { if (isDown ()) step (); });   /* repeats */
+    }
+    bool can_step () const
+    {
+      return spin->isEnabled () && !spin->isReadOnly ()
+          && (spin->stepEnabled () & (dir < 0 ? QAbstractSpinBox::StepDownEnabled : QAbstractSpinBox::StepUpEnabled));
+    }
+  protected:
+    void step () { if (can_step ()) { spin->stepBy (dir); spin->selectAll (); } }
+    void paintEvent (QPaintEvent *) override
+    {
+      QPainter p (this);
+      bool on = can_step ();
+      QPalette pal = spin->palette ();
+      if (on && (isDown () || underMouse ()))
+        p.fillRect (rect (), isDown () ? pal.color (QPalette::Mid) : pal.color (QPalette::Button).lighter (115));
+      p.setPen (pal.color (QPalette::Mid));
+      p.drawLine (0, 2, 0, height () - 3);   /* GTK's separator on the left */
+      QColor fg = pal.color (on ? QPalette::Active : QPalette::Disabled, QPalette::Text);
+      int len = qMin (qMin (width (), height ()) - 6, 12), t = qMax (2, len / 6);
+      QRect c (0, 0, len, t);
+      c.moveCenter (QPoint (width () / 2 + 1, height () / 2));
+      p.fillRect (c, fg);
+      if (dir > 0) {
+        QRect v (0, 0, t, len);
+        v.moveCenter (c.center ());
+        p.fillRect (v, fg);
+      }
+    }
+  private:
+    GtkQtSpinBox *spin;
+    int dir;
+  };
+  StepButton *down = nullptr, *up = nullptr;
+  ~GtkQtSpinBox () override { if (gw) g_object_remove_weak_pointer (G_OBJECT (gw), (gpointer *) &gw); }
+  explicit GtkQtSpinBox (GtkWidget *w) : gw (w)
+  {
+    g_object_add_weak_pointer (G_OBJECT (gw), (gpointer *) &gw);   /* the Qt box can outlive it */
+    if (gtkqt_api >= 3) {
+      setButtonSymbols (QAbstractSpinBox::NoButtons);
+      down = new StepButton (this, -1);
+      up = new StepButton (this, 1);
+      connect (this, QOverload<double>::of (&QDoubleSpinBox::valueChanged), this, [this] { down->update (); up->update (); });
+    }
+  }
+  /* each button: the theme's box around a 16 px icon, as GTK */
+  int button_width () const
+  {
+    GtkQtCssBox css_box = gw && gw->priv && !gw->priv->destroyed ? box_cache.get (gw, { "button" }) : GtkQtCssBox ();
+    int pad = css_box.set ? css_box.padding[1] + css_box.padding[3] : 16;
+    int border = css_box.set ? css_box.border[1] + css_box.border[3] : 1;
+    return qMax (css_box.set ? css_box.min_width : -1, 16) + pad + border;
+  }
+  void place_buttons ()
+  {
+    if (!down) return;
+    int fw = hasFrame () ? qMax (1, style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, nullptr, this)) : 0;
+    int bw = button_width (), h = height () - 2 * fw;
+    up->setGeometry (width () - fw - bw, fw, bw, h);
+    down->setGeometry (width () - fw - 2 * bw, fw, bw, h);
+    if (QLineEdit *le = lineEdit ()) {
+      QRect g = le->geometry ();
+      int right = width () - fw - 2 * bw - 1;
+      if (g.right () > right) { g.setRight (right); le->setGeometry (g); }
+    }
+  }
+  QSize sizeHint () const override
+  {
+    QSize h = QDoubleSpinBox::sizeHint ();
+    if (down) h.rwidth () += 2 * button_width ();
+    return h;
+  }
+  /* GTK's minimum is the natural width: room for the range's widest value */
+  QSize minimumSizeHint () const override
+  {
+    QSize h = QDoubleSpinBox::minimumSizeHint ();
+    h.setWidth (sizeHint ().width ());
+    return h;
+  }
+  bool event (QEvent *e) override
+  {
+    bool r = QDoubleSpinBox::event (e);
+    if (down) switch (e->type ()) {
+      case QEvent::Resize: case QEvent::Show: case QEvent::StyleChange: case QEvent::FontChange:
+      case QEvent::LayoutRequest: case QEvent::Polish: case QEvent::EnabledChange: case QEvent::ReadOnlyChange:
+        place_buttons ();
+        if (e->type () == QEvent::EnabledChange || e->type () == QEvent::ReadOnlyChange) { down->update (); up->update (); }
+        break;
+      default: break;
+    }
+    return r;
+  }
+  mutable GtkQtCssBoxCache box_cache;
   bool has (int which) const
   {
     if (!gw || !gw->priv || gw->priv->destroyed) return false;
@@ -644,6 +748,7 @@ public:
   }
   QString textFromValue (double v) const override
   {
+    if (!gw || !gw->priv || gw->priv->destroyed) return QDoubleSpinBox::textFromValue (v);
     RangeData *d = range_data (gw);
     /* the handlers format the adjustment's value (sizes Qt asks about
      * other values for are measured on numbers) */
