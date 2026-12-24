@@ -115,6 +115,17 @@ public:
   bool eventFilter (QObject *watched, QEvent *event) override;
 };
 
+/* the program's "draw" over a Qt widget's own painting; the overlay goes on
+ * a child that covers the widget (a spin button's line edit) */
+void gtkqt_draw_over (GtkWidget *w, QWidget *qw, QWidget *target, const QRegion &region);
+class GtkQtDrawOverlay : public QObject {
+public:
+  GtkQtDrawOverlay (GtkWidget *widget, QObject *parent);
+  ~GtkQtDrawOverlay () override;
+  GtkWidget *w;
+  bool eventFilter (QObject *o, QEvent *e) override;
+};
+
 /* GtkBuilder <accelerator>s waiting for their widget's toplevel window */
 void gtkqt_builder_pending_accel (GtkWidget *w, const QByteArray &signal, guint key, GdkModifierType mods);
 void gtkqt_builder_accels_retry (void);

@@ -1939,11 +1939,19 @@ static QRect entry_text_rect (QLineEdit *l)
   QMargins m = l->textMargins ();
   return r.marginsRemoved (m);
 }
+/* in the widget's own coordinates (a spin button's line edit sits inside it) */
+static QRect entry_text_rect_in (GtkEntry *entry, QLineEdit *l)
+{
+  QRect r = entry_text_rect (l);
+  QWidget *qw = gtkqt_qw (GTK_WIDGET (entry));
+  if (qw && qw != l && qw->isAncestorOf (l)) r.translate (l->mapTo (qw, QPoint (0, 0)));
+  return r;
+}
 
 void gtk_entry_get_text_area (GtkEntry *entry, GdkRectangle *area)
 {
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
-  QRect r = l ? entry_text_rect (l) : QRect ();
+  QRect r = l ? entry_text_rect_in (entry, l) : QRect ();
   if (area) *area = { r.x (), r.y (), r.width (), r.height () };
 }
 
@@ -1960,7 +1968,7 @@ PangoLayout *gtk_entry_get_layout (GtkEntry *entry)
 void gtk_entry_get_layout_offsets (GtkEntry *entry, gint *x, gint *y)
 {
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
-  QRect r = l ? entry_text_rect (l) : QRect ();
+  QRect r = l ? entry_text_rect_in (entry, l) : QRect ();
   int h = l ? l->fontMetrics ().height () : 0;
   if (x) *x = r.x () + 2;   /* QLineEdit's horizontal margin */
   if (y) *y = r.y () + (r.height () - h) / 2;

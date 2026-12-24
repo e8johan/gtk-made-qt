@@ -1525,6 +1525,64 @@ QWidget *gtkqt_content (GtkWidget *w)
 /* the widget GTK considers focused (menus do not take it) */
 static QPointer<QWidget> gtkqt_focus_widget;
 
+/* does the program draw on this widget: "draw" handlers, or a subclass's
+ * own draw? */
+static bool program_draws_over (GtkWidget *w)
+{
+  return g_signal_has_handler_pending (w, widget_signals[SIG_DRAW], 0, FALSE)
+         || GTK_WIDGET_GET_CLASS (w)->draw != ((GtkWidgetClass *) g_type_class_peek (GTK_TYPE_WIDGET))->draw;
+}
+
+/* emit "draw" in the widget's coordinates (qw is its Qt widget) and paint
+ * the result on target, a child of qw or qw itself, where region (in
+ * target's coordinates) needs painting */
+void gtkqt_draw_over (GtkWidget *w, QWidget *qw, QWidget *target, const QRegion &region)
+{
+  qreal dpr = qw->devicePixelRatioF ();
+  QImage img (qw->size () * dpr, QImage::Format_ARGB32_Premultiplied);
+  if (img.isNull ()) return;
+  img.setDevicePixelRatio (dpr);
+  img.fill (Qt::transparent);
+  QPoint off = target == qw ? QPoint (0, 0) : target->mapTo (qw, QPoint (0, 0));
+  cairo_surface_t *s = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
+                                                            img.bytesPerLine ());
+  cairo_surface_set_device_scale (s, dpr, dpr);
+  cairo_t *cr = cairo_create (s);
+  for (const QRect &r : region) cairo_rectangle (cr, r.x () + off.x (), r.y () + off.y (), r.width (), r.height ());
+  cairo_clip (cr);
+  gtkqt_cairo_set_window (cr, w->window);
+  g_object_ref (w);
+  gboolean handled = FALSE;
+  g_signal_emit (w, widget_signals[SIG_DRAW], 0, cr, &handled);
+  g_object_unref (w);
+  cairo_destroy (cr);
+  cairo_surface_flush (s);
+  cairo_surface_destroy (s);
+  QPainter p (target);
+  p.drawImage (-off, img);
+}
+
+GtkQtDrawOverlay::GtkQtDrawOverlay (GtkWidget *widget, QObject *parent) : QObject (parent), w (widget)
+{
+  g_object_add_weak_pointer (G_OBJECT (w), (gpointer *) &w);
+}
+GtkQtDrawOverlay::~GtkQtDrawOverlay ()
+{
+  if (w) g_object_remove_weak_pointer (G_OBJECT (w), (gpointer *) &w);
+}
+bool GtkQtDrawOverlay::eventFilter (QObject *o, QEvent *e)
+{
+  if (e->type () != QEvent::Paint || !w || !w->priv || w->priv->destroyed || w->priv->in_destruction) return false;
+  auto *target = qobject_cast<QWidget *> (o);
+  QWidget *qw = gtkqt_qw (w);
+  if (!target || !qw || !program_draws_over (w)) return false;
+  target->removeEventFilter (this);
+  QCoreApplication::sendEvent (target, e);
+  target->installEventFilter (this);
+  if (w && !w->priv->destroyed) gtkqt_draw_over (w, qw, target, static_cast<QPaintEvent *> (e)->region ());
+  return true;
+}
+
 bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 {
   GtkWidget *w = widget;
@@ -1574,33 +1632,25 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
   switch (e->type ()) {
   case QEvent::Paint:
     /* GTK emits "draw" on every widget: Qt paints the widget, then the
-     * program's handlers draw over it (and learn it is on screen) */
+     * program's handlers, or its subclass's draw (GimpSpinScale chains up
+     * and draws its label over the entry), draw over it */
     if (watched == w->priv->obj.data () && !qw->property ("_gtkqt_draws").toBool ()
-        && !qobject_cast<QAbstractScrollArea *> (qw)
-        && g_signal_has_handler_pending (w, widget_signals[SIG_DRAW], 0, FALSE)) {
+        && !qobject_cast<QAbstractScrollArea *> (qw) && program_draws_over (w)) {
       qw->removeEventFilter (this);
       QCoreApplication::sendEvent (qw, e);
       qw->installEventFilter (this);
       if (w->priv->destroyed) return true;
-      qreal dpr = qw->devicePixelRatioF ();
-      QImage img (qw->size () * dpr, QImage::Format_ARGB32_Premultiplied);
-      if (img.isNull ()) return true;
-      img.setDevicePixelRatio (dpr);
-      img.fill (Qt::transparent);
-      cairo_surface_t *s = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
-                                                                img.bytesPerLine ());
-      cairo_surface_set_device_scale (s, dpr, dpr);
-      cairo_t *cr = cairo_create (s);
-      for (const QRect &r : static_cast<QPaintEvent *> (e)->region ()) cairo_rectangle (cr, r.x (), r.y (), r.width (), r.height ());
-      cairo_clip (cr);
-      gtkqt_cairo_set_window (cr, w->window);
-      gboolean handled = FALSE;
-      g_signal_emit (w, widget_signals[SIG_DRAW], 0, cr, &handled);
-      cairo_destroy (cr);
-      cairo_surface_flush (s);
-      cairo_surface_destroy (s);
-      QPainter p (qw);
-      p.drawImage (0, 0, img);
+      /* a child that covers the widget (a spin button's line edit) would
+       * paint over the drawing: it goes over that child instead */
+      if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw))
+        if (auto *le = sb->findChild<QLineEdit *> ()) {
+          if (!le->property ("_gtkqt_overlay").toBool ()) {
+            le->setProperty ("_gtkqt_overlay", true);
+            le->installEventFilter (new GtkQtDrawOverlay (w, le));
+          }
+          le->update ();
+        }
+      gtkqt_draw_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;
     }
     return false;
