@@ -121,3 +121,8 @@ if(GTKQT_BUILD_SHARED AND TARGET gtkqt-typelibs)
             "QT_QPA_PLATFORM=offscreen;GI_TYPELIB_PATH=${CMAKE_BINARY_DIR}/girepository-1.0;LD_LIBRARY_PATH=$<TARGET_FILE_DIR:gtk-made-qt-shared>")
     endif()
 endif()
+
+# vfunc signatures as GTK 3 has them (GCC 14+ makes a mismatch an error)
+gtkqt_add_program(test-vfuncs ${CMAKE_CURRENT_SOURCE_DIR}/test-vfuncs.c 3)
+target_compile_options(test-vfuncs PRIVATE -Werror=incompatible-pointer-types)
+add_test(NAME vfuncs COMMAND test-vfuncs)

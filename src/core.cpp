@@ -1366,13 +1366,13 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   klass->size_allocate = [] (GtkWidget *w, GtkAllocation *a) { if (a) w->allocation = *a; };
   klass->draw = [] (GtkWidget *, cairo_t *) -> gboolean { return FALSE; };
   klass->style_updated = [] (GtkWidget *) {};
-  klass->state_flags_changed = [] (GtkWidget *, guint) {};
+  klass->state_flags_changed = [] (GtkWidget *, GtkStateFlags) {};
   klass->grab_focus = [] (GtkWidget *) {};
   klass->hierarchy_changed = [] (GtkWidget *, GtkWidget *) {};
-  klass->direction_changed = [] (GtkWidget *, gint) {};
+  klass->direction_changed = [] (GtkWidget *, GtkTextDirection) {};
   klass->screen_changed = [] (GtkWidget *, GdkScreen *) {};
   klass->compute_expand = [] (GtkWidget *, gboolean *, gboolean *) {};
-  klass->focus = [] (GtkWidget *, gint) -> gboolean { return FALSE; };
+  klass->focus = [] (GtkWidget *, GtkDirectionType) -> gboolean { return FALSE; };
   klass->mnemonic_activate = [] (GtkWidget *w, gboolean) -> gboolean { gtk_widget_grab_focus (w); return TRUE; };
   /* event closures: not handled, so the widget's own (Qt's) handling goes on */
   klass->event = [] (GtkWidget *, GdkEvent *) -> gboolean { return FALSE; };

@@ -52,7 +52,11 @@ typedef enum { GDK_GRAB_SUCCESS, GDK_GRAB_ALREADY_GRABBED, GDK_GRAB_INVALID_TIME
 typedef enum { GDK_OWNERSHIP_NONE, GDK_OWNERSHIP_WINDOW, GDK_OWNERSHIP_APPLICATION } GdkGrabOwnership;
 typedef guint32 GdkAtom_;
 
-typedef struct { int x, y, width, height; } GdkRectangle;
+#if GTKQT_API_VERSION >= 3
+typedef cairo_rectangle_int_t GdkRectangle;   /* GTK 3: cairo's, so cairo_region_* take it */
+#else
+typedef struct _GdkRectangle { int x, y, width, height; } GdkRectangle;
+#endif
 typedef struct { double red, green, blue, alpha; } GdkRGBA;
 typedef struct { guint32 pixel; guint16 red, green, blue; } GdkColor;
 

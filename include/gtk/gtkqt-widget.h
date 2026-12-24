@@ -35,6 +35,7 @@ typedef struct _GtkTooltip GtkTooltip;
 typedef enum { GTK_WIDGET_HELP_TOOLTIP, GTK_WIDGET_HELP_WHATS_THIS } GtkWidgetHelpType;
 GType gtk_widget_help_type_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_WIDGET_HELP_TYPE (gtk_widget_help_type_get_type ())
+typedef enum { GTK_TEXT_DIR_NONE, GTK_TEXT_DIR_LTR, GTK_TEXT_DIR_RTL } GtkTextDirection;
 typedef GdkRectangle GtkAllocation;
 typedef enum { GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH, GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT, GTK_SIZE_REQUEST_CONSTANT_SIZE } GtkSizeRequestMode;
 typedef struct { gint width, height; } GtkRequisition;
@@ -137,14 +138,14 @@ struct _GtkWidgetClass {
   void     (*get_preferred_width)  (GtkWidget *widget, gint *minimum_width, gint *natural_width);
   void     (*get_preferred_height_for_width) (GtkWidget *widget, gint width, gint *minimum_height, gint *natural_height);
   void     (*style_updated)        (GtkWidget *widget);
-  void     (*state_flags_changed)  (GtkWidget *widget, guint previous_state_flags);
+  void     (*state_flags_changed)  (GtkWidget *widget, GtkStateFlags previous_state_flags);
   void     (*grab_focus)           (GtkWidget *widget);
   gboolean (*popup_menu)           (GtkWidget *widget);
   gboolean (*query_tooltip)        (GtkWidget *widget, gint x, gint y, gboolean keyboard_tooltip, GtkTooltip *tooltip);
   void     (*hierarchy_changed)    (GtkWidget *widget, GtkWidget *previous_toplevel);
-  void     (*direction_changed)    (GtkWidget *widget, gint previous_direction);
+  void     (*direction_changed)    (GtkWidget *widget, GtkTextDirection previous_direction);
   void     (*screen_changed)       (GtkWidget *widget, GdkScreen *previous_screen);
-  gboolean (*focus)                (GtkWidget *widget, gint direction);
+  gboolean (*focus)                (GtkWidget *widget, GtkDirectionType direction);
   gboolean (*mnemonic_activate)    (GtkWidget *widget, gboolean group_cycling);
   void     (*compute_expand)       (GtkWidget *widget, gboolean *hexpand_p, gboolean *vexpand_p);
   /* GTK 2/3 class closures of the window, selection and drag signals */
@@ -320,7 +321,6 @@ gboolean   gtk_test_widget_send_key (GtkWidget *widget, guint keyval, GdkModifie
 gboolean   gtk_accelerator_valid (guint keyval, GdkModifierType modifiers);
 GtkWidget *gtk_grab_get_current (void);
 /* text direction: Qt's layout direction */
-typedef enum { GTK_TEXT_DIR_NONE, GTK_TEXT_DIR_LTR, GTK_TEXT_DIR_RTL } GtkTextDirection;
 void             gtk_widget_set_direction (GtkWidget *widget, GtkTextDirection dir);
 GtkTextDirection gtk_widget_get_direction (GtkWidget *widget);
 void             gtk_widget_set_default_direction (GtkTextDirection dir);

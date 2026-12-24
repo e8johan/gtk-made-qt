@@ -460,3 +460,9 @@ Things that cost time once; check here before debugging something similar.
   from the GIRs, registers the enums, flags and interfaces we lack and
   adds the interfaces to their classes at load time, before any class
   is initialized (adding one after class_init only warns).
+- Class and interface members must have GTK's exact parameter types
+  (GtkDirectionType, GtkTextDirection, GtkStateFlags, not gint/guint):
+  GCC 14 and later reject assigning a program's override with the real
+  types (GIMP 3 on Ubuntu 26.04). GdkRectangle in GTK 3 is
+  cairo_rectangle_int_t: programs pass it to cairo_region_*. tests/
+  test-vfuncs.c is built with -Werror=incompatible-pointer-types.
