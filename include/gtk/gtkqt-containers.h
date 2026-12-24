@@ -333,6 +333,16 @@ gboolean   gtk_event_box_get_above_child (GtkEventBox *event_box);
 
 /* GtkPaned */
 GTKQT_SIMPLE_TYPE (GtkPaned, GtkContainer)
+GTKQT_SIMPLE_TYPE (GtkHPaned, GtkPaned)   /* GTK 2/3 */
+GTKQT_SIMPLE_TYPE (GtkVPaned, GtkPaned)
+#define GTK_TYPE_HPANED   (gtk_hpaned_get_type ())
+#define GTK_HPANED(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_HPANED, GtkHPaned))
+#define GTK_IS_HPANED(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_HPANED))
+#define GTK_TYPE_VPANED   (gtk_vpaned_get_type ())
+#define GTK_VPANED(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_VPANED, GtkVPaned))
+#define GTK_IS_VPANED(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_VPANED))
+GType      gtk_hpaned_get_type (void) G_GNUC_CONST;
+GType      gtk_vpaned_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_PANED (gtk_paned_get_type ())
 #define GTK_PANED(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_PANED, GtkPaned))
 #define GTK_IS_PANED(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_PANED))

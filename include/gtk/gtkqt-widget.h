@@ -304,7 +304,9 @@ gboolean   gtk_widget_get_app_paintable (GtkWidget *widget);
 gboolean   gtk_widget_has_screen (GtkWidget *widget);
 gboolean   gtk_widget_in_destruction (GtkWidget *widget);
 gboolean   gtk_widget_has_visible_focus (GtkWidget *widget);
+#if GTKQT_API_VERSION >= 3
 GdkModifierType gtk_widget_get_modifier_mask (GtkWidget *widget, GdkModifierIntent intent);
+#endif
 void       gtk_widget_error_bell (GtkWidget *widget);
 void       gtk_widget_queue_draw_region (GtkWidget *widget, const cairo_region_t *region);
 gboolean   gtk_widget_child_focus (GtkWidget *widget, GtkDirectionType direction);

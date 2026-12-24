@@ -435,6 +435,8 @@ typedef enum { GDK_GRAVITY_NORTH_WEST = 1, GDK_GRAVITY_NORTH, GDK_GRAVITY_NORTH_
                GDK_GRAVITY_EAST, GDK_GRAVITY_SOUTH_WEST, GDK_GRAVITY_SOUTH, GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_STATIC } GdkGravity;
 GType gdk_modifier_type_get_type (void) G_GNUC_CONST;
 #define GDK_TYPE_MODIFIER_TYPE (gdk_modifier_type_get_type ())
+#define GDK_TYPE_SCROLL_DIRECTION (gdk_scroll_direction_get_type ())
+GType gdk_scroll_direction_get_type (void) G_GNUC_CONST;
 #define GDK_TYPE_EVENT (gdk_event_get_type ())
 GType gdk_event_get_type (void);
 #define GDK_TYPE_RECTANGLE (gdk_rectangle_get_type ())
@@ -847,7 +849,9 @@ GdkWindow *gdk_window_get_pointer (GdkWindow *window, gint *x, gint *y, GdkModif
 /* the drawable's pixels (a window's backing store) into dest, or a new pixbuf */
 GdkPixbuf *gdk_pixbuf_get_from_drawable (GdkPixbuf *dest, GdkDrawable *src, GdkColormap *cmap, int src_x, int src_y,
                                          int dest_x, int dest_y, int width, int height);
+#if GTKQT_API_VERSION >= 3   /* GTK 2 programs that need it carry their own */
 GdkPixbuf *gdk_pixbuf_get_from_surface (cairo_surface_t *surface, gint src_x, gint src_y, gint width, gint height);
+#endif
 GdkPixbuf *gdk_pixbuf_get_from_window (GdkWindow *window, gint src_x, gint src_y, gint width, gint height);
 
 /* Devices: the core pointer and keyboard, and the tools of graphics
@@ -973,11 +977,15 @@ GdkDisplay        *gdk_display_manager_get_default_display (GdkDisplayManager *m
  * value (as with a single-group layout) */
 typedef struct _GdkKeymap GdkKeymap;
 typedef struct _GdkKeymapKey { guint keycode; gint group; gint level; } GdkKeymapKey;
+/* GdkModifierIntent and its two functions are GTK 3's: GTK 2 programs
+ * (GIMP 2.10) declare their own */
+#if GTKQT_API_VERSION >= 3
 typedef enum {
   GDK_MODIFIER_INTENT_PRIMARY_ACCELERATOR, GDK_MODIFIER_INTENT_CONTEXT_MENU, GDK_MODIFIER_INTENT_EXTEND_SELECTION,
   GDK_MODIFIER_INTENT_MODIFY_SELECTION, GDK_MODIFIER_INTENT_NO_TEXT_INPUT, GDK_MODIFIER_INTENT_SHIFT_GROUP,
   GDK_MODIFIER_INTENT_DEFAULT_MOD_MASK
 } GdkModifierIntent;
+#endif
 #define GDK_TYPE_KEYMAP (gdk_keymap_get_type ())
 #define GDK_KEYMAP(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_KEYMAP, GdkKeymap))
 GType           gdk_keymap_get_type (void) G_GNUC_CONST;
@@ -992,7 +1000,9 @@ gboolean        gdk_keymap_get_entries_for_keycode (GdkKeymap *keymap, guint har
                                                     guint **keyvals, gint *n_entries);
 void            gdk_keymap_add_virtual_modifiers (GdkKeymap *keymap, GdkModifierType *state);
 gboolean        gdk_keymap_map_virtual_modifiers (GdkKeymap *keymap, GdkModifierType *state);
+#if GTKQT_API_VERSION >= 3
 GdkModifierType gdk_keymap_get_modifier_mask (GdkKeymap *keymap, GdkModifierIntent intent);
+#endif
 GdkModifierType gdk_keymap_get_modifier_state (GdkKeymap *keymap);
 gboolean        gdk_keymap_get_caps_lock_state (GdkKeymap *keymap);
 gboolean        gdk_keymap_get_num_lock_state (GdkKeymap *keymap);

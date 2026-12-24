@@ -1840,9 +1840,8 @@ public:
 
 static QObject *paned_create (GtkWidget *w)
 {
-  auto *s = new GtkQtSplitter (Qt::Horizontal);
+  auto *s = new GtkQtSplitter (GTK_IS_VPANED (w) ? Qt::Vertical : Qt::Horizontal);
   s->setChildrenCollapsible (false);
-  (void) w;
   return s;
 }
 
@@ -1857,6 +1856,12 @@ static void paned_place (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkPaned, gtk_paned, GTK_TYPE_CONTAINER)
+G_DEFINE_TYPE (GtkHPaned, gtk_hpaned, GTK_TYPE_PANED)
+G_DEFINE_TYPE (GtkVPaned, gtk_vpaned, GTK_TYPE_PANED)
+static void gtk_hpaned_init (GtkHPaned *) {}
+static void gtk_hpaned_class_init (GtkHPanedClass *) {}
+static void gtk_vpaned_init (GtkVPaned *) {}
+static void gtk_vpaned_class_init (GtkVPanedClass *) {}
 static void gtk_paned_init (GtkPaned *) {}
 static void gtk_paned_class_init (GtkPanedClass *klass)
 {
@@ -1896,8 +1901,8 @@ GtkWidget *gtk_paned_new (GtkOrientation orientation)
   gtk_orientable_set_orientation ((GtkOrientable *) w, orientation);
   return w;
 }
-GtkWidget *gtk_hpaned_new (void) { return gtk_paned_new (GTK_ORIENTATION_HORIZONTAL); }
-GtkWidget *gtk_vpaned_new (void) { return gtk_paned_new (GTK_ORIENTATION_VERTICAL); }
+GtkWidget *gtk_hpaned_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_HPANED, nullptr); }
+GtkWidget *gtk_vpaned_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_VPANED, nullptr); }
 void gtk_paned_add1 (GtkPaned *paned, GtkWidget *child) { paned_set (paned, child, 0, FALSE); }
 void gtk_paned_add2 (GtkPaned *paned, GtkWidget *child) { paned_set (paned, child, 1, TRUE); }
 void gtk_paned_pack1 (GtkPaned *paned, GtkWidget *child, gboolean resize, gboolean) { paned_set (paned, child, 0, resize); }
