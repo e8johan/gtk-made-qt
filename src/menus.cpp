@@ -615,12 +615,16 @@ static void menu_set_selected (QWidget *menu, QAction *a)
     if (GtkWidget *nw = gtkqt_from_qobject (a)) if (GTK_IS_MENU_ITEM (nw)) g_signal_emit_by_name (nw, "select");
 }
 
+static void menu_item_sync_box (GtkWidget *item);
 static QObject *menu_create (GtkWidget *w)
 {
   auto *m = new QMenu;
   /* a popup shows the menu widget: "show" before it is laid out (programs
    * fill it then, like Mousepad's text view menu), "hide" after */
   gtkqt_connect (w, m, &QMenu::aboutToShow, [] (GtkWidget *mw) {
+    /* items holding boxes draw their pictures afresh (GIMP's colour swatches) */
+    for (GList *l = mw->priv->children; l; l = l->next)
+      if (GTK_IS_MENU_ITEM (l->data) && !((GtkWidget *) l->data)->priv->destroyed) menu_item_sync_box ((GtkWidget *) l->data);
     if (mw->priv->visible) return;
     mw->priv->visible = true;
     mw->flags |= GTK_VISIBLE;
@@ -853,6 +857,98 @@ void gtkqt_menu_item_show_state (GtkWidget *item, gboolean radio, gboolean activ
   if (qa->isChecked () != !!active) qa->setChecked (active);
 }
 
+/* A box in a menu item (GIMP's: [swatch] label [shortcut label]): the
+ * first label is the item's text, a later label the shortcut shown at the
+ * right (after a tab: QMenu draws it, Qt does not bind it), and any other
+ * widget the icon, drawn as it would be in the item. */
+static QString menu_label_text (GtkWidget *l)
+{
+  QString t = gtk_label_get_use_underline (GTK_LABEL (l)) ? gtkqt_mnemonic (gtk_label_get_label (GTK_LABEL (l)))
+                                                         : gtkqt_str (gtk_label_get_text (GTK_LABEL (l))).replace ('&', QStringLiteral ("&&"));
+  while (t.endsWith (' ')) t.chop (1);   /* padding before an accelerator */
+  return t;
+}
+static void menu_box_parts (GtkWidget *w, QList<GtkWidget *> &labels, GtkWidget *&other)
+{
+  if (!w->priv || w->priv->destroyed || !gtk_widget_get_visible (w)) return;
+  if (GTK_IS_LABEL (w)) { labels << w; return; }
+  if (GTK_IS_CONTAINER (w) && !GTK_IS_CHECK_BUTTON (w) && w->priv->children) {
+    for (GList *l = w->priv->children; l; l = l->next) menu_box_parts ((GtkWidget *) l->data, labels, other);
+    return;
+  }
+  if (!other && !GTK_IS_CHECK_BUTTON (w) && !GTK_IS_CHECK_MENU_ITEM (w)) other = w;
+}
+static bool s_menu_icon_grabbing = false;   /* taking a picture draws it: not a change */
+static QIcon menu_widget_icon (GtkWidget *w)
+{
+  if (GTK_IS_IMAGE (w)) {
+    if (const char *name = (const char *) g_object_get_data (G_OBJECT (w), "gtkqt-icon-name")) return gtkqt_icon (name);
+    if (auto *l = gtkqt_q<QLabel> (w)) { QPixmap pm = l->pixmap (Qt::ReturnByValue); if (!pm.isNull ()) return QIcon (pm); }
+    return QIcon ();
+  }
+  /* a widget that draws itself (a colour swatch, a preview): its picture */
+  QWidget *qw = gtkqt_qw (w);
+  if (!qw) return QIcon ();
+  GtkRequisition r;
+  gtk_widget_get_preferred_size (w, &r, nullptr);
+  int px = QApplication::style ()->pixelMetric (QStyle::PM_SmallIconSize);
+  QSize sz (r.width > 0 ? r.width : px, r.height > 0 ? r.height : px);
+  if (qw->size () != sz) qw->resize (sz);
+  GtkAllocation a = { 0, 0, sz.width (), sz.height () };
+  gtk_widget_size_allocate (w, &a);
+  s_menu_icon_grabbing = true;
+  QPixmap pm = qw->grab (QRect (QPoint (0, 0), sz));
+  s_menu_icon_grabbing = false;
+  return pm.isNull () ? QIcon () : QIcon (pm);
+}
+static void menu_item_sync_box (GtkWidget *item)
+{
+  auto *a = gtkqt_q<QAction> (item);
+  GtkWidget *child = gtk_bin_get_child (GTK_BIN (item));
+  if (!a || !child || GTK_IS_LABEL (child)) return;
+  QList<GtkWidget *> labels;
+  GtkWidget *other = nullptr;
+  menu_box_parts (child, labels, other);
+  if (labels.isEmpty ()) return;
+  QString t = menu_label_text (labels[0]);
+  if (labels.size () > 1) {
+    QString acc = gtkqt_str (gtk_label_get_text (GTK_LABEL (labels.last ()))).trimmed ();
+    if (!acc.isEmpty () && a->shortcut ().isEmpty ()) t += QLatin1Char ('\t') + acc;
+  }
+  if (a->text () != t) a->setText (t);
+  if (other) a->setIcon (menu_widget_icon (other));
+  else if (!g_object_get_data (G_OBJECT (item), "gtkqt-image")) a->setIcon (QIcon ());
+}
+/* boxes and labels in it tell the item when they change */
+static void menu_item_watch_box (GtkWidget *item, GtkWidget *w)
+{
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-menu-watch") == item) return;
+  g_object_set_data (G_OBJECT (w), "gtkqt-menu-watch", item);
+  auto resync = +[] (GtkWidget *, gpointer, GtkWidget *it) { menu_item_sync_box (it); };
+  if (GTK_IS_LABEL (w)) {
+    g_signal_connect_object (w, "notify::label", G_CALLBACK (+[] (GtkWidget *, GParamSpec *, GtkWidget *it) { menu_item_sync_box (it); }), item, (GConnectFlags) 0);
+    g_signal_connect_object (w, "notify::visible", G_CALLBACK (+[] (GtkWidget *, GParamSpec *, GtkWidget *it) { menu_item_sync_box (it); }), item, (GConnectFlags) 0);
+    return;
+  }
+  if (GTK_IS_CONTAINER (w)) {
+    g_signal_connect_object (w, "add", G_CALLBACK (+[] (GtkWidget *, GtkWidget *ch, GtkWidget *it) { menu_item_watch_box (it, ch); menu_item_sync_box (it); }), item, (GConnectFlags) 0);
+    g_signal_connect_object (w, "remove", G_CALLBACK (resync), item, G_CONNECT_AFTER);
+    for (GList *l = w->priv->children; l; l = l->next) menu_item_watch_box (item, (GtkWidget *) l->data);
+  }
+}
+
+void gtkqt_menu_item_redrawn (GtkWidget *item)
+{
+  if (s_menu_icon_grabbing || !item->priv || item->priv->destroyed || g_object_get_data (G_OBJECT (item), "gtkqt-menu-redraw")) return;
+  g_object_set_data (G_OBJECT (item), "gtkqt-menu-redraw", GINT_TO_POINTER (1));
+  g_object_ref (item);
+  QTimer::singleShot (0, [item] {
+    g_object_set_data (G_OBJECT (item), "gtkqt-menu-redraw", nullptr);
+    if (item->priv && !item->priv->destroyed) menu_item_sync_box (item);
+    g_object_unref (item);
+  });
+}
+
 static void menu_item_place (GtkContainer *c, GtkWidget *child)
 {
   /* GTK lets you put any widget into a menu item; we take the text of the
@@ -881,6 +977,11 @@ static void menu_item_place (GtkContainer *c, GtkWidget *child)
     };
     show (toggle, nullptr, GTK_WIDGET (c));
     g_signal_connect_object (toggle, "notify::active", G_CALLBACK (show), c, (GConnectFlags) 0);
+  }
+  if (!GTK_IS_LABEL (child)) {
+    menu_item_watch_box (GTK_WIDGET (c), child);
+    menu_item_sync_box (GTK_WIDGET (c));
+    return;
   }
   GtkWidget *label = find_label (child);
   if (!label) return;

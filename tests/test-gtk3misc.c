@@ -291,6 +291,25 @@ int main (int argc, char **argv)
     g_free (png); g_free (index); g_free (dir); g_free (root);
   }
 
+  /* ---------- accelerator labels as GTK writes them ---------- */
+  {
+    struct { guint key; GdkModifierType mods; const char *want; } acc[] = {
+      { GDK_KEY_c, GDK_SHIFT_MASK | GDK_CONTROL_MASK, "Shift+Ctrl+C" },
+      { GDK_KEY_v, GDK_CONTROL_MASK | GDK_MOD1_MASK, "Ctrl+Alt+V" },
+      { GDK_KEY_Delete, 0, "Delete" },
+      { GDK_KEY_Page_Up, GDK_CONTROL_MASK, "Ctrl+Page Up" },
+      { GDK_KEY_comma, GDK_CONTROL_MASK, "Ctrl+," },
+      { GDK_KEY_space, 0, "Space" },
+      { GDK_KEY_F1, 0, "F1" },
+    };
+    for (guint i = 0; i < G_N_ELEMENTS (acc); i++) {
+      gchar *l = gtk_accelerator_get_label (acc[i].key, acc[i].mods);
+      if (strcmp (l, acc[i].want)) fprintf (stderr, "accel label %s, want %s\n", l, acc[i].want);
+      CHECK (!strcmp (l, acc[i].want));
+      g_free (l);
+    }
+  }
+
   /* ---------- only letters change case: keypad keys stay themselves ---------- */
   CHECK (gdk_keyval_to_lower (GDK_KEY_KP_Enter) == GDK_KEY_KP_Enter);
   CHECK (gdk_keyval_to_lower (GDK_KEY_KP_1) == GDK_KEY_KP_1);

@@ -325,6 +325,8 @@ bool gtkqt_combo_ellipsizes (GtkWidget *combo);   /* its text cell ellipsizes */
 class QPainter;
 /* a tree view given its window's first focus puts its cursor on the first row (treeview.cpp) */
 void gtkqt_tree_view_focus_to_cursor (QWidget *w);
+/* a widget inside a menu item asked to be drawn again: its icon is retaken (menus.cpp) */
+void gtkqt_menu_item_redrawn (GtkWidget *item);
 bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled);   /* draws cells packed at the end */
 void gtkqt_emit_style_updated (GtkWidget *widget);   /* GTK 3 "style-updated" */
 void gtkqt_style_updated_all (void);   /* soon, to every widget with a style */

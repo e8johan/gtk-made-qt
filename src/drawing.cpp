@@ -915,6 +915,35 @@ static const struct { const char *name; guint val; int deprecated; } key_names[]
 
 const gchar *gdk_keyval_name (guint keyval)
 {
+  /* of several names for one key, the one GDK gives (Page_Up, not Prior:
+   * programs show it, in shortcut labels); taken from GDK 3 itself */
+  static const struct { guint val; const char *name; } gdk_choice[] = {
+  { 0xff3c, "Hangul_SingleCandidate" },
+  { 0xff3d, "Hangul_MultipleCandidate" },
+  { 0xff3e, "Hangul_PreviousCandidate" },
+  { 0xff23, "Henkan" },
+  { 0xff55, "Page_Up" },
+  { 0xff56, "Page_Down" },
+  { 0xff7e, "Arabic_switch" },
+  { 0xff9a, "KP_Page_Up" },
+  { 0xfe53, "dead_perispomeni" },
+  { 0xfe8a, "dead_small_schwa" },
+  { 0xfe8b, "dead_capital_schwa" },
+  { 0xab, "guillemotleft" },
+  { 0xba, "masculine" },
+  { 0xbb, "guillemotright" },
+  { 0xd0, "Eth" },
+  { 0xd8, "Ooblique" },
+  { 0xde, "Thorn" },
+  { 0xf8, "ooblique" },
+  { 0x3a2, "kappa" },
+  { 0x7a5, "Greek_IOTAdiaeresis" },
+  { 0x7cb, "Greek_LAMBDA" },
+  { 0x7eb, "Greek_lambda" },
+  { 0xcf7, "hebrew_kuf" },
+  { 0xcfa, "hebrew_taf" },
+  };
+  for (auto &c : gdk_choice) if (c.val == keyval) return c.name;
   for (auto &k : key_names) if (k.val == keyval && !k.deprecated) return k.name;
   for (auto &k : key_names) if (k.val == keyval) return k.name;
   if (keyval >= GDK_KEY_F1 && keyval <= GDK_KEY_F24) {

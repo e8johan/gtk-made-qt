@@ -672,11 +672,30 @@ void gtk_accelerator_set_default_mod_mask (GdkModifierType mask) { s_default_mod
 GdkModifierType gtk_accelerator_get_default_mod_mask (void) { return (GdkModifierType) s_default_mod_mask; }
 } /* extern "C" */
 
-/* the accelerator as people read it, in Qt's (the platform's) words */
+/* the accelerator as GTK writes it for people: modifiers in GTK's order
+ * ("Shift+Ctrl+Alt+"), a printable key as its upper-case character, any
+ * other key by its name ("Delete", "Page Up"); programs show this text
+ * themselves (GIMP's menus and shortcut editor) */
 extern "C" gchar *gtk_accelerator_get_label (guint key, GdkModifierType mods)
 {
-  gchar *name = gtk_accelerator_name (key, mods);
-  QKeySequence seq = gtkqt_accel_to_keyseq (name);
-  g_free (name);
-  return g_strdup (seq.toString (QKeySequence::NativeText).toUtf8 ().constData ());
+  static const struct { guint mask; const char *name; } mod_names[] = {
+    { GDK_SHIFT_MASK, "Shift" }, { GDK_CONTROL_MASK, "Ctrl" }, { GDK_MOD1_MASK, "Alt" },
+    { GDK_MOD2_MASK, "Mod2" }, { GDK_MOD3_MASK, "Mod3" }, { GDK_MOD4_MASK, "Mod4" }, { GDK_MOD5_MASK, "Mod5" },
+    { GDK_SUPER_MASK, "Super" }, { GDK_HYPER_MASK, "Hyper" }, { GDK_META_MASK, "Meta" },
+  };
+  GString *s = g_string_new (nullptr);
+  for (const auto &m : mod_names)
+    if (mods & m.mask) { g_string_append (s, m.name); g_string_append_c (s, '+'); }
+  gunichar ch = gdk_keyval_to_unicode (key);
+  if (ch && (ch == ' ' || g_unichar_isgraph (ch))) {
+    if (ch == ' ') g_string_append (s, "Space");
+    else if (ch == '\\') g_string_append (s, "Backslash");
+    else g_string_append_unichar (s, g_unichar_toupper (ch));
+  } else if (const gchar *n = gdk_keyval_name (gdk_keyval_to_lower (key))) {
+    if (n[0] && !n[1]) g_string_append_c (s, g_ascii_toupper (n[0]));
+    else for (const gchar *c = n; *c; c++) g_string_append_c (s, *c == '_' ? ' ' : *c);
+  } else if (s->len) {
+    g_string_truncate (s, s->len - 1);   /* no key: the modifiers alone */
+  }
+  return g_string_free (s, FALSE);
 }

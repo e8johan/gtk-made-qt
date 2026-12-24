@@ -408,3 +408,10 @@ Things that cost time once; check here before debugging something similar.
 - gtk_entry_set_width_chars on a spin button sizes the text alone; as a
   QWidget minimum width it squeezed the buttons into the same room
   (an explicit minimum overrides minimumSizeHint in Qt layouts).
+- A menu item may hold any widget: GIMP packs a box with a swatch, the
+  label and a shortcut label. The first label is the text, a later one
+  the shortcut (after a tab, which QMenu draws without binding it), any
+  other widget the icon, as a picture of it taken when the menu opens.
+- gtk_accelerator_get_label is GTK's text, not Qt's: "Shift+Ctrl+C",
+  "Delete", "Page Up"; programs show it themselves. gdk_keyval_name picks
+  GDK's name among aliases (Page_Up, not Prior).
