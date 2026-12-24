@@ -397,3 +397,14 @@ Things that cost time once; check here before debugging something similar.
   headers keep the image name in one).
 - GtkWidgetClass has default handlers returning FALSE for every event
   slot; subclasses chain up to them (GimpPopup's map-event).
+- Qt has one global icon theme; a GtkIconTheme of its own
+  (gtk_icon_theme_new + set_custom_theme, GIMP's icon theme previews) must
+  not change it, or every icon in the program switches to that theme.
+  Its theme and search path apply only while a lookup goes through it.
+- A window gives its first focus as it is shown, active or not; a tree
+  view taking it puts its cursor on (and selects) the first row, so
+  windows that never become active (no window manager) still show GIMP's
+  first preferences page.
+- gtk_entry_set_width_chars on a spin button sizes the text alone; as a
+  QWidget minimum width it squeezed the buttons into the same room
+  (an explicit minimum overrides minimumSizeHint in Qt layouts).

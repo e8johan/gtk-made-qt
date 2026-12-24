@@ -1854,7 +1854,13 @@ public:
   {
     bool had_cursor = currentIndex ().isValid ();
     QTreeView::focusInEvent (e);
-    if (had_cursor || !gw || gw->priv->destroyed || !selectionModel ()) return;
+    if (!had_cursor) focus_to_cursor ();
+  }
+  /* also when its window gives it the first focus, active or not (GTK
+   * moves the focus into the window as it is shown) */
+  void focus_to_cursor ()
+  {
+    if (!gw || gw->priv->destroyed || !selectionModel ()) return;
     QModelIndex i = currentIndex ();
     if (!i.isValid ()) {
       i = model () ? model ()->index (0, 0, rootIndex ()) : QModelIndex ();
@@ -4231,3 +4237,9 @@ void gtk_icon_view_get_drag_dest_item (GtkIconView *v, GtkTreePath **path, GtkIc
 }
 
 } /* extern "C" */
+
+void gtkqt_tree_view_focus_to_cursor (QWidget *w)
+{
+  if (auto *tv = dynamic_cast<GtkQtTreeView *> (w))
+    if (!tv->currentIndex ().isValid () || !tv->selectionModel () || !tv->selectionModel ()->hasSelection ()) tv->focus_to_cursor ();
+}

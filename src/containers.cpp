@@ -328,6 +328,7 @@ void gtkqt_window_before_show (GtkWidget *w)
     }
     if (best) {
       best->setFocus (Qt::TabFocusReason);
+      gtkqt_tree_view_focus_to_cursor (best);
       /* not the user's keyboard: no focus indicator yet (GTK's focus-visible) */
       guard->setAttribute (Qt::WA_KeyboardFocusChange, false);
     }

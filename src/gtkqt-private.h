@@ -323,6 +323,8 @@ int gtkqt_css_generation (void);
 extern int gtkqt_icon_style;   /* CSS -gtk-icon-style on *: 0 requested, 1 regular, 2 symbolic */
 bool gtkqt_combo_ellipsizes (GtkWidget *combo);   /* its text cell ellipsizes */
 class QPainter;
+/* a tree view given its window's first focus puts its cursor on the first row (treeview.cpp) */
+void gtkqt_tree_view_focus_to_cursor (QWidget *w);
 bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled);   /* draws cells packed at the end */
 void gtkqt_emit_style_updated (GtkWidget *widget);   /* GTK 3 "style-updated" */
 void gtkqt_style_updated_all (void);   /* soon, to every widget with a style */

@@ -2181,6 +2181,12 @@ void gtk_editable_delete_selection (GtkEditable *editable) { if (QLineEdit *l = 
 
 void gtk_editable_set_width_chars (GtkEditable *editable, gint n_chars)
 {
+  /* a spin button's width_chars is its text's width, buttons aside
+   * (its size hint reads it) */
+  if (GTK_IS_SPIN_BUTTON (editable)) {
+    if (QWidget *qw = gtkqt_qw ((GtkWidget *) editable)) { qw->setProperty ("_gtkqt_width_chars", n_chars); qw->updateGeometry (); }
+    return;
+  }
   if (QLineEdit *l = editable_line (editable)) {
     QWidget *qw = gtkqt_qw ((GtkWidget *) editable);
     int w = n_chars > 0 ? l->fontMetrics ().averageCharWidth () * n_chars + 12 : 0;

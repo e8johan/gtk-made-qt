@@ -721,6 +721,13 @@ public:
     if (!down) return h;
     QFontMetrics fm (lineEdit () ? lineEdit ()->font () : font ());
     int text = 30;
+    QVariant wc = property ("_gtkqt_width_chars");
+    if (wc.isValid () && wc.toInt () >= 0) {
+      /* gtk_entry_set_width_chars: so many of the widest of an average
+       * character and a digit */
+      int cw = qMax (fm.averageCharWidth (), fm.horizontalAdvance (QLatin1Char ('0')));
+      text = wc.toInt () * cw;
+    } else
     for (double v : { maximum (), minimum () }) {
       QString s = QString::number (qBound (-1e7, v, 1e7), 'f', decimals ());
       if (s.startsWith ('-') && s.mid (1).count (QRegularExpression ("[1-9]")) == 0) s.remove (0, 1);

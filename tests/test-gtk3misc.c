@@ -7,6 +7,7 @@
  * sensitivity on tool items, and a message dialog sized to its text.
  */
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -262,6 +263,33 @@ int main (int argc, char **argv)
 
   gtk_widget_destroy (kd);
   CHECK (kd_alive == NULL);
+
+  /* ---------- a theme object of its own keeps its theme to itself ---------- */
+  {
+    gchar *root = g_dir_make_tmp ("gtkqt-icons-XXXXXX", NULL);
+    gchar *dir = g_build_filename (root, "ProbeTheme", "16x16", "apps", NULL);
+    g_mkdir_with_parents (dir, 0755);
+    gchar *index = g_build_filename (root, "ProbeTheme", "index.theme", NULL);
+    CHECK (g_file_set_contents (index, "[Icon Theme]\nName=ProbeTheme\nDirectories=16x16/apps\n\n[16x16/apps]\nSize=16\nType=Fixed\n", -1, NULL));
+    GdkPixbuf *px = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
+    gdk_pixbuf_fill (px, 0xff0000ff);
+    gchar *png = g_build_filename (dir, "gtkqt-probe-only.png", NULL);
+    CHECK (gdk_pixbuf_save (px, png, "png", NULL, NULL));
+    GtkIconTheme *own = gtk_icon_theme_new ();
+    const gchar *paths[] = { root, NULL };
+    gtk_icon_theme_set_search_path (own, paths, 1);
+    gtk_icon_theme_set_custom_theme (own, "ProbeTheme");
+    CHECK (gtk_icon_theme_has_icon (own, "gtkqt-probe-only"));
+    CHECK (!gtk_icon_theme_has_icon (gtk_icon_theme_get_default (), "gtkqt-probe-only"));
+    GdkPixbuf *loaded = gtk_icon_theme_load_icon (own, "gtkqt-probe-only", 16, 0, NULL);
+    CHECK (loaded && gdk_pixbuf_get_width (loaded) == 16);
+    g_object_unref (loaded);
+    CHECK (gtk_icon_theme_has_icon (gtk_icon_theme_get_default (), "gtkqt-test-turtle"));   /* still the program's */
+    g_object_unref (own);
+    g_object_unref (px);
+    g_unlink (png); g_unlink (index);
+    g_free (png); g_free (index); g_free (dir); g_free (root);
+  }
 
   /* ---------- only letters change case: keypad keys stay themselves ---------- */
   CHECK (gdk_keyval_to_lower (GDK_KEY_KP_Enter) == GDK_KEY_KP_Enter);
