@@ -1096,6 +1096,14 @@ void css_parse (CssData &d, const QByteArray &input, const QString &dir, int dep
       if (dl.first.startsWith ("padding") || dl.first.startsWith ("margin") || dl.first.startsWith ("border")
           || dl.first == "min-width" || dl.first == "min-height")
         box_decls << dl;
+      else if (dl.first == "background-color" || dl.first == "background") {
+        /* the colour of a node Qt has no widget for (an entry's progress) */
+        GdkRGBA c;
+        if (parse_color (dl.second.trimmed (), &c, &d.colors))
+          box_decls << qMakePair (QByteArray ("background-color"),
+                                  QByteArray::number ((qulonglong) ((guint) (c.alpha * 255 + .5) << 24 | (guint) (c.red * 255 + .5) << 16
+                                                                    | (guint) (c.green * 255 + .5) << 8 | (guint) (c.blue * 255 + .5))));
+      }
     QList<QPair<QByteArray, QByteArray>> sp_decls;
     for (const auto &dl : decls)
       if (dl.first.startsWith ('-') && !dl.first.startsWith ("-gtk-") && dl.first.indexOf ('-', 1) > 1) sp_decls << dl;
@@ -1468,7 +1476,8 @@ bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, Gtk
         if (k == "border-style") continue;
         for (const QByteArray &x : v.simplified ().split (' '))
           if (int p = css_px (x); p >= 0 && !x.isEmpty () && (isdigit ((unsigned char) x[0]) || x[0] == '.')) { for (int &y : out->border) y = p; break; }
-      } else if (k == "min-width") out->min_width = css_px (v);
+      } else if (k == "background-color") { out->bg = (guint) v.toULongLong (); out->bg_set = true; }
+      else if (k == "min-width") out->min_width = css_px (v);
       else if (k == "min-height") out->min_height = css_px (v);
       else
         for (int i = 0; i < 4; i++) {

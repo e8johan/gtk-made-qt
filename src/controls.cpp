@@ -2050,6 +2050,12 @@ void gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction)
   if (fraction <= 0) { l->setStyleSheet (QString ()); return; }
   QColor hl = l->palette ().color (QPalette::Highlight), base = l->palette ().color (QPalette::Base);
   hl.setAlpha (110);
+  /* the theme's colour for the entry's progress node (GIMP's spin scales) */
+  GtkQtCssBox box;
+  if (gtkqt_css_subnode_box (GTK_WIDGET (entry), { QByteArray ("entry"), QByteArray ("progress") }, &box) && box.bg_set)
+    hl = QColor::fromRgba (box.bg);
+  else if (gtkqt_css_subnode_box (GTK_WIDGET (entry), { QByteArray ("progress") }, &box) && box.bg_set)
+    hl = QColor::fromRgba (box.bg);
   double stop = qMin (fraction, 0.9999);
   l->setStyleSheet (QStringLiteral ("QLineEdit { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:%3 %1, "
                                     "stop:%4 %2, stop:1 %2); }")

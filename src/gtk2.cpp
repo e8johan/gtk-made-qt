@@ -2483,6 +2483,10 @@ struct DragState {
   QPoint hot;
 };
 static void drag_state_free (gpointer p) { delete (DragState *) p; }
+const QMimeData *gtkqt_drag_context_mime (GdkDragContext *c)
+{
+  return c && c->windowing_data ? ((DragState *) c->windowing_data)->mime : nullptr;
+}
 static DragState *drag_state (GdkDragContext *c)
 {
   if (!c) return nullptr;

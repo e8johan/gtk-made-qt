@@ -415,3 +415,12 @@ Things that cost time once; check here before debugging something similar.
 - gtk_accelerator_get_label is GTK's text, not Qt's: "Shift+Ctrl+C",
   "Delete", "Page Up"; programs show it themselves. gdk_keyval_name picks
   GDK's name among aliases (Page_Up, not Prior).
+- Subclasses chain up to GtkNotebook's drag_motion/drag_drop without a
+  NULL check (GIMP's dockbook): a vfunc real GTK fills in must not be
+  NULL in ours, or the chain-up jumps to address 0.
+- GTK detaches a notebook tab once the pointer is four drag thresholds
+  outside the tab area in any direction, not only above or below it.
+- A window is realized (style-updated runs, where GIMP sets its default
+  size) before its first size and place are worked out; GTK sizes a new
+  window on its next frame, so we look once more after the code that
+  showed it has filled it, unless it was resized or moved meanwhile.

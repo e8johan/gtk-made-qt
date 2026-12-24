@@ -305,6 +305,8 @@ QList<GtkBindingSet *> gtkqt_css_binding_sets (GtkWidget *widget);  /* -gtk-key-
 struct GtkQtCssBox {
   int padding[4] = { 0, 0, 0, 0 }, border[4] = { 0, 0, 0, 0 }, margin[4] = { 0, 0, 0, 0 };
   int min_width = -1, min_height = -1;
+  unsigned bg = 0;      /* background-color as 0xAARRGGBB, if bg_set */
+  bool bg_set = false;
   bool set = false;
 };
 /* the box of a widget's node, looked up again when the style sheets change
@@ -327,6 +329,9 @@ class QPainter;
 void gtkqt_tree_view_focus_to_cursor (QWidget *w);
 /* a widget inside a menu item asked to be drawn again: its icon is retaken (menus.cpp) */
 void gtkqt_menu_item_redrawn (GtkWidget *item);
+/* the Qt data a drag context carries at its destination (gtk2.cpp) */
+class QMimeData;
+const QMimeData *gtkqt_drag_context_mime (GdkDragContext *ctx);
 bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled);   /* draws cells packed at the end */
 void gtkqt_emit_style_updated (GtkWidget *widget);   /* GTK 3 "style-updated" */
 void gtkqt_style_updated_all (void);   /* soon, to every widget with a style */
