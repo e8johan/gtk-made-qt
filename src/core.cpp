@@ -14,6 +14,10 @@
 #include <gobject/gvaluecollector.h>
 
 #include <QPainter>
+#include <QIconEngine>
+#include <QDir>
+#include <QSettings>
+#include <QDirIterator>
 #include <QtWidgets>
 #include <QEventLoop>
 #include <QKeySequence>
@@ -660,6 +664,80 @@ QString gtkqt_stock_label (const gchar *stock_id)
   return s ? gtkqt_mnemonic (s->label) : QString ();
 }
 
+int gtkqt_icon_style = 0;
+
+/* GTK draws a "-symbolic" icon in the text colour (its SVGs are grey
+ * placeholders): the icon's shape, filled with the palette's text colour
+ * for the mode it is drawn in */
+class GtkQtSymbolicIconEngine : public QIconEngine {
+public:
+  explicit GtkQtSymbolicIconEngine (const QIcon &base) : base (base) {}
+  QIconEngine *clone () const override { return new GtkQtSymbolicIconEngine (base); }
+  QString key () const override { return QStringLiteral ("gtkqt-symbolic"); }
+  QSize actualSize (const QSize &size, QIcon::Mode mode, QIcon::State state) override { return base.actualSize (size, mode, state); }
+  QList<QSize> availableSizes (QIcon::Mode mode, QIcon::State state) override { return base.availableSizes (mode, state); }
+  bool isNull () override { return base.isNull (); }
+  QPixmap pixmap (const QSize &size, QIcon::Mode mode, QIcon::State state) override { return scaledPixmap (size, mode, state, 1.0); }
+  QPixmap scaledPixmap (const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+  {
+    QPixmap pm = base.pixmap (size, scale, QIcon::Normal, state);
+    if (pm.isNull ()) return pm;
+    QPalette pal = QGuiApplication::palette ();
+    QColor c = pal.color (mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active,
+                          mode == QIcon::Selected ? QPalette::HighlightedText : QPalette::WindowText);
+    QPainter p (&pm);
+    p.setCompositionMode (QPainter::CompositionMode_SourceIn);
+    p.fillRect (pm.rect (), c);
+    return pm;
+  }
+  void paint (QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
+  {
+    qreal dpr = painter->device () ? painter->device ()->devicePixelRatioF () : 1.0;
+    QPixmap pm = scaledPixmap (rect.size (), mode, state, dpr);
+    painter->drawPixmap (rect, pm);
+  }
+private:
+  QIcon base;
+};
+/* Qt's theme lookup falls back to shorter names ("foo-symbolic" finds a
+ * colour "foo"): a symbolic icon is only one the theme really has. The
+ * names in the current theme, the themes it inherits and hicolor, kept
+ * until the theme or the search path changes. */
+static bool theme_has_icon (const QString &name)
+{
+  static QString cached_key;
+  static QSet<QString> names;
+  QStringList paths = QIcon::themeSearchPaths ();
+  QString key = QIcon::themeName () + QLatin1Char ('|') + paths.join (QLatin1Char (':'));
+  if (key != cached_key) {
+    cached_key = key;
+    names.clear ();
+    QStringList themes { QIcon::themeName () }, done;
+    while (!themes.isEmpty ()) {
+      QString t = themes.takeFirst ();
+      if (t.isEmpty () || done.contains (t)) continue;
+      done << t;
+      for (const QString &base : paths) {
+        QDir dir (base + QLatin1Char ('/') + t);
+        if (!dir.exists ()) continue;
+        QSettings index (dir.filePath (QStringLiteral ("index.theme")), QSettings::IniFormat);
+        for (const QString &parent : index.value (QStringLiteral ("Icon Theme/Inherits")).toStringList ()) themes << parent.trimmed ();
+        QDirIterator it (dir.path (), { QStringLiteral ("*.svg"), QStringLiteral ("*.png"), QStringLiteral ("*.xpm") }, QDir::Files,
+                         QDirIterator::Subdirectories | QDirIterator::FollowSymlinks);
+        while (it.hasNext ()) names.insert (QFileInfo (it.next ()).completeBaseName ());
+      }
+      if (themes.isEmpty () && !done.contains (QStringLiteral ("hicolor"))) themes << QStringLiteral ("hicolor");
+    }
+  }
+  return names.contains (name);
+}
+static QIcon symbolic_icon (const QString &name)
+{
+  if (!theme_has_icon (name)) return QIcon ();
+  QIcon icon = QIcon::fromTheme (name);
+  return icon.isNull () ? icon : QIcon (new GtkQtSymbolicIconEngine (icon));
+}
+
 QIcon gtkqt_icon (const gchar *icon_name)
 {
   if (!icon_name || !*icon_name) return QIcon ();
@@ -676,15 +754,20 @@ QIcon gtkqt_icon (const gchar *icon_name)
   QString name = QString::fromUtf8 (icon_name);
   if (name.startsWith ('/') && QFile::exists (name))
     return QIcon (name);
-  QIcon icon = QIcon::fromTheme (name);
-  if (!icon.isNull ()) return icon;
-  if (name.endsWith (QLatin1String ("-symbolic"))) {
-    icon = QIcon::fromTheme (name.chopped (9));
+  bool sym = name.endsWith (QLatin1String ("-symbolic"));
+  QString regular = sym ? name.chopped (9) : name, symbolic = sym ? name : name + QLatin1String ("-symbolic");
+  QIcon icon;
+  /* the theme's -gtk-icon-style picks the form first, then the other */
+  if (gtkqt_icon_style == 2 || (gtkqt_icon_style == 0 && sym)) {
+    icon = symbolic_icon (symbolic);
     if (!icon.isNull ()) return icon;
+    icon = QIcon::fromTheme (regular);
   } else {
-    icon = QIcon::fromTheme (name + QLatin1String ("-symbolic"));   /* themes with only symbolic forms */
+    icon = QIcon::fromTheme (regular);
     if (!icon.isNull ()) return icon;
+    icon = symbolic_icon (symbolic);   /* themes with only symbolic forms */
   }
+  if (!icon.isNull ()) return icon;
   /* Fall back on Qt's built-in standard pixmaps for the common ones. */
   static const struct { const char *name; QStyle::StandardPixmap sp; } fallbacks[] = {
     { "dialog-information", QStyle::SP_MessageBoxInformation }, { "dialog-warning", QStyle::SP_MessageBoxWarning },
@@ -990,12 +1073,59 @@ static void widget_default_realize (GtkWidget *w)
   gtkqt_gdk_window (w);
 }
 
+/* GTK 3's "style-updated": the widget's style was computed again. GTK
+ * emits it once a widget has a style (in a window, or realized), when a
+ * screen-wide style provider or the theme changes, and when the widget's
+ * classes or name change; programs read their style properties there. */
+static GQuark styled_quark (void)
+{
+  static GQuark q = g_quark_from_static_string ("gtkqt-styled");
+  return q;
+}
+void gtkqt_emit_style_updated (GtkWidget *w)
+{
+  if (gtkqt_api != 3 || !w || !w->priv || w->priv->destroyed) return;
+  g_object_set_qdata (G_OBJECT (w), styled_quark (), GINT_TO_POINTER (1));
+  g_object_ref (w);
+  g_signal_emit_by_name (w, "style-updated");
+  g_object_unref (w);
+}
+static void style_updated_first (GtkWidget *w)
+{
+  if (gtkqt_api == 3 && w && !g_object_get_qdata (G_OBJECT (w), styled_quark ())) gtkqt_emit_style_updated (w);
+}
+/* after a provider or theme change: every widget that has a style, once,
+ * from the main loop (several providers are often added in a row) */
+void gtkqt_style_updated_all (void)
+{
+  if (gtkqt_api != 3 || !QCoreApplication::instance ()) return;
+  static bool queued = false;
+  if (queued) return;
+  queued = true;
+  QTimer::singleShot (0, qApp, [] {
+    queued = false;
+    QList<GtkWidget *> list;
+    for (QWidget *qw : QApplication::allWidgets ()) {
+      auto *w = (GtkWidget *) qw->property ("_gtkqt_widget").value<void *> ();
+      if (w && w->priv && !w->priv->destroyed && g_object_get_qdata (G_OBJECT (w), styled_quark ()) && !list.contains (w)) {
+        g_object_ref (w);
+        list << w;
+      }
+    }
+    for (GtkWidget *w : list) {
+      gtkqt_emit_style_updated (w);
+      g_object_unref (w);
+    }
+  });
+}
+
 /* GTK emits realize before a widget is first drawn; GTK 1/2 custom widgets
  * create their GdkWindow there. */
 static void ensure_realized (GtkWidget *w)
 {
   if (!w || (w->flags & GTK_REALIZED) || !w->priv || w->priv->destroyed) return;
   if (w->parent && !(w->parent->flags & GTK_REALIZED)) ensure_realized (w->parent);
+  style_updated_first (w);
   w->flags |= GTK_REALIZED;
   g_signal_emit (w, widget_signals[SIG_REALIZE], 0);
 }
@@ -2124,6 +2254,7 @@ void gtk_widget_set_name (GtkWidget *widget, const gchar *name)
 {
   if (QObject *o = gtkqt_obj (widget)) o->setObjectName (gtkqt_str (name));
   if (QWidget *qw = gtkqt_qw (widget); qw && qw->isVisible ()) gtkqt_rc_style_widget (widget, true);
+  if (g_object_get_qdata (G_OBJECT (widget), styled_quark ())) gtkqt_emit_style_updated (widget);
 }
 
 const gchar *gtk_widget_get_name (GtkWidget *widget)
@@ -2589,6 +2720,7 @@ void gtk_widget_add_css_class (GtkWidget *widget, const char *css_class)
     apply_css_class (qw, cls, true);
     if (qw->isVisible ()) gtkqt_rc_style_widget (widget, true);
   }
+  if (g_object_get_qdata (G_OBJECT (widget), styled_quark ())) gtkqt_emit_style_updated (widget);
 }
 
 void gtk_widget_remove_css_class (GtkWidget *widget, const char *css_class)
@@ -2599,6 +2731,7 @@ void gtk_widget_remove_css_class (GtkWidget *widget, const char *css_class)
     apply_css_class (qw, cls, false);
     if (qw->isVisible ()) gtkqt_rc_style_widget (widget, true);
   }
+  if (g_object_get_qdata (G_OBJECT (widget), styled_quark ())) gtkqt_emit_style_updated (widget);
 }
 
 gboolean gtk_widget_has_css_class (GtkWidget *widget, const char *css_class)
@@ -2735,6 +2868,7 @@ static GtkWidget *anchored_toplevel (GtkWidget *w)
 static void hierarchy_changed (GtkWidget *w, GtkWidget *previous)
 {
   g_object_ref (w);
+  if (!previous) style_updated_first (w);   /* now in a window: it has a style */
   g_signal_emit_by_name (w, "hierarchy-changed", previous);
   for (GList *l = w->priv ? w->priv->children : nullptr; l; l = l->next) hierarchy_changed ((GtkWidget *) l->data, previous);
   g_object_unref (w);
@@ -3420,6 +3554,8 @@ static void style_value (GtkWidget *w, GParamSpec *ps, GValue *v)
     if (!strcmp (n, "default-border") || !strcmp (n, "inner-border")) b.left = b.right = b.top = b.bottom = 1;
     g_value_set_boxed (v, &b);
   }
+  /* the theme's "-Type-name: value" wins, as in GTK 3 */
+  gtkqt_css_style_property (w, ps, v);
 }
 
 extern "C" {

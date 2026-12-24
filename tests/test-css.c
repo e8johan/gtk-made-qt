@@ -55,6 +55,22 @@ static int is_rgb (GdkColor c, int r, int g, int b)
   return abs ((c.red >> 8) - r) <= 1 && abs ((c.green >> 8) - g) <= 1 && abs ((c.blue >> 8) - b) <= 1;
 }
 
+/* a program's widget with style properties, as GIMP's tool palette */
+typedef GtkBox TestPalette;
+typedef GtkBoxClass TestPaletteClass;
+G_DEFINE_TYPE (TestPalette, test_palette, GTK_TYPE_BOX)
+static void test_palette_init (TestPalette *p) { (void) p; }
+static void test_palette_class_init (TestPaletteClass *k)
+{
+  gtk_widget_class_install_style_property (GTK_WIDGET_CLASS (k), g_param_spec_enum ("tool-icon-size", NULL, NULL, GTK_TYPE_ICON_SIZE,
+                                                                                    GTK_ICON_SIZE_BUTTON, G_PARAM_READABLE));
+  gtk_widget_class_install_style_property (GTK_WIDGET_CLASS (k), g_param_spec_int ("content-spacing", NULL, NULL, 0, 100, 1, G_PARAM_READABLE));
+  gtk_widget_class_install_style_property (GTK_WIDGET_CLASS (k), g_param_spec_boolean ("label-bold", NULL, NULL, TRUE, G_PARAM_READABLE));
+}
+
+static int style_updates;
+static void on_style_updated (GtkWidget *w, gpointer d) { (void) w; (void) d; style_updates++; }
+
 int main (int argc, char **argv)
 {
   gchar *dir = g_dir_make_tmp ("gtkqt-css-XXXXXX", NULL);
@@ -194,6 +210,38 @@ int main (int argc, char **argv)
   CHECK (!key (text, GDK_KEY_a, GDK_CONTROL_MASK));
   gtk_text_buffer_get_iter_at_mark (b, &it, gtk_text_buffer_get_insert (b));
   CHECK (gtk_text_iter_get_offset (&it) == 7);
+
+  /* ---------- style properties from CSS ---------- */
+  GtkWidget *pal = g_object_new (test_palette_get_type (), NULL);
+  g_object_ref_sink (pal);
+  /* "style-updated" once it is in a window, and after a screen provider */
+  g_signal_connect (pal, "style-updated", G_CALLBACK (on_style_updated), NULL);
+  GtkWidget *sw = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  CHECK (style_updates == 0);
+  gtk_container_add (GTK_CONTAINER (sw), pal);
+  CHECK (style_updates == 1);
+  GtkIconSize isz;
+  int spacing;
+  gboolean bold;
+  gtk_widget_style_get (pal, "tool-icon-size", &isz, "content-spacing", &spacing, "label-bold", &bold, NULL);
+  CHECK (isz == GTK_ICON_SIZE_BUTTON && spacing == 1 && bold);   /* the defaults */
+  GtkCssProvider *sp = gtk_css_provider_new ();
+  CHECK (gtk_css_provider_load_from_data (sp,
+    "* { -TestPalette-tool-icon-size: large-toolbar; -TestPalette-content-spacing: 2; }\n"
+    "TestPalette { -TestPalette-content-spacing: 5; -TestPalette-label-bold: 0; }\n", -1, NULL));
+  gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (sp), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (style_updates == 2);
+  gtk_style_context_add_class (gtk_widget_get_style_context (pal), "big");
+  CHECK (style_updates == 3);
+  gtk_widget_style_get (pal, "tool-icon-size", &isz, "content-spacing", &spacing, "label-bold", &bold, NULL);
+  CHECK (isz == GTK_ICON_SIZE_LARGE_TOOLBAR);
+  CHECK (spacing == 5);   /* the type selector is more specific than * */
+  CHECK (!bold);
+  gtk_style_context_remove_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (sp));
+  g_object_unref (sp);
+  gtk_widget_destroy (sw);
+  g_object_unref (pal);
 
   gtk_widget_destroy (win);
   printf ("css: all checks passed\n");

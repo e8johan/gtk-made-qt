@@ -87,9 +87,13 @@ struct CssRule { Selector sel; StyleProps props; int order; };
 /* box declarations (padding, border, margin, min sizes): only internal
  * nodes ask for them (gtkqt_css_subnode_box), widgets keep Qt's metrics */
 struct BoxRule { Selector sel; QList<QPair<QByteArray, QByteArray>> decls; int order; };
+/* widget style properties: "-GimpToolPalette-tool-icon-size: large-toolbar"
+ * (names kept lower case: declarations are) */
+struct StylePropRule { Selector sel; QByteArray name, value; int order; };
 struct CssData {
   QList<CssRule> rules;
   QList<BoxRule> boxes;
+  QList<StylePropRule> style_props;
   QHash<QByteArray, GdkRGBA> colors;   /* @define-color */
   QByteArray source;                   /* gtk_css_provider_to_string */
 };
@@ -1076,7 +1080,23 @@ void css_parse (CssData &d, const QByteArray &input, const QString &dir, int dep
       if (dl.first.startsWith ("padding") || dl.first.startsWith ("margin") || dl.first.startsWith ("border")
           || dl.first == "min-width" || dl.first == "min-height")
         box_decls << dl;
+    QList<QPair<QByteArray, QByteArray>> sp_decls;
+    for (const auto &dl : decls)
+      if (dl.first.startsWith ('-') && !dl.first.startsWith ("-gtk-") && dl.first.indexOf ('-', 1) > 1) sp_decls << dl;
+    /* "* { -gtk-icon-style: symbolic }": how every icon is looked up */
+    for (const auto &dl : decls)
+      if (dl.first == "-gtk-icon-style")
+        for (const QByteArray &one : split_args (selectors))
+          if (one.trimmed () == "*") {
+            QByteArray v = dl.second.trimmed ().toLower ();
+            gtkqt_icon_style = v == "symbolic" ? 2 : v == "regular" ? 1 : 0;
+          }
     for (const QByteArray &one : split_args (selectors)) {
+      if (!sp_decls.isEmpty ()) {
+        Selector sel;
+        if (parse_box_selector (one, sel))
+          for (const auto &dl : sp_decls) d.style_props << StylePropRule { sel, dl.first, dl.second, css_order++ };
+      }
       if (!box_decls.isEmpty ()) {
         BoxRule b;
         if (parse_box_selector (one, b.sel)) { b.decls = box_decls; b.order = css_order++; d.boxes << b; }
@@ -1437,9 +1457,99 @@ bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, Gtk
   return true;
 }
 
+/* gtk_widget_style_get from CSS, as GTK 3 does: the best matching
+ * "-<OwnerType>-<name>" declaration, parsed for the property's type */
+bool gtkqt_css_style_property (GtkWidget *w, GParamSpec *ps, GValue *v)
+{
+  if (!w || !ps) return false;
+  QByteArray key = QByteArray ("-") + QByteArray (g_type_name (ps->owner_type)).toLower () + "-" + QByteArray (ps->name).toLower ();
+  QByteArray alt = key;
+  alt.replace ('_', '-');
+  struct Hit { guint prio; int spec, order; const StylePropRule *r; };
+  QList<Hit> hits;
+  auto collect = [&] (const QList<ProviderRef> &list) {
+    for (const ProviderRef &p : list) {
+      CssData *d = static_cast<CssData *> (g_object_get_data (G_OBJECT (p.provider), "gtkqt-css"));
+      if (!d) continue;
+      for (const StylePropRule &r : d->style_props)
+        if ((r.name == key || r.name == alt) && selector_matches (r.sel, w)) hits << Hit { p.priority, r.sel.specificity, r.order, &r };
+    }
+  };
+  collect (global_providers ());
+  if (QList<ProviderRef> *own = widget_providers (w)) collect (*own);
+  if (hits.isEmpty ()) return false;
+  const Hit *best = &hits[0];
+  for (const Hit &h : hits)
+    if (h.prio > best->prio || (h.prio == best->prio && (h.spec > best->spec || (h.spec == best->spec && h.order > best->order)))) best = &h;
+  QByteArray val = best->r->value.trimmed ();
+  if (val.size () >= 2 && (val[0] == '"' || val[0] == '\'')) val = val.mid (1, val.size () - 2);
+  GType t = G_VALUE_TYPE (v);
+  if (G_TYPE_IS_ENUM (t)) {
+    GEnumClass *ec = (GEnumClass *) g_type_class_ref (t);
+    GEnumValue *ev = g_enum_get_value_by_nick (ec, val.constData ());
+    if (!ev) ev = g_enum_get_value_by_name (ec, val.constData ());
+    bool ok = false;
+    int n = val.toInt (&ok);
+    if (!ev && ok) ev = g_enum_get_value (ec, n);
+    if (ev) g_value_set_enum (v, ev->value);
+    g_type_class_unref (ec);
+    return ev != nullptr;
+  }
+  if (G_TYPE_IS_FLAGS (t)) {
+    GFlagsClass *fc = (GFlagsClass *) g_type_class_ref (t);
+    guint f = 0;
+    bool any = false;
+    for (const QByteArray &part : val.split ('|')) {
+      GFlagsValue *fv = g_flags_get_value_by_nick (fc, part.trimmed ().constData ());
+      if (!fv) fv = g_flags_get_value_by_name (fc, part.trimmed ().constData ());
+      if (fv) { f |= fv->value; any = true; }
+    }
+    if (any) g_value_set_flags (v, f);
+    g_type_class_unref (fc);
+    return any;
+  }
+  bool ok = false;
+  double num = val.endsWith ("px") ? val.chopped (2).toDouble (&ok) : val.toDouble (&ok);
+  switch (G_TYPE_FUNDAMENTAL (t)) {
+  case G_TYPE_BOOLEAN:
+    if (val == "true" || val == "TRUE") { g_value_set_boolean (v, TRUE); return true; }
+    if (val == "false" || val == "FALSE") { g_value_set_boolean (v, FALSE); return true; }
+    if (ok) g_value_set_boolean (v, num != 0);
+    return ok;
+  case G_TYPE_INT: if (ok) g_value_set_int (v, (int) num); return ok;
+  case G_TYPE_UINT: if (ok) g_value_set_uint (v, (guint) qMax (0.0, num)); return ok;
+  case G_TYPE_LONG: if (ok) g_value_set_long (v, (long) num); return ok;
+  case G_TYPE_ULONG: if (ok) g_value_set_ulong (v, (gulong) qMax (0.0, num)); return ok;
+  case G_TYPE_FLOAT: if (ok) g_value_set_float (v, (float) num); return ok;
+  case G_TYPE_DOUBLE: if (ok) g_value_set_double (v, num); return ok;
+  case G_TYPE_STRING: g_value_set_string (v, val.constData ()); return true;
+  default: break;
+  }
+  if (t == GDK_TYPE_RGBA || t == gdk_color_get_type ()) {
+    GdkRGBA c;
+    CssData *d = static_cast<CssData *> (g_object_get_data (G_OBJECT (global_providers ().isEmpty () ? nullptr : global_providers ().last ().provider), "gtkqt-css"));
+    if (!parse_color (val, &c, d ? &d->colors : nullptr)) return false;
+    if (t == GDK_TYPE_RGBA) g_value_set_boxed (v, &c);
+    else {
+      GdkColor gc = { 0, (guint16) (c.red * 65535 + 0.5), (guint16) (c.green * 65535 + 0.5), (guint16) (c.blue * 65535 + 0.5) };
+      g_value_set_boxed (v, &gc);
+    }
+    return true;
+  }
+  if (t == gtk_border_get_type ()) {
+    int sides[4] = { 0, 0, 0, 0 };
+    css_sides (val, sides);
+    GtkBorder b = { (gint16) sides[3], (gint16) sides[1], (gint16) sides[0], (gint16) sides[2] };
+    g_value_set_boxed (v, &b);
+    return true;
+  }
+  return false;
+}
+
 void gtkqt_rc_restyle_all (void)
 {
   css_generation++;
+  gtkqt_style_updated_all ();
   if (!QCoreApplication::instance ()) return;
   if (!any_rules () && !widget_providers_exist && applied ().isEmpty ()) return;
   const auto all = QApplication::allWidgets ();

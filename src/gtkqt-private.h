@@ -309,6 +309,10 @@ struct GtkQtCssBox {
 };
 bool gtkqt_css_subnode_box (GtkWidget *widget, const QList<QByteArray> &subnodes, GtkQtCssBox *out);
 int gtkqt_css_generation (void);
+extern int gtkqt_icon_style;   /* CSS -gtk-icon-style on *: 0 requested, 1 regular, 2 symbolic */
+void gtkqt_emit_style_updated (GtkWidget *widget);   /* GTK 3 "style-updated" */
+void gtkqt_style_updated_all (void);   /* soon, to every widget with a style */
+bool gtkqt_css_style_property (GtkWidget *widget, GParamSpec *pspec, GValue *value);   /* -Type-name: from CSS */
 void       gtkqt_style_rc_color (GtkWidget *w, int kind, GtkStateType state, const GdkColor *c);  /* 0 fg 1 bg 2 text 3 base */
 void       gtkqt_style_rc_font (GtkWidget *w, const PangoFontDescription *font_desc);
 QImage     gtkqt_pixbuf_image (GdkPixbuf *pixbuf);
