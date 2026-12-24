@@ -323,7 +323,9 @@ endforeach()
 # go in directories of their own, so a system GTK's stay untouched;
 # gtk-made-qt-env points the introspection tools there.
 find_program(GTKQT_GIR_COMPILER NAMES g-ir-compiler gi-compile-repository)
-set(GTKQT_TYPELIB_DIR ${GTKQT_INSTALL_LIBDIR}/girepository-1.0)
+# next to the shared library, not in GTKQT_INSTALL_LIBDIR (the
+# development files): plug-ins load them at run time
+set(GTKQT_TYPELIB_DIR ${CMAKE_INSTALL_FULL_LIBDIR}/gtk-made-qt-girepository-1.0)
 set(GTKQT_GIR_DIR ${CMAKE_INSTALL_FULL_DATADIR}/gtk-made-qt/gir-1.0)
 set(GTKQT_BUILD_TYPELIB_DIR ${CMAKE_CURRENT_BINARY_DIR}/girepository-1.0)
 if(GTKQT_BUILD_SHARED AND GTKQT_GIR_COMPILER)
