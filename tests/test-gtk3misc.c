@@ -7,6 +7,7 @@
  * sensitivity on tool items, and a message dialog sized to its text.
  */
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -14,6 +15,25 @@
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); exit (1); } } while (0)
 
 static int queries, selection_changes, searches;
+
+/* a selection "changed" handler sees a consistent model: every selected
+ * row has its value set (GIMP reads each row's renderer there) */
+static int sel_changed;
+static void on_sel_changed (GtkTreeSelection *sel, gpointer d)
+{
+  GtkTreeModel *m;
+  GList *rows = gtk_tree_selection_get_selected_rows (sel, &m);
+  for (GList *l = rows; l; l = l->next) {
+    GtkTreeIter it;
+    gchar *s = NULL;
+    CHECK (gtk_tree_model_get_iter (m, &it, l->data));
+    gtk_tree_model_get (m, &it, 0, &s, -1);
+    CHECK (s != NULL);   /* not a row being inserted (still empty) */
+    g_free (s);
+  }
+  g_list_free_full (rows, (GDestroyNotify) gtk_tree_path_free);
+  sel_changed++;
+}
 
 static gboolean on_query (GtkWidget *w, gint x, gint y, gboolean kb, GtkTooltip *tip, gpointer d)
 {
@@ -262,6 +282,78 @@ int main (int argc, char **argv)
 
   gtk_widget_destroy (kd);
   CHECK (kd_alive == NULL);
+
+  /* ---------- a theme object of its own keeps its theme to itself ---------- */
+  {
+    gchar *root = g_dir_make_tmp ("gtkqt-icons-XXXXXX", NULL);
+    gchar *dir = g_build_filename (root, "ProbeTheme", "16x16", "apps", NULL);
+    g_mkdir_with_parents (dir, 0755);
+    gchar *index = g_build_filename (root, "ProbeTheme", "index.theme", NULL);
+    CHECK (g_file_set_contents (index, "[Icon Theme]\nName=ProbeTheme\nDirectories=16x16/apps\n\n[16x16/apps]\nSize=16\nType=Fixed\n", -1, NULL));
+    GdkPixbuf *px = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
+    gdk_pixbuf_fill (px, 0xff0000ff);
+    gchar *png = g_build_filename (dir, "gtkqt-probe-only.png", NULL);
+    CHECK (gdk_pixbuf_save (px, png, "png", NULL, NULL));
+    GtkIconTheme *own = gtk_icon_theme_new ();
+    const gchar *paths[] = { root, NULL };
+    gtk_icon_theme_set_search_path (own, paths, 1);
+    gtk_icon_theme_set_custom_theme (own, "ProbeTheme");
+    CHECK (gtk_icon_theme_has_icon (own, "gtkqt-probe-only"));
+    CHECK (!gtk_icon_theme_has_icon (gtk_icon_theme_get_default (), "gtkqt-probe-only"));
+    GdkPixbuf *loaded = gtk_icon_theme_load_icon (own, "gtkqt-probe-only", 16, 0, NULL);
+    CHECK (loaded && gdk_pixbuf_get_width (loaded) == 16);
+    g_object_unref (loaded);
+    CHECK (gtk_icon_theme_has_icon (gtk_icon_theme_get_default (), "gtkqt-test-turtle"));   /* still the program's */
+    g_object_unref (own);
+    g_object_unref (px);
+    g_unlink (png); g_unlink (index);
+    g_free (png); g_free (index); g_free (dir); g_free (root);
+  }
+
+  /* ---------- the selection follows inserted rows silently; a removed
+   * selected row says "changed" once it is gone ---------- */
+  {
+    GtkListStore *ls = gtk_list_store_new (1, G_TYPE_STRING);
+    GtkTreeIter it;
+    for (int i = 0; i < 4; i++) gtk_list_store_insert_with_values (ls, NULL, -1, 0, "row", -1);
+    GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *tv = gtk_tree_view_new_with_model (GTK_TREE_MODEL (ls));
+    gtk_tree_view_append_column (GTK_TREE_VIEW (tv), gtk_tree_view_column_new_with_attributes ("c", gtk_cell_renderer_text_new (), "text", 0, NULL));
+    gtk_container_add (GTK_CONTAINER (win), tv);
+    gtk_widget_show_all (win);
+    GtkTreeSelection *sel = gtk_tree_view_get_selection (GTK_TREE_VIEW (tv));
+    gtk_tree_selection_set_mode (sel, GTK_SELECTION_MULTIPLE);
+    gtk_tree_selection_select_all (sel);
+    g_signal_connect (sel, "changed", G_CALLBACK (on_sel_changed), NULL);
+    sel_changed = 0;
+    gtk_list_store_insert (ls, &it, 1);   /* inside the selected range, still empty */
+    CHECK (sel_changed == 0);
+    gtk_list_store_set (ls, &it, 0, "new", -1);
+    gtk_tree_model_iter_nth_child (GTK_TREE_MODEL (ls), &it, NULL, 2);
+    gtk_list_store_remove (ls, &it);      /* a selected row */
+    CHECK (sel_changed >= 1);
+    gtk_widget_destroy (win);
+    g_object_unref (ls);
+  }
+
+  /* ---------- accelerator labels as GTK writes them ---------- */
+  {
+    struct { guint key; GdkModifierType mods; const char *want; } acc[] = {
+      { GDK_KEY_c, GDK_SHIFT_MASK | GDK_CONTROL_MASK, "Shift+Ctrl+C" },
+      { GDK_KEY_v, GDK_CONTROL_MASK | GDK_MOD1_MASK, "Ctrl+Alt+V" },
+      { GDK_KEY_Delete, 0, "Delete" },
+      { GDK_KEY_Page_Up, GDK_CONTROL_MASK, "Ctrl+Page Up" },
+      { GDK_KEY_comma, GDK_CONTROL_MASK, "Ctrl+," },
+      { GDK_KEY_space, 0, "Space" },
+      { GDK_KEY_F1, 0, "F1" },
+    };
+    for (guint i = 0; i < G_N_ELEMENTS (acc); i++) {
+      gchar *l = gtk_accelerator_get_label (acc[i].key, acc[i].mods);
+      if (strcmp (l, acc[i].want)) fprintf (stderr, "accel label %s, want %s\n", l, acc[i].want);
+      CHECK (!strcmp (l, acc[i].want));
+      g_free (l);
+    }
+  }
 
   /* ---------- only letters change case: keypad keys stay themselves ---------- */
   CHECK (gdk_keyval_to_lower (GDK_KEY_KP_Enter) == GDK_KEY_KP_Enter);

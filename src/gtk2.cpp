@@ -1516,6 +1516,62 @@ extern "C" {
 
 GQuark gtk_icon_theme_error_quark (void) { return g_quark_from_static_string ("gtk-icon-theme-error-quark"); }
 GtkIconTheme *gtk_icon_theme_new (void) { return (GtkIconTheme *) g_object_new (GTK_TYPE_ICON_THEME, nullptr); }
+GtkIconTheme *gtk_icon_theme_get_default (void);
+}   /* extern "C" */
+
+/* An icon theme object of its own (gtk_icon_theme_new) keeps its own theme
+ * name and search path: GIMP previews every icon theme with one. Qt has
+ * one global theme, so a lookup through such an object switches to its
+ * settings for that lookup only; the default theme is the program's. */
+namespace {
+struct IconThemeOwn { bool has_name = false; QString name; bool has_paths = false; QStringList paths; };
+IconThemeOwn *icon_theme_own (GtkIconTheme *t, bool create)
+{
+  if (!t || t == gtk_icon_theme_get_default ()) return nullptr;
+  auto *o = static_cast<IconThemeOwn *> (g_object_get_data (G_OBJECT (t), "gtkqt-icon-theme-own"));
+  if (!o && create) {
+    o = new IconThemeOwn;
+    g_object_set_data_full (G_OBJECT (t), "gtkqt-icon-theme-own", o, [] (gpointer p) { delete static_cast<IconThemeOwn *> (p); });
+  }
+  return o;
+}
+class IconThemeScope {
+  bool active = false;
+  QString old_name;
+  QStringList old_paths;
+public:
+  explicit IconThemeScope (GtkIconTheme *t)
+  {
+    gtkqt_ensure_app ();
+    IconThemeOwn *o = icon_theme_own (t, false);
+    if (!o || (!o->has_name && !o->has_paths)) return;
+    active = true;
+    old_name = QIcon::themeName ();
+    old_paths = QIcon::themeSearchPaths ();
+    if (o->has_paths && o->paths != old_paths) QIcon::setThemeSearchPaths (o->paths);
+    if (o->has_name && o->name != old_name) QIcon::setThemeName (o->name);
+  }
+  ~IconThemeScope ()
+  {
+    if (!active) return;
+    if (QIcon::themeSearchPaths () != old_paths) QIcon::setThemeSearchPaths (old_paths);
+    if (QIcon::themeName () != old_name) QIcon::setThemeName (old_name);
+  }
+};
+/* the search path a theme object starts from: the program's */
+QStringList icon_theme_paths (GtkIconTheme *t)
+{
+  IconThemeOwn *o = icon_theme_own (t, false);
+  return o && o->has_paths ? o->paths : QIcon::themeSearchPaths ();
+}
+void icon_theme_set_paths (GtkIconTheme *t, const QStringList &p)
+{
+  if (IconThemeOwn *o = icon_theme_own (t, true)) { o->has_paths = true; o->paths = p; }
+  else QIcon::setThemeSearchPaths (p);
+}
+}
+
+extern "C" {
 GtkIconTheme *gtk_icon_theme_get_default (void)
 {
   static GtkIconTheme *t = gtk_icon_theme_new ();
@@ -1524,9 +1580,9 @@ GtkIconTheme *gtk_icon_theme_get_default (void)
 GtkIconTheme *gtk_icon_theme_get_for_screen (GdkScreen *) { return gtk_icon_theme_get_default (); }
 void gtk_icon_theme_set_screen (GtkIconTheme *, GdkScreen *) {}
 
-gboolean gtk_icon_theme_has_icon (GtkIconTheme *, const gchar *icon_name)
+gboolean gtk_icon_theme_has_icon (GtkIconTheme *theme, const gchar *icon_name)
 {
-  gtkqt_ensure_app ();
+  IconThemeScope scope (theme);
   if (!icon_name) return FALSE;
   QString n = gtkqt_str (icon_name);
   return builtin_icons ().contains (n) || QIcon::hasThemeIcon (n) || (g_str_has_prefix (icon_name, "gtk-") && !gtkqt_icon (icon_name).isNull ());
@@ -1534,6 +1590,7 @@ gboolean gtk_icon_theme_has_icon (GtkIconTheme *, const gchar *icon_name)
 
 GtkIconInfo *gtk_icon_theme_lookup_icon (GtkIconTheme *theme, const gchar *icon_name, gint size, GtkIconLookupFlags flags)
 {
+  IconThemeScope scope (theme);
   gtkqt_ensure_app ();
   if (!icon_name) return nullptr;
   QString n = gtkqt_str (icon_name);
@@ -1611,25 +1668,31 @@ void gtk_icon_theme_add_builtin_icon (const gchar *icon_name, gint size, GdkPixb
 void gtk_icon_theme_append_search_path (GtkIconTheme *theme, const gchar *path)
 {
   gtkqt_ensure_app ();
-  QStringList p = QIcon::themeSearchPaths ();
-  if (path && !p.contains (gtkqt_str (path))) { p << gtkqt_str (path); QIcon::setThemeSearchPaths (p); g_signal_emit_by_name (theme, "changed"); }
+  QStringList p = icon_theme_paths (theme);
+  if (path && !p.contains (gtkqt_str (path))) { p << gtkqt_str (path); icon_theme_set_paths (theme, p); g_signal_emit_by_name (theme, "changed"); }
 }
 void gtk_icon_theme_prepend_search_path (GtkIconTheme *theme, const gchar *path)
 {
   gtkqt_ensure_app ();
-  QStringList p = QIcon::themeSearchPaths ();
-  if (path && !p.contains (gtkqt_str (path))) { p.prepend (gtkqt_str (path)); QIcon::setThemeSearchPaths (p); g_signal_emit_by_name (theme, "changed"); }
+  QStringList p = icon_theme_paths (theme);
+  if (path && !p.contains (gtkqt_str (path))) { p.prepend (gtkqt_str (path)); icon_theme_set_paths (theme, p); g_signal_emit_by_name (theme, "changed"); }
 }
 void gtk_icon_theme_add_resource_path (GtkIconTheme *theme, const gchar *path)
 {
   if (path) gtk_icon_theme_append_search_path (theme, (QByteArray (":") + path).constData ());
 }
-/* a custom theme replaces the desktop's for this program */
+/* a custom theme on the default theme replaces the desktop's for this
+ * program; on a theme object of its own it is that object's */
 void gtk_icon_theme_set_custom_theme (GtkIconTheme *theme, const gchar *name)
 {
   gtkqt_ensure_app ();
   static QString desktop = QIcon::themeName ();
-  QIcon::setThemeName (name ? gtkqt_str (name) : desktop);
+  if (IconThemeOwn *o = icon_theme_own (theme, true)) {
+    o->has_name = name != nullptr;
+    o->name = name ? gtkqt_str (name) : QString ();
+  } else {
+    QIcon::setThemeName (name ? gtkqt_str (name) : desktop);
+  }
   g_signal_emit_by_name (theme, "changed");
 }
 
@@ -1638,14 +1701,14 @@ void gtk_icon_theme_set_search_path (GtkIconTheme *theme, const gchar *path[], g
   gtkqt_ensure_app ();
   QStringList p;
   for (gint i = 0; path && (n_elements < 0 ? path[i] != nullptr : i < n_elements); i++) p << gtkqt_str (path[i]);
-  QIcon::setThemeSearchPaths (p);
+  icon_theme_set_paths (theme, p);
   g_signal_emit_by_name (theme, "changed");
 }
 
-void gtk_icon_theme_get_search_path (GtkIconTheme *, gchar **path[], gint *n_elements)
+void gtk_icon_theme_get_search_path (GtkIconTheme *theme, gchar **path[], gint *n_elements)
 {
   gtkqt_ensure_app ();
-  QStringList p = QIcon::themeSearchPaths ();
+  QStringList p = icon_theme_paths (theme);
   if (n_elements) *n_elements = p.size ();
   if (!path) return;
   *path = g_new0 (gchar *, p.size () + 1);
@@ -1654,9 +1717,9 @@ void gtk_icon_theme_get_search_path (GtkIconTheme *, gchar **path[], gint *n_ele
 
 /* the names in the current theme (and its fallbacks), optionally in one
  * context directory ("Actions", "Apps" ...: index.theme's Context=) */
-GList *gtk_icon_theme_list_icons (GtkIconTheme *, const gchar *context)
+GList *gtk_icon_theme_list_icons (GtkIconTheme *theme, const gchar *context)
 {
-  gtkqt_ensure_app ();
+  IconThemeScope scope (theme);
   QSet<QString> names;
   QStringList themes { QIcon::themeName () };
 #if QT_VERSION >= QT_VERSION_CHECK (5, 12, 0)
@@ -1681,9 +1744,9 @@ GList *gtk_icon_theme_list_icons (GtkIconTheme *, const gchar *context)
 }
 
 /* the theme's Example= icon */
-gchar *gtk_icon_theme_get_example_icon_name (GtkIconTheme *)
+gchar *gtk_icon_theme_get_example_icon_name (GtkIconTheme *theme)
 {
-  gtkqt_ensure_app ();
+  IconThemeScope scope (theme);
   for (const QString &dir : QIcon::themeSearchPaths ()) {
     QSettings index (dir + QLatin1Char ('/') + QIcon::themeName () + QStringLiteral ("/index.theme"), QSettings::IniFormat);
     QString ex = index.value (QStringLiteral ("Icon Theme/Example")).toString ();
@@ -1704,8 +1767,9 @@ cairo_surface_t *gtk_icon_theme_load_surface (GtkIconTheme *theme, const gchar *
   return s;
 }
 gboolean gtk_icon_theme_rescan_if_needed (GtkIconTheme *) { return FALSE; }
-gint *gtk_icon_theme_get_icon_sizes (GtkIconTheme *, const gchar *icon_name)
+gint *gtk_icon_theme_get_icon_sizes (GtkIconTheme *theme, const gchar *icon_name)
 {
+  IconThemeScope scope (theme);
   QList<int> sizes;
   QString n = gtkqt_str (icon_name);
   for (int s : builtin_icons ().value (n).keys ()) sizes << s;
@@ -1718,6 +1782,7 @@ gint *gtk_icon_theme_get_icon_sizes (GtkIconTheme *, const gchar *icon_name)
 
 GdkPixbuf *gtk_icon_theme_load_icon (GtkIconTheme *theme, const gchar *icon_name, gint size, GtkIconLookupFlags flags, GError **error)
 {
+  IconThemeScope scope (theme);   /* the icon is loaded in the theme it was found in */
   GtkIconInfo *i = gtk_icon_theme_lookup_icon (theme, icon_name, size, flags);
   if (!i) {
     g_set_error (error, GTK_ICON_THEME_ERROR, GTK_ICON_THEME_NOT_FOUND, "Icon '%s' not present in theme", icon_name ? icon_name : "");
@@ -2418,6 +2483,10 @@ struct DragState {
   QPoint hot;
 };
 static void drag_state_free (gpointer p) { delete (DragState *) p; }
+const QMimeData *gtkqt_drag_context_mime (GdkDragContext *c)
+{
+  return c && c->windowing_data ? ((DragState *) c->windowing_data)->mime : nullptr;
+}
 static DragState *drag_state (GdkDragContext *c)
 {
   if (!c) return nullptr;
@@ -2594,7 +2663,12 @@ public:
   GtkWidget *widget;
   QPoint press;
   Qt::MouseButton button = Qt::NoButton;
-  explicit GtkQtDragSourceFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w) {}
+  /* the Qt object can outlive the widget (deferred deletion): a weak pointer */
+  explicit GtkQtDragSourceFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w)
+  {
+    g_object_add_weak_pointer (G_OBJECT (w), (gpointer *) &widget);
+  }
+  ~GtkQtDragSourceFilter () override { if (widget) g_object_remove_weak_pointer (G_OBJECT (widget), (gpointer *) &widget); }
   static GdkModifierType button_mask (Qt::MouseButton b)
   {
     return (GdkModifierType) (b == Qt::LeftButton ? GDK_BUTTON1_MASK : b == Qt::MiddleButton ? GDK_BUTTON2_MASK
@@ -2602,7 +2676,7 @@ public:
   }
   bool eventFilter (QObject *o, QEvent *e) override
   {
-    SourceData *sd = widget->priv && !widget->priv->destroyed ? source_data (widget) : nullptr;
+    SourceData *sd = widget && widget->priv && !widget->priv->destroyed ? source_data (widget) : nullptr;
     if (!sd) return false;
     switch (e->type ()) {
     case QEvent::MouseButtonPress: {
@@ -2644,8 +2718,15 @@ class GtkQtDropFilter : public QObject {
 public:
   GtkWidget *widget;
   GdkDragContext *ctx = nullptr;     /* while a drag is over the widget */
-  explicit GtkQtDropFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w) {}
-  ~GtkQtDropFilter () override { end (); }
+  explicit GtkQtDropFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w)
+  {
+    g_object_add_weak_pointer (G_OBJECT (w), (gpointer *) &widget);
+  }
+  ~GtkQtDropFilter () override
+  {
+    end ();
+    if (widget) g_object_remove_weak_pointer (G_OBJECT (widget), (gpointer *) &widget);
+  }
   void end ()
   {
     if (!ctx) return;
@@ -2675,6 +2756,7 @@ public:
     if (e->type () != QEvent::DragEnter && e->type () != QEvent::DragMove && e->type () != QEvent::Drop &&
         e->type () != QEvent::DragLeave)
       return false;
+    if (!widget) return false;
     auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
     if (!dd || !widget->priv || widget->priv->destroyed) return false;
     GtkQtEmitGuard guard;

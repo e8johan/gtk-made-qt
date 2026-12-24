@@ -31,6 +31,7 @@ static GListStore *toplevel_model ()
 
 struct WindowData {
   int default_w = -1, default_h = -1;
+  QSize placed_size; QPoint placed_pos;   /* what window_place gave it */
   GtkWindowPosition position = GTK_WIN_POS_NONE;
   GtkWindow *transient_for = nullptr;
   bool destroy_with_parent = false;
@@ -305,12 +306,17 @@ GtkWindowGroup *gtk_window_get_group (GtkWindow *w)
 gboolean gtk_window_has_group (GtkWindow *w) { return window_data (w)->group != nullptr; }
 }
 
+static void window_place (GtkWidget *w, bool again);
 void gtkqt_window_before_show (GtkWidget *w)
 {
   WindowData *d = window_data (GTK_WINDOW (w));
   QWidget *qw = gtkqt_qw (w);
   if (!qw || d->shown_once) return;
   d->shown_once = true;
+  /* GTK realizes a window before working out its size and place: its
+   * style is computed then ("style-updated"), where programs set their
+   * default size (GIMP's dock windows) */
+  gtk_widget_realize (w);
   if (d->modal) qw->setWindowModality (gtkqt_window_modality (GTK_WINDOW (w)));
   /* GTK focuses the first focusable widget in geometric order (top to
    * bottom, then left to right), Qt the first one created: for dialogs
@@ -328,10 +334,26 @@ void gtkqt_window_before_show (GtkWidget *w)
     }
     if (best) {
       best->setFocus (Qt::TabFocusReason);
+      gtkqt_tree_view_focus_to_cursor (best);
       /* not the user's keyboard: no focus indicator yet (GTK's focus-visible) */
       guard->setAttribute (Qt::WA_KeyboardFocusChange, false);
     }
   });
+  window_place (w, false);
+  /* GTK works out a new window's size on its next frame, after the code
+   * that showed it has filled it (GIMP shows a dock window, then moves a
+   * page into it): look once more then */
+  QTimer::singleShot (0, qw, [guard, w] { if (guard && w->priv && !w->priv->destroyed) window_place (w, true); });
+}
+
+/* a window's first size and place; "again": the same once its content has
+ * settled, unless someone resized or moved it in between */
+static void window_place (GtkWidget *w, bool again)
+{
+  WindowData *d = window_data (GTK_WINDOW (w));
+  QWidget *qw = gtkqt_qw (w);
+  if (!qw) return;
+  if (again && (qw->size () != d->placed_size || qw->pos () != d->placed_pos)) return;
   /* the window's full request, as GTK sizes it (adjustSize stops at 2/3
    * of the screen); only the screen itself limits it */
   /* requests changed since the layouts last looked (size requests set
@@ -354,7 +376,9 @@ void gtkqt_window_before_show (GtkWidget *w)
   }
   QWidget *parent = d->transient_for ? gtkqt_qw (GTK_WIDGET (d->transient_for)) : nullptr;
   /* a position the program set (gtk_window_move, gtk_widget_set_uposition) wins, as on X */
-  if (g_object_get_data (G_OBJECT (w), "gtkqt-positioned")) return;
+  if (again && sz == d->placed_size) return;
+  d->placed_size = sz;
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-positioned")) { d->placed_pos = qw->pos (); return; }
   if (parent && (d->position == GTK_WIN_POS_CENTER_ON_PARENT || d->position == GTK_WIN_POS_NONE || GTK_IS_DIALOG (w))) {
     QRect pr = parent->frameGeometry ();
     QPoint p = pr.center () - QPoint (sz.width () / 2, sz.height () / 2);
@@ -371,6 +395,7 @@ void gtkqt_window_before_show (GtkWidget *w)
   } else if (d->position == GTK_WIN_POS_MOUSE) {
     qw->move (QCursor::pos () - QPoint (sz.width () / 2, sz.height () / 2));
   }
+  d->placed_pos = qw->pos ();
 }
 
 void gtkqt_window_set_menubar_widget (GtkWindow *window, QWidget *menubar)
@@ -1938,9 +1963,11 @@ public:
     QPoint p = e->position ().toPoint ();
     if (press_index >= 0 && (e->buttons () & Qt::LeftButton) && nb && !nb->priv->destroyed) {
       GtkWidget *page = gtk_notebook_get_nth_page (GTK_NOTEBOOK (nb), press_index);
-      int off = qAbs (p.y () - press_pos.y ());
-      bool outside = p.y () < -height () / 2 || p.y () > height () * 3 / 2;
-      if (page && gtk_notebook_get_tab_detachable (GTK_NOTEBOOK (nb), page) && outside && off > QApplication::startDragDistance ()) {
+      /* GTK: the pointer left the tab area by four times the drag
+       * threshold, in any direction */
+      int t = 4 * QApplication::startDragDistance ();   /* gtk-dnd-drag-threshold */
+      bool outside = !rect ().adjusted (-t, -t, t, t).contains (p);
+      if (page && gtk_notebook_get_tab_detachable (GTK_NOTEBOOK (nb), page) && outside) {
         press_index = -1;
         /* end Qt's own tab move first */
         QMouseEvent release (QEvent::MouseButtonRelease, e->position (), e->globalPosition (), Qt::LeftButton, Qt::NoButton, e->modifiers ());
@@ -2200,6 +2227,28 @@ static void notebook_tab_dragged_out (GtkWidget *nb, GtkWidget *page, QDrag *, Q
     notebook_move_page (nb, page, GTK_WIDGET (dest), -1);
 }
 
+/* GtkNotebook's own drag handlers, which subclasses chain up to (GIMP's
+ * dockbook): a tab of the same group is taken, anything else is left to
+ * the program */
+static QPoint notebook_bar_point (GtkWidget *nb, gint x, gint y)
+{
+  auto *t = gtkqt_q<QTabWidget> (nb);
+  return t ? t->tabBar ()->mapFrom (t, QPoint (x, y)) : QPoint (x, y);
+}
+static gboolean notebook_drag_motion (GtkWidget *w, GdkDragContext *ctx, gint x, gint y, guint time)
+{
+  if (!notebook_tab_drop (w, gtkqt_drag_context_mime (ctx), notebook_bar_point (w, x, y), false)) return FALSE;
+  gdk_drag_status (ctx, GDK_ACTION_MOVE, time);
+  return TRUE;
+}
+static gboolean notebook_drag_drop (GtkWidget *w, GdkDragContext *ctx, gint x, gint y, guint time)
+{
+  if (!notebook_tab_drop (w, gtkqt_drag_context_mime (ctx), notebook_bar_point (w, x, y), true)) return FALSE;
+  gtk_drag_finish (ctx, TRUE, FALSE, time);
+  return TRUE;
+}
+static void notebook_drag_leave (GtkWidget *, GdkDragContext *, guint) {}
+
 static QObject *notebook_create (GtkWidget *w)
 {
   auto *t = new GtkQtNotebook (w);
@@ -2286,6 +2335,9 @@ static void gtk_notebook_class_init (GtkNotebookClass *klass)
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), notebook_create);
   gtkqt_set_place (GTK_CONTAINER_CLASS (klass), notebook_place, notebook_unplace);
   GTK_CONTAINER_CLASS (klass)->add = notebook_add;
+  GTK_WIDGET_CLASS (klass)->drag_motion = notebook_drag_motion;
+  GTK_WIDGET_CLASS (klass)->drag_drop = notebook_drag_drop;
+  GTK_WIDGET_CLASS (klass)->drag_leave = notebook_drag_leave;
   g_signal_new ("switch-page", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkNotebookClass, switch_page),
                 nullptr, nullptr, nullptr, G_TYPE_NONE, 2, GTK_TYPE_WIDGET, G_TYPE_UINT);
   g_signal_new ("page-added", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkNotebookClass, page_added),

@@ -397,3 +397,46 @@ Things that cost time once; check here before debugging something similar.
   headers keep the image name in one).
 - GtkWidgetClass has default handlers returning FALSE for every event
   slot; subclasses chain up to them (GimpPopup's map-event).
+- Qt has one global icon theme; a GtkIconTheme of its own
+  (gtk_icon_theme_new + set_custom_theme, GIMP's icon theme previews) must
+  not change it, or every icon in the program switches to that theme.
+  Its theme and search path apply only while a lookup goes through it.
+- A window gives its first focus as it is shown, active or not; a tree
+  view taking it puts its cursor on (and selects) the first row, so
+  windows that never become active (no window manager) still show GIMP's
+  first preferences page.
+- gtk_entry_set_width_chars on a spin button sizes the text alone; as a
+  QWidget minimum width it squeezed the buttons into the same room
+  (an explicit minimum overrides minimumSizeHint in Qt layouts).
+- A menu item may hold any widget: GIMP packs a box with a swatch, the
+  label and a shortcut label. The first label is the text, a later one
+  the shortcut (after a tab, which QMenu draws without binding it), any
+  other widget the icon, as a picture of it taken when the menu opens.
+- gtk_accelerator_get_label is GTK's text, not Qt's: "Shift+Ctrl+C",
+  "Delete", "Page Up"; programs show it themselves. gdk_keyval_name picks
+  GDK's name among aliases (Page_Up, not Prior).
+- Subclasses chain up to GtkNotebook's drag_motion/drag_drop without a
+  NULL check (GIMP's dockbook): a vfunc real GTK fills in must not be
+  NULL in ours, or the chain-up jumps to address 0.
+- GTK detaches a notebook tab once the pointer is four drag thresholds
+  outside the tab area in any direction, not only above or below it.
+- A window is realized (style-updated runs, where GIMP sets its default
+  size) before its first size and place are worked out; GTK sizes a new
+  window on its next frame, so we look once more after the code that
+  showed it has filled it, unless it was resized or moved meanwhile.
+- GTK 3 gives orientable widgets an implicit .vertical/.horizontal class;
+  GIMP's theme colours ".vertical" boxes (the dialog backgrounds).
+- A colour-only CSS rule for a node must not mark its box as set: code
+  that sizes tabs and buttons from the box would drop GTK's padding.
+- Check and radio indicators follow the theme's check/radio node
+  (background, border colour, size) when it gives them colours: Qt's
+  style drew a box that GIMP's dark palette made invisible.
+- Qt's selection model announces changes inside beginInsertRows /
+  beginRemoveRows, when the GTK model already has (or has lost) the row.
+  GTK's selection says nothing about inserted rows and announces a
+  removed selected row once it is gone; programs read every selected row
+  in their handler (GIMP's container views crashed on an empty new row).
+- Drag-and-drop event filters hold their widget weakly: the Qt object can
+  receive posted events after the GtkWidget is finalized.
+- A button's label child carries the mnemonic and names the button as
+  its mnemonic widget (gtk_widget_list_mnemonic_labels); GIMP checks it.

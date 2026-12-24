@@ -2412,6 +2412,10 @@ GdkScreen *gtk_widget_get_screen (GtkWidget *) { return gdk_screen_get_default (
 void gtk_widget_queue_draw (GtkWidget *widget)
 {
   if (QWidget *qw = gtkqt_qw (widget)) qw->update ();
+  /* a picture in a menu item (GIMP's pattern swatch, drawn once its
+   * preview is ready): the item's icon is taken again */
+  if (GtkWidget *item = (GtkWidget *) g_object_get_data (G_OBJECT (widget), "gtkqt-menu-watch"))
+    gtkqt_menu_item_redrawn (item);
 }
 
 void gtk_widget_queue_draw_area (GtkWidget *widget, gint x, gint y, gint width, gint height)
