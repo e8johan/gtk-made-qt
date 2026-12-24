@@ -244,10 +244,12 @@ GtkQtEmitGuard::~GtkQtEmitGuard ()
 static QList<QEventLoop *> s_loops;
 static bool s_initialized = false;
 
+static QByteArray s_screenshot;   /* GTKQT_SCREENSHOT, read at init */
+
 static gboolean autoquit_cb (gpointer)
 {
   /* Test/screenshot helper: GTKQT_SCREENSHOT=file.png GTKQT_AUTOQUIT=ms */
-  const char *shot = g_getenv ("GTKQT_SCREENSHOT");
+  const char *shot = s_screenshot.constData ();
   if (shot && *shot) {
     int n = 0;
     for (QWidget *tl : QApplication::topLevelWidgets ()) {
@@ -310,6 +312,11 @@ themed:
     QCoreApplication::setApplicationName (QString::fromUtf8 (g_get_prgname ()));
   if (const char *ms = g_getenv ("GTKQT_AUTOQUIT"))
     g_timeout_add (atoi (ms), autoquit_cb, nullptr);
+  /* these are for this program: programs it starts must not quit and
+     screenshot over its file on their own */
+  s_screenshot = qgetenv ("GTKQT_SCREENSHOT");
+  qunsetenv ("GTKQT_AUTOQUIT");
+  qunsetenv ("GTKQT_SCREENSHOT");
   if (!QAbstractEventDispatcher::instance ()->inherits ("QEventDispatcherGlib") &&
       !QAbstractEventDispatcher::instance ()->inherits ("QPAEventDispatcherGlib"))
     g_warning ("gtk-made-qt: Qt is not using the GLib event loop (QT_NO_GLIB set?); "

@@ -466,3 +466,13 @@ Things that cost time once; check here before debugging something similar.
   types (GIMP 3 on Ubuntu 26.04). GdkRectangle in GTK 3 is
   cairo_rectangle_int_t: programs pass it to cairo_region_*. tests/
   test-vfuncs.c is built with -Werror=incompatible-pointer-types.
+
+## Test variables leak into child programs
+
+GTKQT_SCRIPT, GTKQT_AUTOQUIT and GTKQT_SCREENSHOT used to stay in the
+environment, so every GIMP plug-in (a separate GTK program) replayed the
+main program's whole script: it pressed Escape at the parent's moment,
+closing its own dialog before it was seen, and looked like a broken
+plug-in. They are now removed once read; GTKQT_CHILD_SCRIPT is passed on as
+the children's script.
+
