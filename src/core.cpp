@@ -1644,11 +1644,13 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
        * paint over the drawing: it goes over that child instead */
       if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw))
         if (auto *le = sb->findChild<QLineEdit *> ()) {
+          /* (no update on every paint: a child that is not opaque repaints
+           * its parent, and that would never end) */
           if (!le->property ("_gtkqt_overlay").toBool ()) {
             le->setProperty ("_gtkqt_overlay", true);
             le->installEventFilter (new GtkQtDrawOverlay (w, le));
+            le->update ();
           }
-          le->update ();
         }
       gtkqt_draw_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;

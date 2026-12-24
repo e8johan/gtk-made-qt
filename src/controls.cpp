@@ -268,14 +268,24 @@ GtkWidget *gtk_label_new_with_mnemonic (const gchar *str)
   return w;
 }
 
-void gtk_label_set_text (GtkLabel *label, const gchar *str)
+/* the text and how to read it; nothing happens when neither changes, as
+ * in GTK (programs re-set labels often: GIMP on every frame) */
+static void label_set_text_full (GtkLabel *label, const gchar *str, bool markup, bool underline)
 {
   LabelData *d = label_data (GTK_WIDGET (label));
-  d->label = gtkqt_str (str);
-  d->markup = false;
-  d->underline = false;
+  QString text = gtkqt_str (str);
+  bool text_changed = d->label != text;
+  if (!text_changed && d->markup == markup && d->underline == underline) return;
+  d->label = text;
+  d->markup = markup;
+  d->underline = underline;
   label_refresh (GTK_WIDGET (label));
-  g_object_notify (G_OBJECT (label), "label");
+  if (text_changed) g_object_notify (G_OBJECT (label), "label");
+}
+
+void gtk_label_set_text (GtkLabel *label, const gchar *str)
+{
+  label_set_text_full (label, str, false, false);
 }
 
 const gchar *gtk_label_get_text (GtkLabel *label)
@@ -289,9 +299,8 @@ const gchar *gtk_label_get_text (GtkLabel *label)
 
 void gtk_label_set_label (GtkLabel *label, const gchar *str)
 {
-  label_data (GTK_WIDGET (label))->label = gtkqt_str (str);
-  label_refresh (GTK_WIDGET (label));
-  g_object_notify (G_OBJECT (label), "label");
+  LabelData *d = label_data (GTK_WIDGET (label));
+  label_set_text_full (label, str, d->markup, d->underline);
 }
 
 const gchar *gtk_label_get_label (GtkLabel *label)
@@ -301,25 +310,17 @@ const gchar *gtk_label_get_label (GtkLabel *label)
 
 void gtk_label_set_markup (GtkLabel *label, const gchar *str)
 {
-  LabelData *d = label_data (GTK_WIDGET (label));
-  d->label = gtkqt_str (str);
-  d->markup = true;
-  d->underline = false;
-  label_refresh (GTK_WIDGET (label));
+  label_set_text_full (label, str, true, false);
 }
 
 void gtk_label_set_markup_with_mnemonic (GtkLabel *label, const gchar *str)
 {
-  gtk_label_set_markup (label, str);
-  label_data (GTK_WIDGET (label))->underline = true;
-  label_refresh (GTK_WIDGET (label));
+  label_set_text_full (label, str, true, true);
 }
 
 void gtk_label_set_text_with_mnemonic (GtkLabel *label, const gchar *str)
 {
-  gtk_label_set_text (label, str);
-  label_data (GTK_WIDGET (label))->underline = true;
-  label_refresh (GTK_WIDGET (label));
+  label_set_text_full (label, str, false, true);
 }
 
 void gtk_label_set_use_markup (GtkLabel *label, gboolean setting)
@@ -2998,14 +2999,28 @@ public:
   GtkQtSpinner ()
   {
     timer.setInterval (80);
-    QObject::connect (&timer, &QTimer::timeout, this, [this] { step = (step + 1) % 12; update (); });
+    QObject::connect (&timer, &QTimer::timeout, this, [this] { step = (step + 1) % 12; update (dots_rect ()); });
+  }
+  /* it turns only while spinning and on screen, as GTK's */
+  void sync_timer ()
+  {
+    if (spinning && isVisible ()) { if (!timer.isActive ()) timer.start (); }
+    else timer.stop ();
   }
   void set_spinning (bool on)
   {
     spinning = on;
-    if (on) timer.start (); else timer.stop ();
+    sync_timer ();
     update ();
   }
+  /* only the dots repaint, not the whole allocation */
+  QRect dots_rect () const
+  {
+    int d = qMin (width (), height ());
+    return QRect ((width () - d) / 2, (height () - d) / 2, d, d);
+  }
+  void showEvent (QShowEvent *e) override { QWidget::showEvent (e); sync_timer (); }
+  void hideEvent (QHideEvent *e) override { QWidget::hideEvent (e); sync_timer (); }
   QSize sizeHint () const override { return QSize (16, 16); }
   QSize minimumSizeHint () const override { return QSize (16, 16); }
 protected:

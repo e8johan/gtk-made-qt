@@ -1153,15 +1153,24 @@ void gtkqt_grid_update_stretch (GtkWidget *grid)
   if (!l || GTK_IS_TABLE (grid)) return;
   int cols = 0, rows = 0;
   QSet<int> hx, vx;
-  for (GList *k = grid->priv->children; k; k = k->next) {
-    auto *ch = (GtkWidget *) k->data;
-    GtkWidgetPrivate *p = ch->priv;
-    cols = qMax (cols, p->grid_left + p->grid_width);
-    rows = qMax (rows, p->grid_top + p->grid_height);
-    if (!gtk_widget_get_visible (ch)) continue;
-    if (gtk_widget_compute_expand (ch, GTK_ORIENTATION_HORIZONTAL)) for (int i = 0; i < p->grid_width; i++) hx << p->grid_left + i;
-    if (gtk_widget_compute_expand (ch, GTK_ORIENTATION_VERTICAL)) for (int i = 0; i < p->grid_height; i++) vx << p->grid_top + i;
-  }
+  /* as GTK: children in one line mark it expanding; a spanning child only
+   * when none of the lines it spans expands already (GIMP's statusbar,
+   * under three columns, leaves the extra width to the canvas column) */
+  for (int pass = 0; pass < 2; pass++)
+    for (GList *k = grid->priv->children; k; k = k->next) {
+      auto *ch = (GtkWidget *) k->data;
+      GtkWidgetPrivate *p = ch->priv;
+      cols = qMax (cols, p->grid_left + p->grid_width);
+      rows = qMax (rows, p->grid_top + p->grid_height);
+      if (!gtk_widget_get_visible (ch)) continue;
+      auto mark = [pass] (QSet<int> &set, int first, int n) {
+        if ((n == 1) != (pass == 0)) return;
+        for (int i = 0; i < n; i++) if (set.contains (first + i)) return;
+        for (int i = 0; i < n; i++) set << first + i;
+      };
+      if (gtk_widget_compute_expand (ch, GTK_ORIENTATION_HORIZONTAL)) mark (hx, p->grid_left, p->grid_width);
+      if (gtk_widget_compute_expand (ch, GTK_ORIENTATION_VERTICAL)) mark (vx, p->grid_top, p->grid_height);
+    }
   for (int i = 0; i < qMax (cols + 1, l->columnCount ()); i++)
     l->setColumnStretch (i, i == cols ? (hx.isEmpty () ? 1 : 0) : (hx.contains (i) ? 1 : 0));
   for (int i = 0; i < qMax (rows + 1, l->rowCount ()); i++)
@@ -1729,9 +1738,30 @@ GtkWidget *gtk_viewport_new (GtkAdjustment *, GtkAdjustment *) { return (GtkWidg
 /* ======================================================================
  * GtkPaned
  * ====================================================================== */
+/* GtkPaned keeps its position unless a child's minimum forces it to move,
+ * and then stays where it was forced to. QSplitter goes back to its
+ * remembered sizes whenever a child's size hints change (GIMP's statusbar
+ * minimum changes with its text on every frame, and the panes swung back
+ * and forth for ever): a forced change becomes the remembered position. */
+class GtkQtSplitter : public QSplitter {
+public:
+  using QSplitter::QSplitter;
+  bool event (QEvent *e) override
+  {
+    if (e->type () != QEvent::LayoutRequest) return QSplitter::event (e);
+    bool r = QSplitter::event (e);
+    QList<int> now = sizes ();
+    bool laid_out = isVisible () && !now.isEmpty ();
+    for (int v : now) if (v <= 0) laid_out = false;
+    if (laid_out && now != remembered) { remembered = now; setSizes (now); }
+    return r;
+  }
+  QList<int> remembered;
+};
+
 static QObject *paned_create (GtkWidget *w)
 {
-  auto *s = new QSplitter (Qt::Horizontal);
+  auto *s = new GtkQtSplitter (Qt::Horizontal);
   s->setChildrenCollapsible (false);
   (void) w;
   return s;

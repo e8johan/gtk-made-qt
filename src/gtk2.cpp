@@ -1188,8 +1188,50 @@ G_DEFINE_TYPE (GtkSettings, gtk_settings, G_TYPE_OBJECT)
 static void gtk_settings_init (GtkSettings *s) { s->values = new QHash<QByteArray, QVariant>; }
 static void settings_finalize (GObject *o) { delete ((GtkSettings *) o)->values; G_OBJECT_CLASS (gtk_settings_parent_class)->finalize (o); }
 
+/* gtk-application-prefer-dark-theme: GTK's theme turns to its dark
+ * variant; here the application palette takes Adwaita-dark's colours (the
+ * program's CSS adjusts on top, as GIMP's dark theme expects) */
+static void settings_prefer_dark (bool dark)
+{
+  gtkqt_ensure_app ();
+  static bool saved = false, is_dark = false;
+  static QPalette light;
+  if (dark == is_dark) return;
+  if (!saved) { light = QApplication::palette (); saved = true; }
+  is_dark = dark;
+  if (!dark) { QApplication::setPalette (light); return; }
+  QPalette p;
+  const QColor bg (0x35, 0x35, 0x35), base (0x2d, 0x2d, 0x2d), fg (0xee, 0xee, 0xec), dim (0x91, 0x91, 0x90),
+               sel (0x15, 0x53, 0x9e);
+  for (auto g : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) {
+    bool off = g == QPalette::Disabled;
+    p.setColor (g, QPalette::Window, bg);
+    p.setColor (g, QPalette::WindowText, off ? dim : fg);
+    p.setColor (g, QPalette::Base, base);
+    p.setColor (g, QPalette::AlternateBase, QColor (0x31, 0x31, 0x31));
+    p.setColor (g, QPalette::Text, off ? dim : fg);
+    p.setColor (g, QPalette::Button, QColor (0x3a, 0x3a, 0x3a));
+    p.setColor (g, QPalette::ButtonText, off ? dim : fg);
+    p.setColor (g, QPalette::BrightText, Qt::white);
+    p.setColor (g, QPalette::Highlight, sel);
+    p.setColor (g, QPalette::HighlightedText, Qt::white);
+    p.setColor (g, QPalette::ToolTipBase, QColor (0x1b, 0x1b, 0x1b));
+    p.setColor (g, QPalette::ToolTipText, fg);
+    p.setColor (g, QPalette::PlaceholderText, dim);
+    p.setColor (g, QPalette::Link, QColor (0x8a, 0xb3, 0xe0));
+    p.setColor (g, QPalette::Light, QColor (0x4a, 0x4a, 0x4a));
+    p.setColor (g, QPalette::Midlight, QColor (0x42, 0x42, 0x42));
+    p.setColor (g, QPalette::Mid, QColor (0x26, 0x26, 0x26));
+    p.setColor (g, QPalette::Dark, QColor (0x1b, 0x1b, 0x1b));
+    p.setColor (g, QPalette::Shadow, Qt::black);
+  }
+  QApplication::setPalette (p);
+}
+
 static void settings_set_property (GObject *o, guint, const GValue *v, GParamSpec *pspec)
 {
+  if (G_VALUE_HOLDS_BOOLEAN (v) && !strcmp (pspec->name, "gtk-application-prefer-dark-theme"))
+    settings_prefer_dark (g_value_get_boolean (v));
   QHash<QByteArray, QVariant> &h = *((GtkSettings *) o)->values;
   if (G_VALUE_HOLDS_STRING (v)) h.insert (pspec->name, QString::fromUtf8 (g_value_get_string (v)));
   if (G_VALUE_HOLDS_STRING (v) && !strcmp (pspec->name, "gtk-icon-theme-name") && g_value_get_string (v)) {

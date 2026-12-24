@@ -304,8 +304,13 @@ static void run_steps (QStringList steps)
           QString text;
           if (auto *b = qobject_cast<QAbstractButton *> (w)) text = b->text ();
           else if (auto *l = qobject_cast<QLabel *> (w)) text = l->text ();
-          printf ("%*s%s %s%s%s %dx%d+%d+%d%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
-                  text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (),
+          QString hints;   /* GTKQT_DUMP_HINTS=1: minimum and preferred sizes too */
+          if (qEnvironmentVariableIsSet ("GTKQT_DUMP_HINTS")) {
+            QSize mn = w->minimumSizeHint ().expandedTo (w->minimumSize ()), h = w->sizeHint ();
+            hints = QStringLiteral (" min %1x%2 hint %3x%4").arg (mn.width ()).arg (mn.height ()).arg (h.width ()).arg (h.height ());
+          }
+          printf ("%*s%s %s%s%s %dx%d+%d+%d%s%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
+                  text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (), qPrintable (hints),
                   QApplication::focusWidget () == w ? " [focus]" : "");
           for (QObject *c : w->children ()) if (auto *cw = qobject_cast<QWidget *> (c); cw && !cw->isWindow ()) dump (cw, depth + 1);
         };
