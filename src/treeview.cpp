@@ -939,6 +939,9 @@ struct MNode {
 
 class GtkQtItemModel : public QAbstractItemModel {
 public:
+  int inserting = 0;   /* inside a row insertion: the selection follows its rows, no "changed" */
+  int removing = 0;    /* inside a removal: "changed" waits until the row is gone, as GTK's */
+  QList<std::function<void ()>> after_removal;
   GtkTreeModel *model;
   MNode root;
   bool persist = false;
@@ -1054,6 +1057,7 @@ public:
     if (parent->children.size () >= gtk_tree_model_iter_n_children (m, has_parent ? &pit : nullptr)) return;
     int pos = gtk_tree_path_get_indices (path)[gtk_tree_path_get_depth (path) - 1];
     if (pos < 0 || pos > parent->children.size ()) return;
+    a->inserting++;
     a->beginInsertRows (a->index_of (parent), pos, pos);
     auto *n = new MNode;
     n->parent = parent;
@@ -1062,6 +1066,7 @@ public:
     renumber (parent, pos);
     if (gtk_tree_model_iter_has_child (m, iter)) { GtkTreeIter c = *iter; a->build (n, &c); }
     a->endInsertRows ();
+    a->inserting--;
   }
   static void on_deleted (GtkTreeModel *, GtkTreePath *path, gpointer data)
   {
@@ -1070,11 +1075,18 @@ public:
     if (!n) return;
     MNode *parent = n->parent;
     int pos = n->row;
+    a->removing++;
     a->beginRemoveRows (a->index_of (parent), pos, pos);
     parent->children.removeAt (pos);
     delete n;
     renumber (parent, pos);
     a->endRemoveRows ();
+    a->removing--;
+    if (!a->removing && !a->after_removal.isEmpty ()) {
+      auto todo = a->after_removal;
+      a->after_removal.clear ();
+      for (auto &f : todo) f ();
+    }
   }
   static void on_changed (GtkTreeModel *, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
   {
@@ -2129,7 +2141,23 @@ static void connect_selection (GtkWidget *w)
   ViewData *d = vd (w);
   if (!tv || !tv->selectionModel () || !d->selection) return;
   gtkqt_connect (w, tv->selectionModel (), &QItemSelectionModel::selectionChanged,
-                 [] (GtkWidget *vw, const QItemSelection &, const QItemSelection &) { g_signal_emit_by_name (vd (vw)->selection, "changed"); });
+                 [] (GtkWidget *vw, const QItemSelection &, const QItemSelection &) {
+                   /* Qt re-splits its ranges when a row is inserted (the GTK
+                    * model has the row, Qt's not yet); GTK's selection just
+                    * follows its rows and says nothing */
+                   auto *qtv = gtkqt_q<QTreeView> (vw);
+                   auto *im = qtv ? dynamic_cast<GtkQtItemModel *> (qtv->model ()) : nullptr;
+                   if (im && im->inserting) return;
+                   if (im && im->removing) {
+                     g_object_ref (vw);
+                     im->after_removal << [vw] {
+                       if (vw->priv && !vw->priv->destroyed && vd (vw)->selection) g_signal_emit_by_name (vd (vw)->selection, "changed");
+                       g_object_unref (vw);
+                     };
+                     return;
+                   }
+                   g_signal_emit_by_name (vd (vw)->selection, "changed");
+                 });
   gtkqt_connect (w, tv->selectionModel (), &QItemSelectionModel::currentChanged,
                  [] (GtkWidget *vw, const QModelIndex &, const QModelIndex &) { g_signal_emit_by_name (vw, "cursor-changed"); });
 }

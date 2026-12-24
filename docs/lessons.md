@@ -431,3 +431,12 @@ Things that cost time once; check here before debugging something similar.
 - Check and radio indicators follow the theme's check/radio node
   (background, border colour, size) when it gives them colours: Qt's
   style drew a box that GIMP's dark palette made invisible.
+- Qt's selection model announces changes inside beginInsertRows /
+  beginRemoveRows, when the GTK model already has (or has lost) the row.
+  GTK's selection says nothing about inserted rows and announces a
+  removed selected row once it is gone; programs read every selected row
+  in their handler (GIMP's container views crashed on an empty new row).
+- Drag-and-drop event filters hold their widget weakly: the Qt object can
+  receive posted events after the GtkWidget is finalized.
+- A button's label child carries the mnemonic and names the button as
+  its mnemonic widget (gtk_widget_list_mnemonic_labels); GIMP checks it.

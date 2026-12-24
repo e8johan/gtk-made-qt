@@ -16,6 +16,25 @@
 
 static int queries, selection_changes, searches;
 
+/* a selection "changed" handler sees a consistent model: every selected
+ * row has its value set (GIMP reads each row's renderer there) */
+static int sel_changed;
+static void on_sel_changed (GtkTreeSelection *sel, gpointer d)
+{
+  GtkTreeModel *m;
+  GList *rows = gtk_tree_selection_get_selected_rows (sel, &m);
+  for (GList *l = rows; l; l = l->next) {
+    GtkTreeIter it;
+    gchar *s = NULL;
+    CHECK (gtk_tree_model_get_iter (m, &it, l->data));
+    gtk_tree_model_get (m, &it, 0, &s, -1);
+    CHECK (s != NULL);   /* not a row being inserted (still empty) */
+    g_free (s);
+  }
+  g_list_free_full (rows, (GDestroyNotify) gtk_tree_path_free);
+  sel_changed++;
+}
+
 static gboolean on_query (GtkWidget *w, gint x, gint y, gboolean kb, GtkTooltip *tip, gpointer d)
 {
   queries++;
@@ -289,6 +308,32 @@ int main (int argc, char **argv)
     g_object_unref (px);
     g_unlink (png); g_unlink (index);
     g_free (png); g_free (index); g_free (dir); g_free (root);
+  }
+
+  /* ---------- the selection follows inserted rows silently; a removed
+   * selected row says "changed" once it is gone ---------- */
+  {
+    GtkListStore *ls = gtk_list_store_new (1, G_TYPE_STRING);
+    GtkTreeIter it;
+    for (int i = 0; i < 4; i++) gtk_list_store_insert_with_values (ls, NULL, -1, 0, "row", -1);
+    GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *tv = gtk_tree_view_new_with_model (GTK_TREE_MODEL (ls));
+    gtk_tree_view_append_column (GTK_TREE_VIEW (tv), gtk_tree_view_column_new_with_attributes ("c", gtk_cell_renderer_text_new (), "text", 0, NULL));
+    gtk_container_add (GTK_CONTAINER (win), tv);
+    gtk_widget_show_all (win);
+    GtkTreeSelection *sel = gtk_tree_view_get_selection (GTK_TREE_VIEW (tv));
+    gtk_tree_selection_set_mode (sel, GTK_SELECTION_MULTIPLE);
+    gtk_tree_selection_select_all (sel);
+    g_signal_connect (sel, "changed", G_CALLBACK (on_sel_changed), NULL);
+    sel_changed = 0;
+    gtk_list_store_insert (ls, &it, 1);   /* inside the selected range, still empty */
+    CHECK (sel_changed == 0);
+    gtk_list_store_set (ls, &it, 0, "new", -1);
+    gtk_tree_model_iter_nth_child (GTK_TREE_MODEL (ls), &it, NULL, 2);
+    gtk_list_store_remove (ls, &it);      /* a selected row */
+    CHECK (sel_changed >= 1);
+    gtk_widget_destroy (win);
+    g_object_unref (ls);
   }
 
   /* ---------- accelerator labels as GTK writes them ---------- */

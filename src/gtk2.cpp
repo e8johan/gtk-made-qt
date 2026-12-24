@@ -2663,7 +2663,12 @@ public:
   GtkWidget *widget;
   QPoint press;
   Qt::MouseButton button = Qt::NoButton;
-  explicit GtkQtDragSourceFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w) {}
+  /* the Qt object can outlive the widget (deferred deletion): a weak pointer */
+  explicit GtkQtDragSourceFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w)
+  {
+    g_object_add_weak_pointer (G_OBJECT (w), (gpointer *) &widget);
+  }
+  ~GtkQtDragSourceFilter () override { if (widget) g_object_remove_weak_pointer (G_OBJECT (widget), (gpointer *) &widget); }
   static GdkModifierType button_mask (Qt::MouseButton b)
   {
     return (GdkModifierType) (b == Qt::LeftButton ? GDK_BUTTON1_MASK : b == Qt::MiddleButton ? GDK_BUTTON2_MASK
@@ -2671,7 +2676,7 @@ public:
   }
   bool eventFilter (QObject *o, QEvent *e) override
   {
-    SourceData *sd = widget->priv && !widget->priv->destroyed ? source_data (widget) : nullptr;
+    SourceData *sd = widget && widget->priv && !widget->priv->destroyed ? source_data (widget) : nullptr;
     if (!sd) return false;
     switch (e->type ()) {
     case QEvent::MouseButtonPress: {
@@ -2713,8 +2718,15 @@ class GtkQtDropFilter : public QObject {
 public:
   GtkWidget *widget;
   GdkDragContext *ctx = nullptr;     /* while a drag is over the widget */
-  explicit GtkQtDropFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w) {}
-  ~GtkQtDropFilter () override { end (); }
+  explicit GtkQtDropFilter (GtkWidget *w, QObject *parent) : QObject (parent), widget (w)
+  {
+    g_object_add_weak_pointer (G_OBJECT (w), (gpointer *) &widget);
+  }
+  ~GtkQtDropFilter () override
+  {
+    end ();
+    if (widget) g_object_remove_weak_pointer (G_OBJECT (widget), (gpointer *) &widget);
+  }
   void end ()
   {
     if (!ctx) return;
@@ -2744,6 +2756,7 @@ public:
     if (e->type () != QEvent::DragEnter && e->type () != QEvent::DragMove && e->type () != QEvent::Drop &&
         e->type () != QEvent::DragLeave)
       return false;
+    if (!widget) return false;
     auto *dd = static_cast<DropData *> (g_object_get_data (G_OBJECT (widget), "gtkqt-drop"));
     if (!dd || !widget->priv || widget->priv->destroyed) return false;
     GtkQtEmitGuard guard;

@@ -1026,14 +1026,33 @@ static void button_update_text (GtkButton *button)
   QString shown = b->text ();
   shown.remove (QRegularExpression (QStringLiteral ("&(?!&)"))).replace (QStringLiteral ("&&"), QStringLiteral ("&"));
   QByteArray t = shown.toUtf8 ();
+  /* with a mnemonic, GTK's label holds it and names the button as its
+   * mnemonic widget (programs read it: gtk_widget_list_mnemonic_labels) */
+  bool mnemonic = underline || (stock && !s.isEmpty ());
+  QByteArray m;
+  if (mnemonic) {
+    QString g;
+    QString q = b->text ();
+    for (int i = 0; i < q.size (); i++) {
+      if (q[i] == '&' && i + 1 < q.size ()) {
+        if (q[i + 1] == '&') { g += '&'; i++; }
+        else g += '_';
+      } else if (q[i] == '_') g += QStringLiteral ("__");
+      else g += q[i];
+    }
+    m = g.toUtf8 ();
+  }
   syncing_button_label = true;
   if (!child) {
-    child = gtk_label_new (t.constData ());
+    child = mnemonic ? gtk_label_new_with_mnemonic (m.constData ()) : gtk_label_new (t.constData ());
     gtk_container_add (GTK_CONTAINER (button), child);
     gtk_widget_show (child);
+  } else if (mnemonic) {
+    gtk_label_set_text_with_mnemonic (GTK_LABEL (child), m.constData ());
   } else {
     gtk_label_set_text (GTK_LABEL (child), t.constData ());
   }
+  if (mnemonic) gtk_label_set_mnemonic_widget (GTK_LABEL (child), GTK_WIDGET (button));
   syncing_button_label = false;
 }
 

@@ -711,9 +711,23 @@ static void file_dialog_use_filters (QFileDialog *fd, GObject *owner)
   QObject::connect (fd, &QFileDialog::filterSelected, proxy, [proxy] { proxy->invalidate (); });
 }
 
+/* GTK's Ctrl+L: type a location; here the file name field, selected */
+static void file_dialog_location_key (QFileDialog *fd)
+{
+  auto *sc = new QShortcut (QKeySequence (Qt::CTRL | Qt::Key_L), fd);
+  sc->setContext (Qt::WidgetWithChildrenShortcut);
+  QObject::connect (sc, &QShortcut::activated, fd, [fd] {
+    if (auto *e = fd->findChild<QLineEdit *> (QStringLiteral ("fileNameEdit"))) {
+      e->setFocus (Qt::ShortcutFocusReason);
+      e->selectAll ();
+    }
+  });
+}
+
 QObject *gtkqt_file_dialog_create (GtkWidget *w)
 {
   auto *fd = new QFileDialog;
+  file_dialog_location_key (fd);
   fd->setProperty ("gtkqt-self-drawn", true);
   fd->setOption (QFileDialog::DontUseNativeDialog, true);
   fd->setWindowFlag (Qt::Window);
