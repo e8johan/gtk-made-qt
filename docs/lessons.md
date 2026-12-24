@@ -291,3 +291,51 @@ Things that cost time once; check here before debugging something similar.
   GTK tab label first.
 - A script `key` that opens a modal dialog (gtk_dialog_run) would stall
   the script: the rest is queued before the key is sent.
+- Two source files each with a `struct GroupData` (one for action groups,
+  one for tool item groups) is an ODR violation the linker does not report:
+  the inline destructors are merged and one file's objects are destroyed
+  with the other's layout (a crash far away, in gtk_action_group_add_action).
+  Give per-file structs distinct names or put them in an anonymous namespace.
+- Order of widget teardown matters to programs: GTK takes a widget out of
+  its parent first and emits "destroy" after (so containers destroy the
+  children later). The other way round, a notebook's page-removed handler
+  sees a page whose children are already gone (GIMP's statusbar).
+- gtk_menu_attach_to_widget hands the menu to the attach widget (it sinks
+  the floating reference) and gtk_menu_detach drops it: programs free
+  their popup menus by detaching them. A detach that only forgets the
+  widget leaks the menu and everything its items hold.
+- Some programs (GIMP) wait for a widget's first "draw" before they treat
+  it as on screen: emit "draw" for every widget with handlers, not only
+  for the ones the program paints.
+- GTK 3 changed some GDK signatures from GdkRegion to cairo_region_t
+  (gdk_window_invalidate_region, shape_combine_region): the real symbol is
+  GTK 3's, older generations reach theirs through gtkqt-compat.h.
+- QSplitter goes back to its remembered sizes whenever a child's size
+  hints change. When a child's minimum depends on what the program shows
+  (GIMP's statusbar text follows the canvas size), the panes, the canvas
+  and the program's tick callback chase each other at 100% CPU. GtkPaned
+  keeps a position a minimum forced on it: remember the forced sizes.
+- Labels re-set to the same text must not relayout: programs do it on
+  every frame.
+- GtkDialog turns a delete event into a DELETE_EVENT response with a
+  signal handler connected in its init, not in its class delete_event:
+  subclasses (GimpDialog) override delete_event to return TRUE and still
+  get the response. Escape emits the dialog's "close" action signal,
+  which subclasses override too.
+- GTK_POLICY_NEVER on a scrolled window means "ask for the whole child in
+  that direction" (GIMP's preference pages widen the dialog); a Qt scroll
+  area with its bar off just clips. A GtkScrolledWindow never takes focus.
+- A GtkTreeView that gets focus with no cursor selects its first row
+  (unless the selection is multiple or none): programs show their first
+  page from that "changed" (GIMP's preferences).
+- QObject::findChild<T> on a class without Q_OBJECT matches any child.
+- Themes size internal nodes Qt has no widget for ("notebook header tabs
+  tab" in GIMP's theme: 1px padding and border, 2px margins, 30px
+  minimum). The CSS engine keeps box declarations apart and answers them
+  per internal node (gtkqt_css_subnode_box); GTK's min-width/min-height
+  are for the content box, padding, border and margin come on top.
+- A GtkButton holding only an image is GTK-narrow (16px minimum, 8px
+  padding a side); Qt's push button metrics are wider and squeeze what
+  shares the row (GIMP's dock tabs).
+- Icon names that are also old stock ids (GIMP's "gtk-select-font") are
+  looked up as they are first: GTK 3 does not map them.

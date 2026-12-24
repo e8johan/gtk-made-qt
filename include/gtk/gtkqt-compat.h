@@ -28,6 +28,12 @@ typedef GtkWidget GtkNative;
 #endif
 #define gtk_application_new(id, flags) gtkqt_application_new ((id), (flags), GTKQT_API_VERSION)
 
+/* ---- GTK 3: gestures are made for a widget ---- */
+#if GTKQT_API_VERSION == 3
+#define gtk_gesture_drag_new(widget)        gtkqt_gesture3_drag_new (GTK_WIDGET (widget))
+#define gtk_gesture_multi_press_new(widget) gtkqt_gesture3_multi_press_new (GTK_WIDGET (widget))
+#endif
+
 /* ---- GTK 4: functions that lost or changed arguments ---- */
 #if GTKQT_API_VERSION >= 4
 #define gtk_window_new()                         gtk_window_new (GTK_WINDOW_TOPLEVEL)
@@ -52,6 +58,7 @@ typedef GtkWidget GtkNative;
 #if GTKQT_API_VERSION <= 2
 void gtkqt_window_shape_combine_gdkregion (GdkWindow *window, const GdkRegion *region, gint offset_x, gint offset_y);
 #define gdk_window_shape_combine_region gtkqt_window_shape_combine_gdkregion
+#define gdk_window_invalidate_region gtkqt_window_invalidate_gdkregion
 #endif
 
 #if GTKQT_API_VERSION <= 2

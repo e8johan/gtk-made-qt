@@ -115,6 +115,17 @@ public:
   bool eventFilter (QObject *watched, QEvent *event) override;
 };
 
+/* the program's "draw" over a Qt widget's own painting; the overlay goes on
+ * a child that covers the widget (a spin button's line edit) */
+void gtkqt_draw_over (GtkWidget *w, QWidget *qw, QWidget *target, const QRegion &region);
+class GtkQtDrawOverlay : public QObject {
+public:
+  GtkQtDrawOverlay (GtkWidget *widget, QObject *parent);
+  ~GtkQtDrawOverlay () override;
+  GtkWidget *w;
+  bool eventFilter (QObject *o, QEvent *e) override;
+};
+
 /* GtkBuilder <accelerator>s waiting for their widget's toplevel window */
 void gtkqt_builder_pending_accel (GtkWidget *w, const QByteArray &signal, guint key, GdkModifierType mods);
 void gtkqt_builder_accels_retry (void);
@@ -165,6 +176,7 @@ void gtkqt_toplevel_register (GtkWidget *window);
 void gtkqt_layout_insert_widget (QBoxLayout *layout, int index, GtkWidget *child, Qt::Orientation orientation,
                                  gboolean expand, gboolean fill);
 Qt::Alignment gtkqt_child_alignment (GtkWidget *child, Qt::Orientation box_orientation, gboolean fill);
+void gtkqt_row_child_align (GtkWidget *row, GtkWidget *child);   /* list box rows, flow box children */
 int  gtkqt_child_stretch (GtkWidget *child, Qt::Orientation orientation, gboolean expand);
 void gtkqt_box_relayout (GtkWidget *box);         /* recompute stretches after hexpand changes */
 void gtkqt_bin_place_simple (GtkContainer *container, GtkWidget *child);
@@ -197,13 +209,17 @@ extern "C" bool gtkqt_buildable_overrides (GObject *o, bool internal);   /* a cl
 extern "C" bool gtkqt_style_context_saved (GtkStyleContext *c);   /* within gtk_style_context_save () */
 extern "C" void gtkqt_dnd_attach (GtkWidget *w);   /* drag destination/source filters, once the Qt side exists */
 bool gtkqt_class_size (GtkWidget *w, QSize qt_hint, QSize qt_min, QSize *hint, QSize *min);   /* a program class's own sizes */
-const char *gtkqt_current_pspec_name (void);   /* inside a gtkqt_prop setter or getter */
+const char *gtkqt_current_pspec_name (void);
+void gtkqt_controllers_release (GtkWidget *widget);   /* dispose: drop the widget's controllers */   /* inside a gtkqt_prop setter or getter */
 void gtkqt_text_restyle_now (void);
 
 /* ---------- events ---------- */
 gboolean gtkqt_emit_event (GtkWidget *widget, GdkEvent *event, const char *signal_name);
 guint    gtkqt_qt_key_to_keyval (int qt_key, const QString &text, Qt::KeyboardModifiers mods);
 int      gtkqt_keyval_to_qt_key (guint keyval);   /* keypad keys carry Qt::KeypadModifier */
+extern GdkEvent *gtkqt_current_event;   /* the event being handled (gtk_get_current_event) */
+void     gtkqt_property_change (GdkWindow *window, GdkAtom property, GdkAtom type, gint format, int mode,
+                                const guchar *data, gint nelements);
 extern bool gtkqt_synthetic_key;                 /* gtk_widget_event's own key event is on its way to Qt */
 guint    gtkqt_qt_mods_to_gdk (Qt::KeyboardModifiers mods, Qt::MouseButtons buttons);
 void     gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *event, bool *consumed);
@@ -283,6 +299,16 @@ void       gtkqt_rc_restyle_all (void);
 void       gtkqt_rc_program_reset (GtkWidget *widget);              /* after modify_*(NULL) */
 bool       gtkqt_widget_path_match (GtkWidget *widget, int path_type, const char *pattern);   /* GtkPathType */
 QList<GtkBindingSet *> gtkqt_css_binding_sets (GtkWidget *widget);  /* -gtk-key-bindings */
+/* the CSS box of an internal node below a widget, e.g. {"header", "tabs",
+ * "tab"} under a notebook: sides are top, right, bottom, left; false when
+ * no rule sets any of it. The generation changes when providers do. */
+struct GtkQtCssBox {
+  int padding[4] = { 0, 0, 0, 0 }, border[4] = { 0, 0, 0, 0 }, margin[4] = { 0, 0, 0, 0 };
+  int min_width = -1, min_height = -1;
+  bool set = false;
+};
+bool gtkqt_css_subnode_box (GtkWidget *widget, const QList<QByteArray> &subnodes, GtkQtCssBox *out);
+int gtkqt_css_generation (void);
 void       gtkqt_style_rc_color (GtkWidget *w, int kind, GtkStateType state, const GdkColor *c);  /* 0 fg 1 bg 2 text 3 base */
 void       gtkqt_style_rc_font (GtkWidget *w, const PangoFontDescription *font_desc);
 QImage     gtkqt_pixbuf_image (GdkPixbuf *pixbuf);

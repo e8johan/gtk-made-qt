@@ -605,6 +605,41 @@ static void spin_class_init (GtkCellRendererClass *klass)
   gtkqt_prop (klass, g_param_spec_uint ("digits", nullptr, nullptr, 0, 20, 0, RW), [] (GObject *, const GValue *) {}, nullptr);
 }
 
+/* GtkCellRendererAccel: a text cell showing an accelerator; editing grabs
+ * the next key combination */
+static void accel_update_text (GtkCellRenderer *c)
+{
+  guint key = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (c), "gtkqt-accel-key"));
+  auto mods = (GdkModifierType) GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (c), "gtkqt-accel-mods"));
+  gchar *label = key ? gtk_accelerator_get_label (key, mods) : g_strdup (gtkqt_api >= 3 ? "Disabled" : "Disabled");
+  g_object_set (c, "text", label, nullptr);
+  g_free (label);
+}
+static void accel_class_init (GtkCellRendererClass *klass)
+{
+  gtkqt_prop (klass, g_param_spec_uint ("accel-key", nullptr, nullptr, 0, G_MAXINT, 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-key", GUINT_TO_POINTER (g_value_get_uint (v))); accel_update_text ((GtkCellRenderer *) o); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, GPOINTER_TO_UINT (g_object_get_data (o, "gtkqt-accel-key"))); });
+  gtkqt_prop (klass, g_param_spec_flags ("accel-mods", nullptr, nullptr, gdk_modifier_type_get_type (), 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-mods", GUINT_TO_POINTER (g_value_get_flags (v))); accel_update_text ((GtkCellRenderer *) o); },
+              [] (GObject *o, GValue *v) { g_value_set_flags (v, GPOINTER_TO_UINT (g_object_get_data (o, "gtkqt-accel-mods"))); });
+  gtkqt_prop (klass, g_param_spec_uint ("keycode", nullptr, nullptr, 0, G_MAXINT, 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-keycode", GUINT_TO_POINTER (g_value_get_uint (v))); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, GPOINTER_TO_UINT (g_object_get_data (o, "gtkqt-accel-keycode"))); });
+  gtkqt_prop (klass, g_param_spec_int ("accel-mode", nullptr, nullptr, 0, 1, 0, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-accel-mode", GINT_TO_POINTER (g_value_get_int (v))); }, nullptr);
+  g_signal_new ("accel-edited", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_STRING, G_TYPE_UINT, gdk_modifier_type_get_type (), G_TYPE_UINT);
+  g_signal_new ("accel-cleared", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_STRING);
+}
+static void accel_init (GtkCellRenderer *c)
+{
+  rd (c)->kind = R_TEXT;
+  c->xalign = 0; c->xpad = c->ypad = 2;
+  g_object_set_data (G_OBJECT (c), "gtkqt-accel", GINT_TO_POINTER (1));
+  accel_update_text (c);
+}
+
 static void text_init (GtkCellRenderer *c) { rd (c)->kind = R_TEXT; c->xalign = 0; c->xpad = c->ypad = 2; }
 static void toggle_init (GtkCellRenderer *c) { rd (c)->kind = R_TOGGLE; c->xpad = c->ypad = 2; c->mode = GTK_CELL_RENDERER_MODE_ACTIVATABLE; }
 static void pixbuf_init (GtkCellRenderer *c) { rd (c)->kind = R_PIXBUF; }
@@ -630,6 +665,8 @@ GtkCellRenderer *gtk_cell_renderer_toggle_new (void) { return (GtkCellRenderer *
 GtkCellRenderer *gtk_cell_renderer_pixbuf_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_PIXBUF, nullptr); }
 GtkCellRenderer *gtk_cell_renderer_progress_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_PROGRESS, nullptr); }
 GtkCellRenderer *gtk_cell_renderer_spin_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_SPIN, nullptr); }
+GType gtk_cell_renderer_accel_get_type (void) { static GType t = stock_type (GTK_TYPE_CELL_RENDERER_TEXT, "GtkCellRendererAccel", accel_class_init, accel_init); return t; }
+GtkCellRenderer *gtk_cell_renderer_accel_new (void) { return (GtkCellRenderer *) g_object_new (gtk_cell_renderer_accel_get_type (), nullptr); }
 GtkCellRenderer *gtk_cell_renderer_combo_new (void) { return (GtkCellRenderer *) g_object_new (GTK_TYPE_CELL_RENDERER_COMBO, nullptr); }
 void gtk_cell_renderer_toggle_set_radio (GtkCellRendererToggle *t, gboolean radio) { rd (t)->radio = radio; }
 gboolean gtk_cell_renderer_toggle_get_radio (GtkCellRendererToggle *t) { return rd (t)->radio; }
@@ -1439,9 +1476,77 @@ struct ViewData {
 static ViewData *vd (GtkWidget *w) { return static_cast<ViewData *> (g_object_get_data (G_OBJECT (w), "gtkqt-view")); }
 
 /* Progress cells need painting */
+/* the editor of an accelerator cell: the next key combination is the new
+ * accelerator, Backspace clears it, Escape cancels (as GTK's) */
+class GtkQtAccelEditor : public QLineEdit {
+public:
+  GtkCellRenderer *renderer;
+  QByteArray path;
+  GtkQtAccelEditor (QWidget *parent, GtkCellRenderer *r, const QByteArray &p) : QLineEdit (parent), renderer (r), path (p)
+  {
+    setReadOnly (true);
+    setText (gtkqt_api >= 3 ? QStringLiteral ("New accelerator…") : QStringLiteral ("New accelerator..."));
+    g_object_ref (renderer);
+  }
+  ~GtkQtAccelEditor () override { g_object_unref (renderer); }
+  bool event (QEvent *e) override
+  {
+    /* Tab and the like are keys to grab too */
+    if (e->type () == QEvent::ShortcutOverride) { e->accept (); return true; }
+    return QLineEdit::event (e);
+  }
+  void keyPressEvent (QKeyEvent *e) override
+  {
+    int k = e->key ();
+    if (k == Qt::Key_Shift || k == Qt::Key_Control || k == Qt::Key_Alt || k == Qt::Key_Meta || k == Qt::Key_AltGr ||
+        k == Qt::Key_Super_L || k == Qt::Key_Super_R || k == Qt::Key_CapsLock)
+      return;
+    Qt::KeyboardModifiers m = e->modifiers () & ~Qt::KeypadModifier;
+    QPointer<GtkQtAccelEditor> self (this);
+    if (k == Qt::Key_Escape && !m) { finish (); return; }
+    if (k == Qt::Key_Backspace && !m) {
+      GtkQtEmitGuard guard;
+      g_signal_emit_by_name (renderer, "accel-cleared", path.constData ());
+      if (self) finish ();
+      return;
+    }
+    guint keyval = gdk_keyval_to_lower (gtkqt_qt_key_to_keyval (k, e->text (), e->modifiers ()));
+    auto mods = (GdkModifierType) (gtkqt_qt_mods_to_gdk (m, Qt::NoButton) & gtk_accelerator_get_default_mod_mask ());
+    if (!gtk_accelerator_valid (keyval, mods)) { QApplication::beep (); return; }
+    GtkQtEmitGuard guard;
+    g_signal_emit_by_name (renderer, "accel-edited", path.constData (), keyval, (guint) mods, (guint) e->nativeScanCode ());
+    if (self) finish ();
+  }
+  void finish ()
+  {
+    /* closing through the delegate: the view ends editing */
+    QMetaObject::invokeMethod (this, [this] { clearFocus (); hide (); deleteLater (); }, Qt::QueuedConnection);
+  }
+};
+
 class GtkQtCellDelegate : public QStyledItemDelegate {
 public:
   using QStyledItemDelegate::QStyledItemDelegate;
+  QWidget *createEditor (QWidget *parent, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
+  {
+    auto *a = dynamic_cast<const GtkQtItemModel *> (i.model ());
+    if (QList<Cell> *cells = a ? a->prepared (i) : nullptr)
+      for (Cell &c : *cells)
+        if (g_object_get_data (G_OBJECT (c.renderer), "gtkqt-accel")) {
+          GtkTreePath *p = a->path_of (a->node (i));
+          gchar *ps = gtk_tree_path_to_string (p);
+          gtk_tree_path_free (p);
+          auto *ed = new GtkQtAccelEditor (parent, c.renderer, ps);
+          g_free (ps);
+          return ed;
+        }
+    return QStyledItemDelegate::createEditor (parent, opt, i);
+  }
+  void setModelData (QWidget *editor, QAbstractItemModel *model, const QModelIndex &i) const override
+  {
+    if (dynamic_cast<GtkQtAccelEditor *> (editor)) return;   /* signals already told the program */
+    QStyledItemDelegate::setModelData (editor, model, i);
+  }
   void paint (QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
   {
     if (i.data (Qt::AccessibleDescriptionRole).toString () == QLatin1String ("separator")) {
@@ -1723,10 +1828,34 @@ class GtkQtTreeView : public QTreeView {
 public:
   GtkWidget *gw;
   explicit GtkQtTreeView (GtkWidget *w) : gw (w) { setStyle (focus_visible_style ()); }
+  /* gtk_tree_view_focus_to_cursor: focus with no cursor puts it on the
+   * first row (Qt does that much) and, unless the selection is multiple
+   * or none, selects it (GIMP's preferences show their first page so) */
+  void focusInEvent (QFocusEvent *e) override
+  {
+    bool had_cursor = currentIndex ().isValid ();
+    QTreeView::focusInEvent (e);
+    if (had_cursor || !gw || gw->priv->destroyed || !selectionModel ()) return;
+    QModelIndex i = currentIndex ();
+    if (!i.isValid ()) {
+      i = model () ? model ()->index (0, 0, rootIndex ()) : QModelIndex ();
+      if (!i.isValid ()) return;
+      selectionModel ()->setCurrentIndex (i, QItemSelectionModel::NoUpdate);
+    }
+    GtkSelectionMode mode = gtk_tree_selection_get_mode (gtk_tree_view_get_selection (GTK_TREE_VIEW (gw)));
+    if (mode == GTK_SELECTION_MULTIPLE || mode == GTK_SELECTION_NONE || selectionModel ()->hasSelection ()) return;
+    GtkQtEmitGuard guard;
+    selectionModel ()->select (i, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+  }
   void keyPressEvent (QKeyEvent *e) override
   {
     /* moving the cursor with the keyboard shows it, as in GTK */
     if (QWidget *win = window ()) if (!win->testAttribute (Qt::WA_KeyboardFocusChange)) { win->setAttribute (Qt::WA_KeyboardFocusChange); viewport ()->update (); }
+    if (e->key () == Qt::Key_F && (e->modifiers () & ~Qt::KeypadModifier) == Qt::ControlModifier && gw && !gw->priv->destroyed) {
+      gboolean handled = FALSE;
+      g_signal_emit_by_name (gw, "start-interactive-search", &handled);
+      if (handled) return;
+    }
     QTreeView::keyPressEvent (e);
   }
   void keyboardSearch (const QString &search) override
@@ -1864,8 +1993,24 @@ static void gtk_tree_view_class_init (GtkTreeViewClass *klass)
               [] (GObject *o, const GValue *v) { gtk_tree_view_set_reorderable (GTK_TREE_VIEW (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("fixed-height-mode", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (o), g_value_get_boolean (v)); }, nullptr);
-  gtkqt_prop (klass, g_param_spec_boolean ("enable-search", nullptr, nullptr, TRUE, RW), [] (GObject *, const GValue *) {}, nullptr);
-  gtkqt_prop (klass, g_param_spec_int ("search-column", nullptr, nullptr, -1, G_MAXINT, -1, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("enable-search", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_set_enable_search (GTK_TREE_VIEW (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tree_view_get_enable_search (GTK_TREE_VIEW (o))); });
+  gtkqt_prop (klass, g_param_spec_int ("search-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_set_search_column (GTK_TREE_VIEW (o), g_value_get_int (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_tree_view_get_search_column (GTK_TREE_VIEW (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("show-expanders", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { gtk_tree_view_set_show_expanders (GTK_TREE_VIEW (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tree_view_get_show_expanders (GTK_TREE_VIEW (o))); });
+  /* Ctrl+F (and typing, in GTK) starts the search; programs may show
+   * their own search instead and return TRUE */
+  g_signal_new_class_handler ("start-interactive-search", G_TYPE_FROM_CLASS (klass), (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION),
+                              G_CALLBACK (+[] (GtkTreeView *view) -> gboolean {
+                                if (!gtk_tree_view_get_enable_search (view)) return FALSE;
+                                gtk_widget_grab_focus (GTK_WIDGET (view));
+                                return TRUE;
+                              }),
+                              g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 0);
 }
 
 /* GtkTreeSelection */
@@ -2000,7 +2145,7 @@ void gtk_tree_view_set_model (GtkTreeView *view, GtkTreeModel *model)
   QItemSelectionModel *old = tv->selectionModel ();
   tv->setSelectionModel (new GtkQtSelectionModel (a, w, a));
   delete old;
-  tv->setRootIsDecorated (!(gtk_tree_model_get_flags (model) & GTK_TREE_MODEL_LIST_ONLY));
+  tv->setRootIsDecorated (!(gtk_tree_model_get_flags (model) & GTK_TREE_MODEL_LIST_ONLY) && gtk_tree_view_get_show_expanders (GTK_TREE_VIEW (w)));
   /* GTK searches the first text column unless told otherwise */
   if (!d->search_column_set) {
     d->search_column = -1;
@@ -2374,6 +2519,7 @@ struct SeparatorFunc {
 
 /* a new look for the rows (cells, attributes, separators) keeps the
  * active row; it is not a change of the selection */
+static void icon_cells_changed (GtkIconView *v);
 static void combo_refresh (GtkComboBox *combo)
 {
   auto *c = gtkqt_q<QComboBox> (GTK_WIDGET (combo));
@@ -2391,6 +2537,7 @@ void gtk_cell_layout_pack_start (GtkCellLayout *l, GtkCellRenderer *cell, gboole
 {
   cells_pack (*layout_cells (l), cell);
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
+  else if (GTK_IS_ICON_VIEW (l)) icon_cells_changed (GTK_ICON_VIEW (l));
 }
 
 void gtk_cell_layout_pack_end (GtkCellLayout *l, GtkCellRenderer *cell, gboolean expand) { gtk_cell_layout_pack_start (l, cell, expand); }
@@ -2410,6 +2557,7 @@ void gtk_cell_layout_set_attributes (GtkCellLayout *l, GtkCellRenderer *cell, ..
   cells_add_attributes (*cells, cell, ap);
   va_end (ap);
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
+  else if (GTK_IS_ICON_VIEW (l)) icon_cells_changed (GTK_ICON_VIEW (l));
 }
 
 void gtk_cell_layout_clear (GtkCellLayout *l) { cells_clear (*layout_cells (l)); }
@@ -2761,6 +2909,15 @@ static void gtk_entry_completion_class_init (GtkEntryCompletionClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("popup-completion", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->popup_completion = g_value_get_boolean (v); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->popup_completion); });
+  gtkqt_prop (klass, g_param_spec_boolean ("inline-selection", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->inline_selection = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->inline_selection); });
+  gtkqt_prop (klass, g_param_spec_boolean ("popup-set-width", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->popup_set_width = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->popup_set_width); });
+  gtkqt_prop (klass, g_param_spec_boolean ("popup-single-match", nullptr, nullptr, TRUE, RW),
+              [] (GObject *o, const GValue *v) { GTK_ENTRY_COMPLETION (o)->popup_single_match = g_value_get_boolean (v); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, GTK_ENTRY_COMPLETION (o)->popup_single_match); });
 }
 
 extern "C" {
@@ -3131,7 +3288,14 @@ gboolean gtk_tree_view_get_rules_hint (GtkTreeView *view) { QTreeView *tv = qtv 
 gboolean gtk_tree_view_get_reorderable (GtkTreeView *) { return FALSE; }
 void gtk_tree_view_set_fixed_height_mode (GtkTreeView *view, gboolean enable) { if (QTreeView *tv = qtv (view)) tv->setUniformRowHeights (enable || tv->uniformRowHeights ()); }
 void gtk_tree_view_set_enable_tree_lines (GtkTreeView *, gboolean) {}
-void gtk_tree_view_set_show_expanders (GtkTreeView *view, gboolean enabled) { if (QTreeView *tv = qtv (view)) tv->setItemsExpandable (enabled); }
+/* without expanders the first level takes no room for them; rows still
+ * expand when the program asks */
+void gtk_tree_view_set_show_expanders (GtkTreeView *view, gboolean enabled)
+{
+  g_object_set_data (G_OBJECT (view), "gtkqt-no-expanders", GINT_TO_POINTER (!enabled));
+  if (QTreeView *tv = qtv (view)) tv->setRootIsDecorated (enabled);
+}
+gboolean gtk_tree_view_get_show_expanders (GtkTreeView *view) { return !g_object_get_data (G_OBJECT (view), "gtkqt-no-expanders"); }
 void gtk_tree_view_set_level_indentation (GtkTreeView *view, gint indentation)
 {
   if (QTreeView *tv = qtv (view)) tv->setIndentation (tv->style ()->pixelMetric (QStyle::PM_TreeViewIndentation) + indentation);
@@ -3234,3 +3398,763 @@ static gboolean tree_view_move_cursor (GtkTreeView *view, gint step, gint count)
   return TRUE;
 }
 
+
+/* ======================================================================
+ * GTK 3 tree view extras
+ * ====================================================================== */
+extern "C" {
+
+/* attributes then the data function, for one row: what drawing does */
+void gtk_tree_view_column_cell_set_cell_data (GtkTreeViewColumn *column, GtkTreeModel *model, GtkTreeIter *iter,
+                                              gboolean, gboolean)
+{
+  for (Cell &c : cd (column)->cells) {
+    for (auto &a : c.attrs) {
+      GParamSpec *ps = g_object_class_find_property (G_OBJECT_GET_CLASS (c.renderer), a.first.constData ());
+      if (!ps || a.second < 0) continue;
+      GValue mv = G_VALUE_INIT, v = G_VALUE_INIT;
+      gtk_tree_model_get_value (model, iter, a.second, &mv);
+      if (!G_IS_VALUE (&mv)) continue;
+      g_value_init (&v, ps->value_type);
+      if (g_value_type_transformable (G_VALUE_TYPE (&mv), ps->value_type) && g_value_transform (&mv, &v))
+        g_object_set_property (G_OBJECT (c.renderer), a.first.constData (), &v);
+      g_value_unset (&v);
+      g_value_unset (&mv);
+    }
+    if (c.func) c.func (column, c.renderer, model, iter, c.func_data);
+  }
+}
+
+gint gtk_tree_view_insert_column_with_data_func (GtkTreeView *view, gint position, const gchar *title, GtkCellRenderer *cell,
+                                                 GtkTreeCellDataFunc func, gpointer data, GDestroyNotify dnotify)
+{
+  GtkTreeViewColumn *c = gtk_tree_view_column_new ();
+  gtk_tree_view_column_set_title (c, title);
+  gtk_tree_view_column_pack_start (c, cell, TRUE);
+  gtk_tree_view_column_set_cell_data_func (c, cell, func, data, dnotify);
+  return gtk_tree_view_insert_column (view, c, position);
+}
+
+/* the editing starts on the given cell (the column's first otherwise) */
+void gtk_tree_view_set_cursor_on_cell (GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *focus_column,
+                                       GtkCellRenderer *focus_cell, gboolean start_editing)
+{
+  if (focus_column && focus_cell) g_object_set_data (G_OBJECT (focus_column), "gtkqt-focus-cell", focus_cell);
+  gtk_tree_view_set_cursor (view, path, focus_column, start_editing);
+}
+
+/* blank: no row there, or outside every cell's content in it */
+gboolean gtk_tree_view_is_blank_at_pos (GtkTreeView *view, gint x, gint y, GtkTreePath **path, GtkTreeViewColumn **column,
+                                        gint *cell_x, gint *cell_y)
+{
+  GtkTreePath *p = nullptr;
+  GtkTreeViewColumn *col = nullptr;
+  gint cx = 0, cy = 0;
+  gboolean row = gtk_tree_view_get_path_at_pos (view, x, y, &p, &col, &cx, &cy);
+  gboolean blank = !row;
+  if (row && col) {
+    /* past the last cell's natural width is blank, as in GTK */
+    GtkTreeModel *model = gtk_tree_view_get_model (view);
+    GtkTreeIter it;
+    int width = 0;
+    if (model && gtk_tree_model_get_iter (model, &it, p)) {
+      gtk_tree_view_column_cell_set_cell_data (col, model, &it, FALSE, FALSE);
+      for (Cell &c : cd (col)->cells) {
+        gint w = 0;
+        gtk_cell_renderer_get_preferred_width (c.renderer, GTK_WIDGET (view), nullptr, &w);
+        width += w;
+      }
+    }
+    blank = width > 0 && cx > width;
+  }
+  if (path) *path = p; else if (p) gtk_tree_path_free (p);
+  if (column) *column = col;
+  if (cell_x) *cell_x = cx;
+  if (cell_y) *cell_y = cy;
+  return blank;
+}
+
+/* typing in the program's entry searches the rows, as GTK's own popup does */
+void gtk_tree_view_set_search_entry (GtkTreeView *view, GtkEntry *entry)
+{
+  auto *old = (GtkEntry *) g_object_get_data (G_OBJECT (view), "gtkqt-search-entry");
+  if (old) g_signal_handlers_disconnect_by_data (old, view);
+  g_object_set_data (G_OBJECT (view), "gtkqt-search-entry", entry);
+  if (!entry) return;
+  g_signal_connect (entry, "changed", G_CALLBACK (+[] (GtkEditable *e, gpointer v) {
+    GtkWidget *w = GTK_WIDGET (v);
+    ViewData *d = vd (w);
+    auto *tv = dynamic_cast<GtkQtTreeView *> (gtkqt_q<QTreeView> (w));
+    if (!d || !tv || !d->adapter || !d->model) return;
+    QByteArray key = QByteArray (gtk_entry_get_text (GTK_ENTRY (e)));
+    if (key.isEmpty ()) return;
+    if (d->search_column < 0 && !d->search_func) { tv->keyboardSearch (QString::fromUtf8 (key)); return; }
+    for (QModelIndex i = tv->model ()->index (0, 0); i.isValid (); i = tv->indexBelow (i)) {
+      GtkTreeIter it;
+      if (d->adapter->iter_of (d->adapter->node (i), &it) && GtkQtTreeView::row_matches (d, key, &it)) {
+        tv->setCurrentIndex (i);
+        tv->scrollTo (i);
+        return;
+      }
+    }
+  }), view);
+}
+GtkEntry *gtk_tree_view_get_search_entry (GtkTreeView *view) { return (GtkEntry *) g_object_get_data (G_OBJECT (view), "gtkqt-search-entry"); }
+
+} /* extern "C" */
+
+/* ======================================================================
+ * GtkIconView: QListView in icon mode, on the tree views' model adapter;
+ * its cells are a cell layout's, painted by the same delegate
+ * ====================================================================== */
+struct IconData {
+  GtkTreeModel *model = nullptr;
+  QPointer<GtkQtItemModel> adapter;
+  GtkSelectionMode mode = GTK_SELECTION_SINGLE;
+  GtkOrientation orientation = GTK_ORIENTATION_VERTICAL;
+  int columns = -1, item_width = -1, spacing = 0, row_spacing = 6, column_spacing = 6, margin = 6, item_padding = 6;
+  int text_column = -1, markup_column = -1, pixbuf_column = -1, tooltip_column = -1;
+  GtkCellRenderer *text_cell = nullptr, *pixbuf_cell = nullptr;
+  bool reorderable = false, single_click = false;
+  GdkWindow *bin_window = nullptr;
+  GtkTreePath *drag_dest = nullptr;
+  GtkIconViewDropPosition drag_pos = GTK_ICON_VIEW_NO_DROP;
+  ~IconData () { if (drag_dest) gtk_tree_path_free (drag_dest); }
+};
+static IconData *icd (GtkIconView *v) { return v ? static_cast<IconData *> (v->priv) : nullptr; }
+
+/* items laid out as GTK's: the picture above (or beside) the text, each
+ * item item_padding wide inside, item_width wide when set */
+class GtkQtIconDelegate : public GtkQtCellDelegate {
+public:
+  GtkIconView *view;
+  GtkQtIconDelegate (GtkIconView *v, QObject *parent) : GtkQtCellDelegate (parent), view (v) {}
+  void tune (QStyleOptionViewItem &o) const
+  {
+    IconData *d = icd (view);
+    if (d->orientation == GTK_ORIENTATION_VERTICAL) {
+      o.decorationPosition = QStyleOptionViewItem::Top;
+      o.displayAlignment = Qt::AlignHCenter | Qt::AlignTop;
+    } else {
+      o.decorationPosition = QStyleOptionViewItem::Left;
+      o.displayAlignment = Qt::AlignLeft | Qt::AlignVCenter;
+    }
+  }
+  void paint (QPainter *p, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
+  {
+    QStyleOptionViewItem o = opt;
+    tune (o);
+    int pad = icd (view)->item_padding;
+    if (!custom_cells (i)) o.rect = o.rect.adjusted (pad, pad, -pad, -pad);
+    GtkQtCellDelegate::paint (p, o, i);
+  }
+  QSize sizeHint (const QStyleOptionViewItem &opt, const QModelIndex &i) const override
+  {
+    QStyleOptionViewItem o = opt;
+    tune (o);
+    IconData *d = icd (view);
+    QSize s = GtkQtCellDelegate::sizeHint (o, i);
+    if (!custom_cells (i)) s += QSize (2 * d->item_padding, 2 * d->item_padding);
+    else s += QSize (2 * d->item_padding, 2 * d->item_padding);
+    if (d->item_width > 0) s.setWidth (d->item_width + 2 * d->item_padding);
+    return s;
+  }
+};
+
+class GtkQtIconListView : public QListView {
+public:
+  GtkIconView *view;
+  explicit GtkQtIconListView (GtkIconView *v) : view (v) {}
+  void relayout ()
+  {
+    IconData *d = icd (view);
+    setSpacing (qMax (d->row_spacing, d->column_spacing) / 2);
+    setViewportMargins (0, 0, 0, 0);
+    setContentsMargins (0, 0, 0, 0);
+    /* a fixed number of columns: the grid cell is the share of the width */
+    if (d->columns > 0 && viewport ()->width () > 0) {
+      int cw = (viewport ()->width () - 2 * d->margin) / d->columns;
+      int h = 0;
+      if (model () && model ()->rowCount ()) h = sizeHintForRow (0);
+      setGridSize (QSize (qMax (cw, 1), h > 0 ? h + d->row_spacing : -1));
+    } else {
+      setGridSize (QSize ());
+    }
+    doItemsLayout ();
+  }
+  QSize sizeHint () const override
+  {
+    IconData *d = icd (view);
+    QSize s = QListView::sizeHint ();
+    if (d->columns > 0 && model () && model ()->rowCount ()) {
+      int w = 0;
+      for (int r = 0; r < model ()->rowCount (); r++) w = qMax (w, sizeHintForIndex (model ()->index (r, 0)).width ());
+      int rows = (model ()->rowCount () + d->columns - 1) / d->columns;
+      s = QSize (d->columns * (w + d->column_spacing) + 2 * d->margin + frameWidth () * 2,
+                 rows * (sizeHintForRow (0) + d->row_spacing) + 2 * d->margin + frameWidth () * 2);
+    }
+    return s;
+  }
+  QSize minimumSizeHint () const override
+  {
+    IconData *d = icd (view);
+    return d->columns > 0 ? QSize (sizeHint ().width (), QListView::minimumSizeHint ().height ()) : QListView::minimumSizeHint ();
+  }
+protected:
+  void resizeEvent (QResizeEvent *e) override
+  {
+    QListView::resizeEvent (e);
+    if (icd (view)->columns > 0) relayout ();
+  }
+  void scrollContentsBy (int dx, int dy) override
+  {
+    QListView::scrollContentsBy (dx, dy);
+    /* bin window coordinates are the items' (they scroll with them) */
+    if (IconData *d = icd (view))
+      if (d->bin_window) { d->bin_window->origin_x = -horizontalOffset (); d->bin_window->origin_y = -verticalOffset (); }
+  }
+  /* reorderable: a drop moves the row in the list store, as GTK's does */
+  void dropEvent (QDropEvent *e) override
+  {
+    IconData *d = icd (view);
+    if (!d->reorderable || e->source () != this || !GTK_IS_LIST_STORE (d->model)) { QListView::dropEvent (e); return; }
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+    QModelIndex to = indexAt (e->position ().toPoint ());
+#else
+    QModelIndex to = indexAt (e->pos ());
+#endif
+    QModelIndex from = currentIndex ();
+    e->setDropAction (Qt::IgnoreAction);
+    e->accept ();
+    if (!from.isValid () || from == to || !d->adapter) return;
+    GtkTreeIter fi, ti;
+    if (!d->adapter->iter_of (d->adapter->node (from), &fi)) return;
+    if (to.isValid () && d->adapter->iter_of (d->adapter->node (to), &ti))
+      (to.row () > from.row () ? gtk_list_store_move_after : gtk_list_store_move_before) (GTK_LIST_STORE (d->model), &fi, &ti);
+    else
+      gtk_list_store_move_before (GTK_LIST_STORE (d->model), &fi, nullptr);
+  }
+  void paintEvent (QPaintEvent *e) override
+  {
+    QListView::paintEvent (e);
+    IconData *d = icd (view);
+    if (!d->drag_dest || !d->adapter || d->drag_pos == GTK_ICON_VIEW_NO_DROP) return;
+    QRect r = visualRect (d->adapter->index_of (d->adapter->node_at (d->drag_dest)));
+    if (r.isEmpty ()) return;
+    QPainter p (viewport ());
+    p.setPen (QPen (palette ().color (QPalette::Text), 2));
+    switch (d->drag_pos) {
+    case GTK_ICON_VIEW_DROP_LEFT: p.drawLine (r.topLeft (), r.bottomLeft ()); break;
+    case GTK_ICON_VIEW_DROP_RIGHT: p.drawLine (r.topRight (), r.bottomRight ()); break;
+    case GTK_ICON_VIEW_DROP_ABOVE: p.drawLine (r.topLeft (), r.topRight ()); break;
+    case GTK_ICON_VIEW_DROP_BELOW: p.drawLine (r.bottomLeft (), r.bottomRight ()); break;
+    default: p.drawRect (r.adjusted (1, 1, -1, -1));
+    }
+  }
+};
+
+static GtkQtIconListView *icon_qv (GtkIconView *v) { return dynamic_cast<GtkQtIconListView *> (gtkqt_q<QListView> (GTK_WIDGET (v))); }
+
+static void icon_apply (GtkIconView *v)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  IconData *d = icd (v);
+  if (!lv) return;
+  switch (d->mode) {
+  case GTK_SELECTION_NONE: lv->setSelectionMode (QAbstractItemView::NoSelection); break;
+  case GTK_SELECTION_MULTIPLE: lv->setSelectionMode (QAbstractItemView::ExtendedSelection); break;
+  default: lv->setSelectionMode (QAbstractItemView::SingleSelection); break;
+  }
+  lv->setFlow (QListView::LeftToRight);
+  lv->setWrapping (true);
+  lv->setWordWrap (true);
+  lv->setUniformItemSizes (false);
+  lv->setDragEnabled (d->reorderable);
+  lv->setAcceptDrops (d->reorderable);
+  lv->setDropIndicatorShown (d->reorderable);
+  lv->setDragDropMode (d->reorderable ? QAbstractItemView::InternalMove : QAbstractItemView::NoDragDrop);
+  lv->setMovement (d->reorderable ? QListView::Snap : QListView::Static);
+  lv->relayout ();
+}
+
+/* the layout's cells changed: the items are drawn again */
+static void icon_cells_changed (GtkIconView *v)
+{
+  IconData *d = icd (v);
+  if (d && d->adapter) d->adapter->reset ();
+  if (GtkQtIconListView *lv = icon_qv (v)) lv->relayout ();
+}
+
+static void icon_view_set_cell (GtkIconView *v, GtkCellRenderer **slot, GType type, const char *attr, int column)
+{
+  QList<Cell> *cells = layout_cells (GTK_CELL_LAYOUT (v));
+  if (*slot) {
+    for (int k = 0; k < cells->size (); k++)
+      if ((*cells)[k].renderer == *slot) { g_object_unref (*slot); cells->removeAt (k); break; }
+    *slot = nullptr;
+  }
+  if (column >= 0) {
+    *slot = (GtkCellRenderer *) g_object_new (type, nullptr);
+    if (type == GTK_TYPE_CELL_RENDERER_TEXT) {
+      g_object_set (*slot, "xalign", icd (v)->orientation == GTK_ORIENTATION_VERTICAL ? 0.5 : 0.0,
+                    "wrap-mode", PANGO_WRAP_WORD_CHAR, nullptr);
+      cells_pack (*cells, *slot);
+    } else {
+      /* the picture comes first */
+      g_object_ref_sink (*slot);
+      Cell c;
+      c.renderer = *slot;
+      c.expand = false;
+      cells->prepend (c);
+    }
+    for (Cell &c : *cells) if (c.renderer == *slot) c.attrs << qMakePair (QByteArray (attr), column);
+  }
+  icon_cells_changed (v);
+}
+
+static QObject *icon_view_create (GtkWidget *w)
+{
+  auto *v = GTK_ICON_VIEW (w);
+  auto *lv = new GtkQtIconListView (v);
+  lv->setViewMode (QListView::IconMode);
+  lv->setResizeMode (QListView::Adjust);
+  lv->setItemDelegate (new GtkQtIconDelegate (v, lv));
+  lv->setVerticalScrollMode (QAbstractItemView::ScrollPerPixel);
+  lv->setHorizontalScrollMode (QAbstractItemView::ScrollPerPixel);
+  lv->setEditTriggers (QAbstractItemView::NoEditTriggers);
+  lv->setFrameShape (QFrame::NoFrame);
+  IconData *d = icd (v);
+  d->bin_window = gtkqt_drawable_new (GTKQT_DRAWABLE_WINDOW, w);
+  d->bin_window->qw = lv->viewport ();
+  lv->viewport ()->setProperty ("_gtkqt_gdkwindow", QVariant::fromValue ((void *) d->bin_window));
+  lv->viewport ()->installEventFilter (gtkqt_bridge (w));
+  gtkqt_connect (w, lv, &QAbstractItemView::activated, [] (GtkWidget *vw, const QModelIndex &i) {
+    IconData *dd = icd (GTK_ICON_VIEW (vw));
+    if (!dd->adapter || dd->single_click) return;
+    GtkTreePath *p = dd->adapter->path_of (dd->adapter->node (i));
+    gtk_icon_view_item_activated (GTK_ICON_VIEW (vw), p);
+    gtk_tree_path_free (p);
+  });
+  gtkqt_connect (w, lv, &QAbstractItemView::clicked, [] (GtkWidget *vw, const QModelIndex &i) {
+    IconData *dd = icd (GTK_ICON_VIEW (vw));
+    if (!dd->adapter || !dd->single_click) return;
+    GtkTreePath *p = dd->adapter->path_of (dd->adapter->node (i));
+    gtk_icon_view_item_activated (GTK_ICON_VIEW (vw), p);
+    gtk_tree_path_free (p);
+  });
+  return lv;
+}
+
+G_DEFINE_TYPE (GtkIconView, gtk_icon_view, GTK_TYPE_CONTAINER)
+static void gtk_icon_view_init (GtkIconView *v) { v->priv = new IconData; }
+static void icon_view_finalize (GObject *o)
+{
+  IconData *d = icd (GTK_ICON_VIEW (o));
+  if (d->model) g_object_unref (d->model);
+  delete d;
+  G_OBJECT_CLASS (gtk_icon_view_parent_class)->finalize (o);
+}
+#define IV(o) GTK_ICON_VIEW (o)
+#define IVINT(name, setter, getter, lo, hi, def) \
+  gtkqt_prop (klass, g_param_spec_int (name, nullptr, nullptr, lo, hi, def, RW), \
+              [] (GObject *o, const GValue *v) { setter (IV (o), g_value_get_int (v)); }, \
+              [] (GObject *o, GValue *v) { g_value_set_int (v, getter (IV (o))); })
+static void gtk_icon_view_class_init (GtkIconViewClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = icon_view_finalize;
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), icon_view_create);
+  g_signal_new ("item-activated", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkIconViewClass, item_activated),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 1, GTK_TYPE_TREE_PATH);
+  g_signal_new ("selection-changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkIconViewClass, selection_changed),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  gtkqt_prop (klass, g_param_spec_object ("model", nullptr, nullptr, GTK_TYPE_TREE_MODEL, RW),
+              [] (GObject *o, const GValue *v) { gtk_icon_view_set_model (IV (o), (GtkTreeModel *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_icon_view_get_model (IV (o))); });
+  gtkqt_prop (klass, g_param_spec_enum ("selection-mode", nullptr, nullptr, gtk_selection_mode_get_type (), GTK_SELECTION_SINGLE, RW),
+              [] (GObject *o, const GValue *v) { gtk_icon_view_set_selection_mode (IV (o), (GtkSelectionMode) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_icon_view_get_selection_mode (IV (o))); });
+  gtkqt_prop (klass, g_param_spec_enum ("item-orientation", nullptr, nullptr, gtk_orientation_get_type (), GTK_ORIENTATION_VERTICAL, RW),
+              [] (GObject *o, const GValue *v) { gtk_icon_view_set_item_orientation (IV (o), (GtkOrientation) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_icon_view_get_item_orientation (IV (o))); });
+  IVINT ("columns", gtk_icon_view_set_columns, gtk_icon_view_get_columns, -1, G_MAXINT, -1);
+  IVINT ("item-width", gtk_icon_view_set_item_width, gtk_icon_view_get_item_width, -1, G_MAXINT, -1);
+  IVINT ("spacing", gtk_icon_view_set_spacing, gtk_icon_view_get_spacing, 0, G_MAXINT, 0);
+  IVINT ("row-spacing", gtk_icon_view_set_row_spacing, gtk_icon_view_get_row_spacing, 0, G_MAXINT, 6);
+  IVINT ("column-spacing", gtk_icon_view_set_column_spacing, gtk_icon_view_get_column_spacing, 0, G_MAXINT, 6);
+  IVINT ("margin", gtk_icon_view_set_margin, gtk_icon_view_get_margin, 0, G_MAXINT, 6);
+  IVINT ("item-padding", gtk_icon_view_set_item_padding, gtk_icon_view_get_item_padding, 0, G_MAXINT, 6);
+  IVINT ("text-column", gtk_icon_view_set_text_column, gtk_icon_view_get_text_column, -1, G_MAXINT, -1);
+  IVINT ("markup-column", gtk_icon_view_set_markup_column, gtk_icon_view_get_markup_column, -1, G_MAXINT, -1);
+  IVINT ("pixbuf-column", gtk_icon_view_set_pixbuf_column, gtk_icon_view_get_pixbuf_column, -1, G_MAXINT, -1);
+  IVINT ("tooltip-column", gtk_icon_view_set_tooltip_column, gtk_icon_view_get_tooltip_column, -1, G_MAXINT, -1);
+  gtkqt_prop (klass, g_param_spec_boolean ("reorderable", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_icon_view_set_reorderable (IV (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_icon_view_get_reorderable (IV (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("activate-on-single-click", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_icon_view_set_activate_on_single_click (IV (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_icon_view_get_activate_on_single_click (IV (o))); });
+}
+
+static QModelIndex icon_index (GtkIconView *v, GtkTreePath *path)
+{
+  IconData *d = icd (v);
+  if (!d->adapter || !path) return QModelIndex ();
+  return d->adapter->index_of (d->adapter->node_at (path));
+}
+
+extern "C" {
+
+GtkWidget *gtk_icon_view_new (void) { return GTK_WIDGET (g_object_new (GTK_TYPE_ICON_VIEW, nullptr)); }
+GtkWidget *gtk_icon_view_new_with_model (GtkTreeModel *model) { return GTK_WIDGET (g_object_new (GTK_TYPE_ICON_VIEW, "model", model, nullptr)); }
+
+void gtk_icon_view_set_model (GtkIconView *v, GtkTreeModel *model)
+{
+  IconData *d = icd (v);
+  GtkQtIconListView *lv = icon_qv (v);
+  if (model == d->model || !lv) return;
+  if (model) g_object_ref (model);
+  if (d->model) g_object_unref (d->model);
+  d->model = model;
+  QAbstractItemModel *old = lv->model ();
+  if (!model) {
+    lv->setModel (nullptr);
+  } else {
+    auto *a = new GtkQtItemModel (model);
+    a->setParent (lv);
+    GObject *self = G_OBJECT (v);
+    a->columns = [self] { return QList<GObject *> { self }; };
+    a->cells_of = [] (GObject *o) -> QList<Cell> * { return layout_cells ((GtkCellLayout *) o); };
+    d->adapter = a;
+    lv->setModel (a);
+    QObject::connect (lv->selectionModel (), &QItemSelectionModel::selectionChanged, lv, [v] {
+      g_signal_emit_by_name (v, "selection-changed");
+    });
+  }
+  if (old && old->parent () == lv) old->deleteLater ();
+  icon_apply (v);
+  g_object_notify (G_OBJECT (v), "model");
+}
+GtkTreeModel *gtk_icon_view_get_model (GtkIconView *v) { return icd (v)->model; }
+
+void gtk_icon_view_set_text_column (GtkIconView *v, gint column)
+{
+  IconData *d = icd (v);
+  d->text_column = column;
+  if (column >= 0) d->markup_column = -1;
+  icon_view_set_cell (v, &d->text_cell, GTK_TYPE_CELL_RENDERER_TEXT, "text", column);
+}
+gint gtk_icon_view_get_text_column (GtkIconView *v) { return icd (v)->text_column; }
+void gtk_icon_view_set_markup_column (GtkIconView *v, gint column)
+{
+  IconData *d = icd (v);
+  d->markup_column = column;
+  if (column >= 0) d->text_column = -1;
+  icon_view_set_cell (v, &d->text_cell, GTK_TYPE_CELL_RENDERER_TEXT, "markup", column);
+}
+gint gtk_icon_view_get_markup_column (GtkIconView *v) { return icd (v)->markup_column; }
+void gtk_icon_view_set_pixbuf_column (GtkIconView *v, gint column)
+{
+  IconData *d = icd (v);
+  d->pixbuf_column = column;
+  icon_view_set_cell (v, &d->pixbuf_cell, GTK_TYPE_CELL_RENDERER_PIXBUF, "pixbuf", column);
+}
+gint gtk_icon_view_get_pixbuf_column (GtkIconView *v) { return icd (v)->pixbuf_column; }
+
+void gtk_icon_view_set_item_orientation (GtkIconView *v, GtkOrientation o)
+{
+  icd (v)->orientation = o;
+  if (icd (v)->text_cell) g_object_set (icd (v)->text_cell, "xalign", o == GTK_ORIENTATION_VERTICAL ? 0.5 : 0.0, nullptr);
+  icon_cells_changed (v);
+}
+GtkOrientation gtk_icon_view_get_item_orientation (GtkIconView *v) { return icd (v)->orientation; }
+
+#define ICON_INT(field, name) \
+  void gtk_icon_view_set_##name (GtkIconView *v, gint value) { \
+    if (icd (v)->field == value) return; \
+    icd (v)->field = value; \
+    if (GtkQtIconListView *lv = icon_qv (v)) { lv->relayout (); lv->updateGeometry (); } \
+  } \
+  gint gtk_icon_view_get_##name (GtkIconView *v) { return icd (v)->field; }
+ICON_INT (columns, columns)
+ICON_INT (item_width, item_width)
+ICON_INT (spacing, spacing)
+ICON_INT (row_spacing, row_spacing)
+ICON_INT (column_spacing, column_spacing)
+ICON_INT (margin, margin)
+ICON_INT (item_padding, item_padding)
+#undef ICON_INT
+
+void gtk_icon_view_convert_widget_to_bin_window_coords (GtkIconView *v, gint wx, gint wy, gint *bx, gint *by)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QPoint p (wx, wy);
+  if (lv) p = lv->viewport ()->mapFrom (lv, p) + QPoint (lv->horizontalScrollBar ()->value (), lv->verticalScrollBar ()->value ());
+  if (bx) *bx = p.x ();
+  if (by) *by = p.y ();
+}
+
+/* bin window coordinates: the items' own (they scroll with them) */
+static QPoint icon_bin_to_viewport (GtkQtIconListView *lv, gint x, gint y)
+{
+  return QPoint (x - lv->horizontalScrollBar ()->value (), y - lv->verticalScrollBar ()->value ());
+}
+
+gboolean gtk_icon_view_get_item_at_pos (GtkIconView *v, gint x, gint y, GtkTreePath **path, GtkCellRenderer **cell)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  IconData *d = icd (v);
+  if (path) *path = nullptr;
+  if (cell) *cell = nullptr;
+  if (!lv || !d->adapter) return FALSE;
+  QModelIndex i = lv->indexAt (icon_bin_to_viewport (lv, x, y));
+  if (!i.isValid ()) return FALSE;
+  if (path) *path = d->adapter->path_of (d->adapter->node (i));
+  if (cell) {
+    QList<Cell> *cells = layout_cells (GTK_CELL_LAYOUT (v));
+    if (!cells->isEmpty ()) *cell = cells->first ().renderer;
+  }
+  return TRUE;
+}
+GtkTreePath *gtk_icon_view_get_path_at_pos (GtkIconView *v, gint x, gint y)
+{
+  GtkTreePath *p = nullptr;
+  gtk_icon_view_get_item_at_pos (v, x, y, &p, nullptr);
+  return p;
+}
+
+gboolean gtk_icon_view_get_visible_range (GtkIconView *v, GtkTreePath **start, GtkTreePath **end)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  IconData *d = icd (v);
+  if (start) *start = nullptr;
+  if (end) *end = nullptr;
+  if (!lv || !d->adapter) return FALSE;
+  int first = -1, last = -1;
+  QRect vr = lv->viewport ()->rect ();
+  for (int r = 0; r < d->adapter->rowCount (QModelIndex ()); r++)
+    if (lv->visualRect (d->adapter->index (r, 0, QModelIndex ())).intersects (vr)) { if (first < 0) first = r; last = r; }
+  if (first < 0) return FALSE;
+  if (start) *start = gtk_tree_path_new_from_indices (first, -1);
+  if (end) *end = gtk_tree_path_new_from_indices (last, -1);
+  return TRUE;
+}
+
+void gtk_icon_view_set_activate_on_single_click (GtkIconView *v, gboolean single) { icd (v)->single_click = single; }
+gboolean gtk_icon_view_get_activate_on_single_click (GtkIconView *v) { return icd (v)->single_click; }
+
+void gtk_icon_view_set_selection_mode (GtkIconView *v, GtkSelectionMode mode)
+{
+  if (icd (v)->mode == mode) return;
+  icd (v)->mode = mode;
+  if (mode == GTK_SELECTION_NONE) gtk_icon_view_unselect_all (v);
+  icon_apply (v);
+}
+GtkSelectionMode gtk_icon_view_get_selection_mode (GtkIconView *v) { return icd (v)->mode; }
+
+void gtk_icon_view_select_path (GtkIconView *v, GtkTreePath *path)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (!lv || !i.isValid () || icd (v)->mode == GTK_SELECTION_NONE) return;
+  lv->selectionModel ()->select (i, icd (v)->mode == GTK_SELECTION_MULTIPLE ? QItemSelectionModel::Select
+                                                                            : QItemSelectionModel::ClearAndSelect);
+}
+void gtk_icon_view_unselect_path (GtkIconView *v, GtkTreePath *path)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (lv && i.isValid ()) lv->selectionModel ()->select (i, QItemSelectionModel::Deselect);
+}
+gboolean gtk_icon_view_path_is_selected (GtkIconView *v, GtkTreePath *path)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  return lv && i.isValid () && lv->selectionModel ()->isSelected (i);
+}
+
+GList *gtk_icon_view_get_selected_items (GtkIconView *v)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  IconData *d = icd (v);
+  if (!lv || !d->adapter || !lv->selectionModel ()) return nullptr;
+  QModelIndexList rows = lv->selectionModel ()->selectedIndexes ();
+  std::sort (rows.begin (), rows.end (), [] (const QModelIndex &a, const QModelIndex &b) { return a.row () < b.row (); });
+  GList *out = nullptr;
+  /* GTK lists them last item first */
+  for (const QModelIndex &i : rows) out = g_list_prepend (out, d->adapter->path_of (d->adapter->node (i)));
+  return out;
+}
+void gtk_icon_view_selected_foreach (GtkIconView *v, GtkIconViewForeachFunc func, gpointer data)
+{
+  GList *l = g_list_reverse (gtk_icon_view_get_selected_items (v));
+  for (GList *i = l; i; i = i->next) func (v, (GtkTreePath *) i->data, data);
+  g_list_free_full (l, (GDestroyNotify) gtk_tree_path_free);
+}
+void gtk_icon_view_select_all (GtkIconView *v)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  if (lv && icd (v)->mode == GTK_SELECTION_MULTIPLE) lv->selectAll ();
+}
+void gtk_icon_view_unselect_all (GtkIconView *v)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  if (lv && lv->selectionModel ()) lv->selectionModel ()->clearSelection ();
+}
+
+gint gtk_icon_view_get_item_row (GtkIconView *v, GtkTreePath *path)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (!lv || !i.isValid ()) return -1;
+  int y = lv->visualRect (i).top (), row = 0, last = INT_MIN;
+  for (int r = 0; r <= i.row (); r++) {
+    int ty = lv->visualRect (i.sibling (r, 0)).top ();
+    if (ty != last) { if (last != INT_MIN) row++; last = ty; }
+  }
+  (void) y;
+  return row;
+}
+gint gtk_icon_view_get_item_column (GtkIconView *v, GtkTreePath *path)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (!lv || !i.isValid ()) return -1;
+  int y = lv->visualRect (i).top (), col = 0;
+  for (int r = i.row () - 1; r >= 0 && lv->visualRect (i.sibling (r, 0)).top () == y; r--) col++;
+  return col;
+}
+
+void gtk_icon_view_item_activated (GtkIconView *v, GtkTreePath *path) { g_signal_emit_by_name (v, "item-activated", path); }
+
+void gtk_icon_view_set_cursor (GtkIconView *v, GtkTreePath *path, GtkCellRenderer *, gboolean)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (!lv || !i.isValid ()) return;
+  lv->selectionModel ()->setCurrentIndex (i, QItemSelectionModel::NoUpdate);
+  lv->scrollTo (i);
+}
+gboolean gtk_icon_view_get_cursor (GtkIconView *v, GtkTreePath **path, GtkCellRenderer **cell)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  IconData *d = icd (v);
+  if (path) *path = nullptr;
+  if (cell) *cell = nullptr;
+  if (!lv || !d->adapter || !lv->currentIndex ().isValid ()) return FALSE;
+  if (path) *path = d->adapter->path_of (d->adapter->node (lv->currentIndex ()));
+  return TRUE;
+}
+void gtk_icon_view_scroll_to_path (GtkIconView *v, GtkTreePath *path, gboolean use_align, gfloat row_align, gfloat)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (!lv || !i.isValid ()) return;
+  lv->scrollTo (i, !use_align ? QAbstractItemView::EnsureVisible
+                              : row_align < 0.25 ? QAbstractItemView::PositionAtTop
+                              : row_align > 0.75 ? QAbstractItemView::PositionAtBottom : QAbstractItemView::PositionAtCenter);
+}
+
+void gtk_icon_view_set_reorderable (GtkIconView *v, gboolean reorderable)
+{
+  if (icd (v)->reorderable == !!reorderable) return;
+  icd (v)->reorderable = reorderable;
+  icon_apply (v);
+}
+gboolean gtk_icon_view_get_reorderable (GtkIconView *v) { return icd (v)->reorderable; }
+
+/* in bin window coordinates, as GTK's */
+gboolean gtk_icon_view_get_cell_rect (GtkIconView *v, GtkTreePath *path, GtkCellRenderer *, GdkRectangle *rect)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (!lv || !i.isValid ()) return FALSE;
+  QRect r = lv->visualRect (i).translated (lv->horizontalScrollBar ()->value (), lv->verticalScrollBar ()->value ());
+  int pad = icd (v)->item_padding;
+  r = r.adjusted (pad, pad, -pad, -pad);
+  if (rect) *rect = { r.x (), r.y (), r.width (), r.height () };
+  return TRUE;
+}
+
+void gtk_icon_view_set_tooltip_cell (GtkIconView *v, GtkTooltip *tooltip, GtkTreePath *path, GtkCellRenderer *)
+{
+  GtkQtIconListView *lv = icon_qv (v);
+  QModelIndex i = icon_index (v, path);
+  if (!lv || !i.isValid ()) return;
+  QRect r = lv->visualRect (i);
+  QPoint tl = lv->viewport ()->mapTo (lv, r.topLeft ());
+  GdkRectangle a = { tl.x (), tl.y (), r.width (), r.height () };
+  gtk_tooltip_set_tip_area (tooltip, &a);
+}
+void gtk_icon_view_set_tooltip_item (GtkIconView *v, GtkTooltip *tooltip, GtkTreePath *path) { gtk_icon_view_set_tooltip_cell (v, tooltip, path, nullptr); }
+
+gboolean gtk_icon_view_get_tooltip_context (GtkIconView *v, gint *x, gint *y, gboolean keyboard_tip, GtkTreeModel **model,
+                                            GtkTreePath **path, GtkTreeIter *iter)
+{
+  IconData *d = icd (v);
+  if (!d->model) return FALSE;
+  GtkTreePath *p = nullptr;
+  if (keyboard_tip) {
+    gtk_icon_view_get_cursor (v, &p, nullptr);
+  } else {
+    gint bx, by;
+    gtk_icon_view_convert_widget_to_bin_window_coords (v, *x, *y, &bx, &by);
+    *x = bx;
+    *y = by;
+    p = gtk_icon_view_get_path_at_pos (v, bx, by);
+  }
+  if (!p) return FALSE;
+  if (model) *model = d->model;
+  if (iter) gtk_tree_model_get_iter (d->model, iter, p);
+  if (path) *path = p; else gtk_tree_path_free (p);
+  return TRUE;
+}
+
+static gboolean icon_tooltip_column_query (GtkWidget *w, gint x, gint y, gboolean keyboard, GtkTooltip *tooltip, gpointer)
+{
+  GtkIconView *v = GTK_ICON_VIEW (w);
+  IconData *d = icd (v);
+  GtkTreeModel *m;
+  GtkTreePath *p;
+  GtkTreeIter it;
+  if (d->tooltip_column < 0 || !gtk_icon_view_get_tooltip_context (v, &x, &y, keyboard, &m, &p, &it)) return FALSE;
+  gchar *markup = nullptr;
+  gtk_tree_model_get (m, &it, d->tooltip_column, &markup, -1);
+  bool shown = markup && *markup;
+  if (shown) {
+    gtk_tooltip_set_markup (tooltip, markup);
+    gtk_icon_view_set_tooltip_item (v, tooltip, p);
+  }
+  g_free (markup);
+  gtk_tree_path_free (p);
+  return shown;
+}
+void gtk_icon_view_set_tooltip_column (GtkIconView *v, gint column)
+{
+  IconData *d = icd (v);
+  if (d->tooltip_column == column) return;
+  if (d->tooltip_column < 0 && column >= 0) {
+    g_signal_connect (v, "query-tooltip", G_CALLBACK (icon_tooltip_column_query), nullptr);
+    gtk_widget_set_has_tooltip (GTK_WIDGET (v), TRUE);
+  } else if (column < 0) {
+    g_signal_handlers_disconnect_by_func (v, (gpointer) icon_tooltip_column_query, nullptr);
+  }
+  d->tooltip_column = column;
+}
+gint gtk_icon_view_get_tooltip_column (GtkIconView *v) { return icd (v)->tooltip_column; }
+
+void gtk_icon_view_set_drag_dest_item (GtkIconView *v, GtkTreePath *path, GtkIconViewDropPosition pos)
+{
+  IconData *d = icd (v);
+  if (d->drag_dest) gtk_tree_path_free (d->drag_dest);
+  d->drag_dest = path ? gtk_tree_path_copy (path) : nullptr;
+  d->drag_pos = pos;
+  if (GtkQtIconListView *lv = icon_qv (v)) lv->viewport ()->update ();
+}
+void gtk_icon_view_get_drag_dest_item (GtkIconView *v, GtkTreePath **path, GtkIconViewDropPosition *pos)
+{
+  IconData *d = icd (v);
+  if (path) *path = d->drag_dest ? gtk_tree_path_copy (d->drag_dest) : nullptr;
+  if (pos) *pos = d->drag_pos;
+}
+
+} /* extern "C" */

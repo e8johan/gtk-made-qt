@@ -42,6 +42,9 @@ GdkPixbuf *gdk_pixbuf_new_from_xpm_data (const char **data);
 GdkPixbuf *gdk_pixbuf_new_from_inline (gint data_length, const guint8 *data, gboolean copy_pixels, GError **error);
 GdkPixbuf *gdk_pixbuf_new_from_resource (const char *resource_path, GError **error);
 GdkPixbuf *gdk_pixbuf_new_from_resource_at_scale (const char *resource_path, int width, int height, gboolean preserve_aspect_ratio, GError **error);
+GdkPixbuf *gdk_pixbuf_new_from_stream (GInputStream *stream, GCancellable *cancellable, GError **error);
+GdkPixbuf *gdk_pixbuf_new_from_stream_at_scale (GInputStream *stream, gint width, gint height, gboolean preserve_aspect_ratio,
+                                                GCancellable *cancellable, GError **error);
 GdkPixbuf *gdk_pixbuf_new_subpixbuf (GdkPixbuf *src_pixbuf, int src_x, int src_y, int width, int height);
 GdkPixbuf *gdk_pixbuf_copy (const GdkPixbuf *pixbuf);
 
@@ -73,6 +76,12 @@ void       gdk_pixbuf_scale (const GdkPixbuf *src, GdkPixbuf *dest, int dest_x, 
 void       gdk_pixbuf_composite (const GdkPixbuf *src, GdkPixbuf *dest, int dest_x, int dest_y, int dest_width, int dest_height,
                                  double offset_x, double offset_y, double scale_x, double scale_y, GdkInterpType interp_type,
                                  int overall_alpha);
+void       gdk_pixbuf_composite_color (const GdkPixbuf *src, GdkPixbuf *dest, int dest_x, int dest_y, int dest_width,
+                                       int dest_height, double offset_x, double offset_y, double scale_x, double scale_y,
+                                       GdkInterpType interp_type, int overall_alpha, int check_x, int check_y, int check_size,
+                                       guint32 color1, guint32 color2);
+GdkPixbuf *gdk_pixbuf_composite_color_simple (const GdkPixbuf *src, int dest_width, int dest_height, GdkInterpType interp_type,
+                                              int overall_alpha, int check_size, guint32 color1, guint32 color2);
 GdkPixbuf *gdk_pixbuf_rotate_simple (const GdkPixbuf *src, GdkPixbufRotation angle);
 GdkPixbuf *gdk_pixbuf_flip (const GdkPixbuf *src, gboolean horizontal);
 GdkPixbuf *gdk_pixbuf_apply_embedded_orientation (GdkPixbuf *src);
@@ -93,6 +102,7 @@ gchar      *gdk_pixbuf_format_get_description (GdkPixbufFormat *format);
 gchar     **gdk_pixbuf_format_get_mime_types (GdkPixbufFormat *format);
 gchar     **gdk_pixbuf_format_get_extensions (GdkPixbufFormat *format);
 gboolean    gdk_pixbuf_format_is_writable (GdkPixbufFormat *format);
+gboolean    gdk_pixbuf_format_is_save_option_supported (GdkPixbufFormat *format, const gchar *option_key);
 gboolean    gdk_pixbuf_format_is_scalable (GdkPixbufFormat *format);
 gboolean    gdk_pixbuf_format_is_disabled (GdkPixbufFormat *format);
 void        gdk_pixbuf_format_set_disabled (GdkPixbufFormat *format, gboolean disabled);
@@ -113,6 +123,7 @@ GType       gdk_pixbuf_animation_get_type (void) G_GNUC_CONST;
 GType       gdk_pixbuf_animation_iter_get_type (void) G_GNUC_CONST;
 GdkPixbufAnimation *gdk_pixbuf_animation_new_from_file (const char *filename, GError **error);
 GdkPixbufAnimation *gdk_pixbuf_animation_new_from_resource (const char *resource_path, GError **error);
+GdkPixbufAnimation *gdk_pixbuf_animation_new_from_stream (GInputStream *stream, GCancellable *cancellable, GError **error);
 GdkPixbufAnimation *gdk_pixbuf_animation_ref (GdkPixbufAnimation *animation);
 void        gdk_pixbuf_animation_unref (GdkPixbufAnimation *animation);
 int         gdk_pixbuf_animation_get_width (GdkPixbufAnimation *animation);
@@ -127,6 +138,17 @@ GdkPixbuf  *gdk_pixbuf_animation_iter_get_pixbuf (GdkPixbufAnimationIter *iter);
 gboolean    gdk_pixbuf_animation_iter_on_currently_loading_frame (GdkPixbufAnimationIter *iter);
 gboolean    gdk_pixbuf_animation_iter_advance (GdkPixbufAnimationIter *iter, const GTimeVal *current_time);
 G_GNUC_END_IGNORE_DEPRECATIONS
+
+/* GdkPixbufSimpleAnim: frames the program adds, at a fixed rate */
+typedef struct _GdkPixbufAnimation GdkPixbufSimpleAnim;
+#define GDK_TYPE_PIXBUF_SIMPLE_ANIM   (gdk_pixbuf_simple_anim_get_type ())
+#define GDK_PIXBUF_SIMPLE_ANIM(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_PIXBUF_SIMPLE_ANIM, GdkPixbufSimpleAnim))
+#define GDK_IS_PIXBUF_SIMPLE_ANIM(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_PIXBUF_SIMPLE_ANIM))
+GType       gdk_pixbuf_simple_anim_get_type (void) G_GNUC_CONST;
+GdkPixbufSimpleAnim *gdk_pixbuf_simple_anim_new (gint width, gint height, gfloat rate);
+void        gdk_pixbuf_simple_anim_add_frame (GdkPixbufSimpleAnim *animation, GdkPixbuf *pixbuf);
+void        gdk_pixbuf_simple_anim_set_loop (GdkPixbufSimpleAnim *animation, gboolean loop);
+gboolean    gdk_pixbuf_simple_anim_get_loop (GdkPixbufSimpleAnim *animation);
 
 /* GdkPixbufLoader: data given in pieces, decoded when complete */
 typedef struct _GdkPixbufLoader { GObject parent_instance; gpointer priv; } GdkPixbufLoader;
@@ -157,6 +179,13 @@ GdkPixbufFormat *gdk_pixbuf_loader_get_format (GdkPixbufLoader *loader);
 #define GDK_PIXBUF_MINOR 42
 #define GDK_PIXBUF_MICRO 10
 #define GDK_PIXBUF_VERSION "2.42.10"
+#define GDK_PIXBUF_CHECK_VERSION(major, minor, micro) \
+  (GDK_PIXBUF_MAJOR > (major) || (GDK_PIXBUF_MAJOR == (major) && GDK_PIXBUF_MINOR > (minor)) || \
+   (GDK_PIXBUF_MAJOR == (major) && GDK_PIXBUF_MINOR == (minor) && GDK_PIXBUF_MICRO >= (micro)))
+extern const guint gdk_pixbuf_major_version;
+extern const guint gdk_pixbuf_minor_version;
+extern const guint gdk_pixbuf_micro_version;
+extern const char *gdk_pixbuf_version;
 
 G_END_DECLS
 

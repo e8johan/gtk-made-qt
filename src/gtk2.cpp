@@ -33,7 +33,20 @@ static void drawable_finalize (GObject *o)
   d->back_pixmap = nullptr;
   G_OBJECT_CLASS (gdk_drawable_parent_class)->finalize (o);
 }
-static void gdk_drawable_class_init (GdkDrawableClass *klass) { G_OBJECT_CLASS (klass)->finalize = drawable_finalize; }
+static void gdk_drawable_class_init (GdkDrawableClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = drawable_finalize;
+  /* GTK 3 GdkWindow's offscreen embedding signals: Qt widgets nest real
+   * child widgets instead, so no window here is ever embedded */
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("pick-embedded-child", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_POINTER, 2, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
+  g_signal_new ("to-embedder", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_POINTER, G_TYPE_POINTER);
+  g_signal_new ("from-embedder", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_DOUBLE, G_TYPE_DOUBLE, G_TYPE_POINTER, G_TYPE_POINTER);
+  g_signal_new ("moved-to-rect", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 4,
+                G_TYPE_POINTER, G_TYPE_POINTER, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
+}
 
 GdkWindow *gtkqt_drawable_new (int kind, GtkWidget *widget)
 {
@@ -1175,10 +1188,59 @@ G_DEFINE_TYPE (GtkSettings, gtk_settings, G_TYPE_OBJECT)
 static void gtk_settings_init (GtkSettings *s) { s->values = new QHash<QByteArray, QVariant>; }
 static void settings_finalize (GObject *o) { delete ((GtkSettings *) o)->values; G_OBJECT_CLASS (gtk_settings_parent_class)->finalize (o); }
 
+/* gtk-application-prefer-dark-theme: GTK's theme turns to its dark
+ * variant; here the application palette takes Adwaita-dark's colours (the
+ * program's CSS adjusts on top, as GIMP's dark theme expects) */
+static void settings_prefer_dark (bool dark)
+{
+  gtkqt_ensure_app ();
+  static bool saved = false, is_dark = false;
+  static QPalette light;
+  if (dark == is_dark) return;
+  if (!saved) { light = QApplication::palette (); saved = true; }
+  is_dark = dark;
+  if (!dark) { QApplication::setPalette (light); return; }
+  QPalette p;
+  const QColor bg (0x35, 0x35, 0x35), base (0x2d, 0x2d, 0x2d), fg (0xee, 0xee, 0xec), dim (0x91, 0x91, 0x90),
+               sel (0x15, 0x53, 0x9e);
+  for (auto g : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) {
+    bool off = g == QPalette::Disabled;
+    p.setColor (g, QPalette::Window, bg);
+    p.setColor (g, QPalette::WindowText, off ? dim : fg);
+    p.setColor (g, QPalette::Base, base);
+    p.setColor (g, QPalette::AlternateBase, QColor (0x31, 0x31, 0x31));
+    p.setColor (g, QPalette::Text, off ? dim : fg);
+    p.setColor (g, QPalette::Button, QColor (0x3a, 0x3a, 0x3a));
+    p.setColor (g, QPalette::ButtonText, off ? dim : fg);
+    p.setColor (g, QPalette::BrightText, Qt::white);
+    p.setColor (g, QPalette::Highlight, sel);
+    p.setColor (g, QPalette::HighlightedText, Qt::white);
+    p.setColor (g, QPalette::ToolTipBase, QColor (0x1b, 0x1b, 0x1b));
+    p.setColor (g, QPalette::ToolTipText, fg);
+    p.setColor (g, QPalette::PlaceholderText, dim);
+    p.setColor (g, QPalette::Link, QColor (0x8a, 0xb3, 0xe0));
+    p.setColor (g, QPalette::Light, QColor (0x4a, 0x4a, 0x4a));
+    p.setColor (g, QPalette::Midlight, QColor (0x42, 0x42, 0x42));
+    p.setColor (g, QPalette::Mid, QColor (0x26, 0x26, 0x26));
+    p.setColor (g, QPalette::Dark, QColor (0x1b, 0x1b, 0x1b));
+    p.setColor (g, QPalette::Shadow, Qt::black);
+  }
+  QApplication::setPalette (p);
+}
+
 static void settings_set_property (GObject *o, guint, const GValue *v, GParamSpec *pspec)
 {
+  if (G_VALUE_HOLDS_BOOLEAN (v) && !strcmp (pspec->name, "gtk-application-prefer-dark-theme"))
+    settings_prefer_dark (g_value_get_boolean (v));
   QHash<QByteArray, QVariant> &h = *((GtkSettings *) o)->values;
   if (G_VALUE_HOLDS_STRING (v)) h.insert (pspec->name, QString::fromUtf8 (g_value_get_string (v)));
+  if (G_VALUE_HOLDS_STRING (v) && !strcmp (pspec->name, "gtk-icon-theme-name") && g_value_get_string (v)) {
+    /* the program picks the icon theme (GIMP its own): Qt's icons follow */
+    gtkqt_ensure_app ();
+    QIcon::setThemeName (QString::fromUtf8 (g_value_get_string (v)));
+    g_signal_emit_by_name (gtk_icon_theme_get_default (), "changed");
+  }
+  if (G_VALUE_HOLDS_STRING (v)) {}
   else if (G_VALUE_HOLDS_INT (v)) h.insert (pspec->name, g_value_get_int (v));
   else if (G_VALUE_HOLDS_BOOLEAN (v)) h.insert (pspec->name, (bool) g_value_get_boolean (v));
   else if (G_VALUE_HOLDS_ENUM (v)) h.insert (pspec->name, g_value_get_enum (v));
@@ -1237,7 +1299,9 @@ static void gtk_settings_class_init (GtkSettingsClass *klass)
     { "gtk-button-images", TRUE }, { "gtk-enable-animations", TRUE }, { "gtk-show-input-method-menu", FALSE },
     { "gtk-show-unicode-menu", FALSE }, { "gtk-enable-mnemonics", TRUE }, { "gtk-enable-accels", TRUE },
     { "gtk-application-prefer-dark-theme", FALSE }, { "gtk-alternative-button-order", FALSE },
-    { "gtk-keynav-cursor-only", FALSE }, { "gtk-error-bell", TRUE }, { "gtk-touchscreen-mode", FALSE } };
+    { "gtk-keynav-cursor-only", FALSE }, { "gtk-error-bell", TRUE }, { "gtk-touchscreen-mode", FALSE },
+    { "gtk-dialogs-use-header", FALSE }, { "gtk-shell-shows-app-menu", FALSE }, { "gtk-shell-shows-menubar", FALSE },
+    { "gtk-primary-button-warps-slider", TRUE }, { "gtk-overlay-scrolling", FALSE } };
   for (auto &b : bools) g_object_class_install_property (oc, id++, g_param_spec_boolean (b.n, nullptr, nullptr, b.d, rw));
 }
 
@@ -1560,8 +1624,85 @@ void gtk_icon_theme_add_resource_path (GtkIconTheme *theme, const gchar *path)
 {
   if (path) gtk_icon_theme_append_search_path (theme, (QByteArray (":") + path).constData ());
 }
-/* the theme is the desktop's */
-void gtk_icon_theme_set_custom_theme (GtkIconTheme *, const gchar *) {}
+/* a custom theme replaces the desktop's for this program */
+void gtk_icon_theme_set_custom_theme (GtkIconTheme *theme, const gchar *name)
+{
+  gtkqt_ensure_app ();
+  static QString desktop = QIcon::themeName ();
+  QIcon::setThemeName (name ? gtkqt_str (name) : desktop);
+  g_signal_emit_by_name (theme, "changed");
+}
+
+void gtk_icon_theme_set_search_path (GtkIconTheme *theme, const gchar *path[], gint n_elements)
+{
+  gtkqt_ensure_app ();
+  QStringList p;
+  for (gint i = 0; path && (n_elements < 0 ? path[i] != nullptr : i < n_elements); i++) p << gtkqt_str (path[i]);
+  QIcon::setThemeSearchPaths (p);
+  g_signal_emit_by_name (theme, "changed");
+}
+
+void gtk_icon_theme_get_search_path (GtkIconTheme *, gchar **path[], gint *n_elements)
+{
+  gtkqt_ensure_app ();
+  QStringList p = QIcon::themeSearchPaths ();
+  if (n_elements) *n_elements = p.size ();
+  if (!path) return;
+  *path = g_new0 (gchar *, p.size () + 1);
+  for (int i = 0; i < p.size (); i++) (*path)[i] = g_strdup (p[i].toUtf8 ().constData ());
+}
+
+/* the names in the current theme (and its fallbacks), optionally in one
+ * context directory ("Actions", "Apps" ...: index.theme's Context=) */
+GList *gtk_icon_theme_list_icons (GtkIconTheme *, const gchar *context)
+{
+  gtkqt_ensure_app ();
+  QSet<QString> names;
+  QStringList themes { QIcon::themeName () };
+#if QT_VERSION >= QT_VERSION_CHECK (5, 12, 0)
+  if (!QIcon::fallbackThemeName ().isEmpty ()) themes << QIcon::fallbackThemeName ();
+#endif
+  themes << QStringLiteral ("hicolor");
+  for (const QString &theme : themes)
+    for (const QString &dir : QIcon::themeSearchPaths ()) {
+      QString root = dir + QLatin1Char ('/') + theme;
+      QSettings index (root + QStringLiteral ("/index.theme"), QSettings::IniFormat);
+      QStringList dirs = index.value (QStringLiteral ("Icon Theme/Directories")).toStringList ();
+      for (const QString &d : dirs) {
+        if (context && index.value (d + QStringLiteral ("/Context")).toString () != gtkqt_str (context)) continue;
+        QDirIterator it (root + QLatin1Char ('/') + d, { "*.png", "*.svg", "*.svgz", "*.xpm" }, QDir::Files);
+        while (it.hasNext ()) names.insert (QFileInfo (it.next ()).completeBaseName ());
+      }
+    }
+  if (!context) for (auto it = builtin_icons ().constBegin (); it != builtin_icons ().constEnd (); ++it) names.insert (it.key ());
+  GList *l = nullptr;
+  for (const QString &n : names) l = g_list_prepend (l, g_strdup (n.toUtf8 ().constData ()));
+  return l;
+}
+
+/* the theme's Example= icon */
+gchar *gtk_icon_theme_get_example_icon_name (GtkIconTheme *)
+{
+  gtkqt_ensure_app ();
+  for (const QString &dir : QIcon::themeSearchPaths ()) {
+    QSettings index (dir + QLatin1Char ('/') + QIcon::themeName () + QStringLiteral ("/index.theme"), QSettings::IniFormat);
+    QString ex = index.value (QStringLiteral ("Icon Theme/Example")).toString ();
+    if (!ex.isEmpty ()) return g_strdup (ex.toUtf8 ().constData ());
+  }
+  return nullptr;
+}
+
+/* an icon at size x scale, as an image surface with that device scale */
+cairo_surface_t *gtk_icon_theme_load_surface (GtkIconTheme *theme, const gchar *icon_name, gint size, gint scale,
+                                              GdkWindow *, GtkIconLookupFlags flags, GError **error)
+{
+  if (scale < 1) scale = 1;
+  GdkPixbuf *pb = gtk_icon_theme_load_icon (theme, icon_name, size * scale, flags, error);
+  if (!pb) return nullptr;
+  cairo_surface_t *s = gdk_cairo_surface_create_from_pixbuf (pb, scale, nullptr);
+  g_object_unref (pb);
+  return s;
+}
 gboolean gtk_icon_theme_rescan_if_needed (GtkIconTheme *) { return FALSE; }
 gint *gtk_icon_theme_get_icon_sizes (GtkIconTheme *, const gchar *icon_name)
 {
@@ -2435,6 +2576,10 @@ static GdkDragContext *drag_run (GtkWidget *widget, GtkTargetList *targets, GdkD
   ctx->action = qt_to_gdk_action (done);
   if (widget->priv && !widget->priv->destroyed) {
     GtkQtEmitGuard guard;
+    if (done == Qt::IgnoreAction) {
+      gboolean handled = FALSE;
+      g_signal_emit_by_name (widget, "drag-failed", ctx, (gint) GTK_DRAG_RESULT_NO_TARGET, &handled);
+    }
     if (done == Qt::MoveAction) g_signal_emit_by_name (widget, "drag-data-delete", ctx);
     g_signal_emit_by_name (widget, "drag-end", ctx);
   }
@@ -2764,6 +2909,7 @@ GdkDragAction gdk_drag_context_get_actions (GdkDragContext *c) { return c ? c->a
 GdkDragAction gdk_drag_context_get_suggested_action (GdkDragContext *c) { return c ? c->suggested_action : (GdkDragAction) 0; }
 GdkDragAction gdk_drag_context_get_selected_action (GdkDragContext *c) { return c ? c->action : (GdkDragAction) 0; }
 GdkWindow *gdk_drag_context_get_source_window (GdkDragContext *c) { return c ? c->source_window : nullptr; }
+GdkDevice *gdk_drag_context_get_device (GdkDragContext *) { return gtkqt_core_pointer (); }
 GdkWindow *gdk_drag_context_get_dest_window (GdkDragContext *c) { return c ? c->dest_window : nullptr; }
 GdkDragProtocol gdk_drag_context_get_protocol (GdkDragContext *c) { return c ? c->protocol : GDK_DRAG_PROTO_NONE; }
 GtkWidget *gtk_drag_get_source_widget (GdkDragContext *c)
@@ -2887,11 +3033,94 @@ void gtk_drag_cancel (GdkDragContext *) {}
 } /* extern "C" */
 
 /* ======================================================================
- * GtkIMContext (Qt does input methods; nothing is pre-edited from here)
+ * GtkIMContext: the client window's QWidget takes Qt's input method
+ * events while the context has focus; its commits and preedit become the
+ * context's signals. Keys typed without an input method commit their
+ * character, as GtkIMContextSimple does.
  * ====================================================================== */
 struct _GtkIMContext { GObject parent_instance; };
 typedef struct { GObjectClass parent_class; } GtkIMContextClass;
 G_DEFINE_TYPE (GtkIMContext, gtk_im_context, G_TYPE_OBJECT)
+
+struct ImData;
+class GtkQtImFilter : public QObject {
+public:
+  GtkIMContext *ctx;
+  explicit GtkQtImFilter (GtkIMContext *c) : ctx (c) {}
+  bool eventFilter (QObject *o, QEvent *e) override;
+};
+
+struct ImData {
+  QPointer<QWidget> client;
+  GtkQtImFilter *filter = nullptr;
+  bool focused = false, use_preedit = true;
+  QString preedit;
+  int preedit_cursor = 0;
+  QRect cursor;
+  QString surrounding;
+  int surrounding_cursor = 0;
+  ~ImData () { delete filter; }
+};
+static ImData *imd (GtkIMContext *c)
+{
+  auto *d = static_cast<ImData *> (g_object_get_data (G_OBJECT (c), "gtkqt-im"));
+  if (!d) {
+    d = new ImData;
+    d->filter = new GtkQtImFilter (c);
+    g_object_set_data_full (G_OBJECT (c), "gtkqt-im", d, [] (gpointer p) { delete static_cast<ImData *> (p); });
+  }
+  return d;
+}
+
+bool GtkQtImFilter::eventFilter (QObject *o, QEvent *e)
+{
+  ImData *d = imd (ctx);
+  if (o != d->client || !d->focused) return false;
+  if (e->type () == QEvent::InputMethodQuery) {
+    auto *q = static_cast<QInputMethodQueryEvent *> (e);
+    if (q->queries () & Qt::ImEnabled) q->setValue (Qt::ImEnabled, true);
+    if (q->queries () & Qt::ImCursorRectangle) q->setValue (Qt::ImCursorRectangle, d->cursor);
+    if (q->queries () & Qt::ImSurroundingText) q->setValue (Qt::ImSurroundingText, d->surrounding);
+    if (q->queries () & Qt::ImCursorPosition) q->setValue (Qt::ImCursorPosition, d->surrounding_cursor);
+    if (q->queries () & Qt::ImHints) q->setValue (Qt::ImHints, (int) Qt::ImhNone);
+    q->accept ();
+    return true;
+  }
+  if (e->type () == QEvent::InputMethod) {
+    auto *ime = static_cast<QInputMethodEvent *> (e);
+    GObject *c = G_OBJECT (ctx);
+    g_object_ref (c);
+    if (ime->replacementLength ()) {
+      gboolean handled = FALSE;
+      g_signal_emit_by_name (c, "delete-surrounding", ime->replacementStart (), ime->replacementLength (), &handled);
+    }
+    if (!ime->commitString ().isEmpty ()) {
+      if (!d->preedit.isEmpty ()) {
+        d->preedit.clear ();
+        g_signal_emit_by_name (c, "preedit-changed");
+        g_signal_emit_by_name (c, "preedit-end");
+      }
+      g_signal_emit_by_name (c, "commit", ime->commitString ().toUtf8 ().constData ());
+    }
+    QString pre = ime->preeditString ();
+    if (pre != d->preedit && d->use_preedit) {
+      bool started = d->preedit.isEmpty () && !pre.isEmpty ();
+      bool ended = !d->preedit.isEmpty () && pre.isEmpty ();
+      d->preedit = pre;
+      d->preedit_cursor = pre.size ();
+      for (const QInputMethodEvent::Attribute &a : ime->attributes ())
+        if (a.type == QInputMethodEvent::Cursor) d->preedit_cursor = a.start;
+      if (started) g_signal_emit_by_name (c, "preedit-start");
+      g_signal_emit_by_name (c, "preedit-changed");
+      if (ended) g_signal_emit_by_name (c, "preedit-end");
+    }
+    g_object_unref (c);
+    ime->accept ();
+    return true;
+  }
+  return false;
+}
+
 static void gtk_im_context_init (GtkIMContext *) {}
 static void gtk_im_context_class_init (GtkIMContextClass *klass)
 {
@@ -2900,17 +3129,144 @@ static void gtk_im_context_class_init (GtkIMContextClass *klass)
   g_signal_new ("preedit-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("preedit-start", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("preedit-end", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("retrieve-surrounding", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+                G_TYPE_BOOLEAN, 0);
+  g_signal_new ("delete-surrounding", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr,
+                G_TYPE_BOOLEAN, 2, G_TYPE_INT, G_TYPE_INT);
 }
+
+/* the input method kinds GTK programs create: one implementation */
+G_DEFINE_TYPE (GtkIMContextSimple, gtk_im_context_simple, GTK_TYPE_IM_CONTEXT)
+static void gtk_im_context_simple_init (GtkIMContextSimple *) {}
+static void gtk_im_context_simple_class_init (GtkIMContextSimpleClass *) {}
+G_DEFINE_TYPE (GtkIMMulticontext, gtk_im_multicontext, GTK_TYPE_IM_CONTEXT)
+static void gtk_im_multicontext_init (GtkIMMulticontext *) {}
+static void gtk_im_multicontext_class_init (GtkIMMulticontextClass *) {}
 
 extern "C" {
 
-void gtk_im_context_get_preedit_string (GtkIMContext *, gchar **str, PangoAttrList **attrs, gint *cursor_pos)
+GtkIMContext *gtk_im_context_simple_new (void) { return (GtkIMContext *) g_object_new (GTK_TYPE_IM_CONTEXT_SIMPLE, nullptr); }
+GtkIMContext *gtk_im_multicontext_new (void) { return (GtkIMContext *) g_object_new (GTK_TYPE_IM_MULTICONTEXT, nullptr); }
+void gtk_im_context_simple_add_table (GtkIMContextSimple *, guint16 *, gint, gint) {}
+const char *gtk_im_multicontext_get_context_id (GtkIMMulticontext *) { return "qt"; }
+void gtk_im_multicontext_set_context_id (GtkIMMulticontext *, const char *) {}
+void gtk_im_multicontext_append_menuitems (GtkIMMulticontext *, GtkMenuShell *) {}
+
+void gtk_im_context_set_client_window (GtkIMContext *context, GdkWindow *window)
 {
-  if (str) *str = g_strdup ("");
-  if (attrs) *attrs = pango_attr_list_new ();
-  if (cursor_pos) *cursor_pos = 0;
+  ImData *d = imd (context);
+  if (d->client) d->client->removeEventFilter (d->filter);
+  d->client = nullptr;
+  if (!window) return;
+  QWidget *qw = window->qw ? window->qw : window->widget ? gtkqt_qw (window->widget) : nullptr;
+  if (auto *sa = qobject_cast<QAbstractScrollArea *> (qw)) qw = sa->viewport ();
+  d->client = qw;
+  if (qw) qw->installEventFilter (d->filter);
+  if (qw && d->focused) qw->setAttribute (Qt::WA_InputMethodEnabled, true);
 }
-void gtk_im_context_reset (GtkIMContext *) {}
+
+void gtk_im_context_focus_in (GtkIMContext *context)
+{
+  ImData *d = imd (context);
+  d->focused = true;
+  if (d->client) {
+    d->client->setAttribute (Qt::WA_InputMethodEnabled, true);
+    if (QGuiApplication::focusObject () == d->client) QGuiApplication::inputMethod ()->update (Qt::ImEnabled | Qt::ImCursorRectangle);
+  }
+}
+
+void gtk_im_context_focus_out (GtkIMContext *context)
+{
+  ImData *d = imd (context);
+  if (!d->focused) return;
+  gtk_im_context_reset (context);
+  d->focused = false;
+  if (d->client) {
+    d->client->setAttribute (Qt::WA_InputMethodEnabled, false);
+    if (QGuiApplication::focusObject () == d->client) QGuiApplication::inputMethod ()->update (Qt::ImEnabled);
+  }
+}
+
+/* a key the input method is composing is taken; a printable key with no
+ * input method commits its character */
+gboolean gtk_im_context_filter_keypress (GtkIMContext *context, GdkEventKey *event)
+{
+  ImData *d = imd (context);
+  if (!event) return FALSE;
+  if (!d->preedit.isEmpty ()) return TRUE;
+  if (event->type != GDK_KEY_PRESS) return FALSE;
+  if (event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_META_MASK)) return FALSE;
+  gunichar ch = gdk_keyval_to_unicode (event->keyval);
+  if (!ch || g_unichar_iscntrl (ch)) return FALSE;
+  gchar buf[8] = { 0 };
+  g_unichar_to_utf8 (ch, buf);
+  g_signal_emit_by_name (context, "commit", buf);
+  return TRUE;
+}
+
+void gtk_im_context_get_preedit_string (GtkIMContext *context, gchar **str, PangoAttrList **attrs, gint *cursor_pos)
+{
+  ImData *d = imd (context);
+  QByteArray u = d->preedit.toUtf8 ();
+  if (str) *str = g_strdup (u.constData ());
+  if (attrs) {
+    *attrs = pango_attr_list_new ();
+    if (!u.isEmpty ()) {
+      PangoAttribute *a = pango_attr_underline_new (PANGO_UNDERLINE_SINGLE);
+      a->start_index = 0;
+      a->end_index = u.size ();
+      pango_attr_list_insert (*attrs, a);
+    }
+  }
+  if (cursor_pos) *cursor_pos = d->preedit_cursor;
+}
+
+/* the composition is dropped, as GTK's reset does */
+void gtk_im_context_reset (GtkIMContext *context)
+{
+  ImData *d = imd (context);
+  if (d->client && d->focused && QGuiApplication::focusObject () == d->client) QGuiApplication::inputMethod ()->reset ();
+  if (!d->preedit.isEmpty ()) {
+    d->preedit.clear ();
+    g_signal_emit_by_name (context, "preedit-changed");
+    g_signal_emit_by_name (context, "preedit-end");
+  }
+}
+
+void gtk_im_context_set_cursor_location (GtkIMContext *context, const GdkRectangle *area)
+{
+  ImData *d = imd (context);
+  if (area) d->cursor = QRect (area->x, area->y, area->width, area->height);
+  if (d->client && d->focused && QGuiApplication::focusObject () == d->client)
+    QGuiApplication::inputMethod ()->update (Qt::ImCursorRectangle);
+}
+
+void gtk_im_context_set_use_preedit (GtkIMContext *context, gboolean use_preedit) { imd (context)->use_preedit = use_preedit; }
+
+void gtk_im_context_set_surrounding (GtkIMContext *context, const gchar *text, gint len, gint cursor_index)
+{
+  ImData *d = imd (context);
+  QByteArray b = len < 0 ? QByteArray (text ? text : "") : QByteArray (text, len);
+  d->surrounding = QString::fromUtf8 (b);
+  d->surrounding_cursor = QString::fromUtf8 (b.left (cursor_index)).size ();
+}
+
+gboolean gtk_im_context_get_surrounding (GtkIMContext *context, gchar **text, gint *cursor_index)
+{
+  ImData *d = imd (context);
+  gboolean handled = FALSE;
+  g_signal_emit_by_name (context, "retrieve-surrounding", &handled);
+  if (text) *text = handled ? g_strdup (d->surrounding.toUtf8 ().constData ()) : nullptr;
+  if (cursor_index) *cursor_index = handled ? d->surrounding.left (d->surrounding_cursor).toUtf8 ().size () : 0;
+  return handled;
+}
+
+gboolean gtk_im_context_delete_surrounding (GtkIMContext *context, gint offset, gint n_chars)
+{
+  gboolean handled = FALSE;
+  g_signal_emit_by_name (context, "delete-surrounding", offset, n_chars, &handled);
+  return handled;
+}
 
 } /* extern "C" */
 
@@ -3579,6 +3935,159 @@ void gtk_file_chooser_set_extra_widget (GtkFileChooser *chooser, GtkWidget *extr
 GtkWidget *gtk_file_chooser_get_extra_widget (GtkFileChooser *chooser)
 {
   return (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-extra-widget");
+}
+
+/* the preview widget goes to the right of the file list, shown while the
+ * program says it is active (gtk_file_chooser_set_preview_widget_active) */
+static void preview_sync (GtkFileChooser *chooser)
+{
+  auto *pw = (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-widget");
+  QWidget *pq = pw ? gtkqt_qw (pw) : nullptr;
+  if (!pq) return;
+  bool active = !g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-inactive");
+  pq->setVisible (active && gtk_widget_get_visible (pw));
+}
+
+void gtk_file_chooser_set_preview_widget (GtkFileChooser *chooser, GtkWidget *preview)
+{
+  auto *fd = gtkqt_q<QFileDialog> (GTK_WIDGET (chooser));
+  if (auto *old = (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-widget"))
+    if (QWidget *oq = gtkqt_qw (old)) { oq->hide (); oq->setParent (nullptr); }
+  if (preview) g_object_ref_sink (preview);
+  g_object_set_data_full (G_OBJECT (chooser), "gtkqt-preview-widget", preview, preview ? g_object_unref : nullptr);
+  if (!preview || !fd) return;
+  QWidget *pq = gtkqt_qw (preview);
+  auto *splitter = fd->findChild<QSplitter *> (QStringLiteral ("splitter"));
+  if (!pq) return;
+  if (splitter) {
+    splitter->addWidget (pq);
+    splitter->setCollapsible (splitter->indexOf (pq), false);
+  } else if (auto *grid = qobject_cast<QGridLayout *> (fd->layout ())) {
+    grid->addWidget (pq, 1, grid->columnCount (), 1, 1);
+  }
+  preview_sync (chooser);
+  g_signal_connect_object (preview, "notify::visible", G_CALLBACK (+[] (GObject *, GParamSpec *, gpointer c) {
+    preview_sync (GTK_FILE_CHOOSER (c));
+  }), chooser, (GConnectFlags) 0);
+}
+GtkWidget *gtk_file_chooser_get_preview_widget (GtkFileChooser *chooser)
+{
+  return (GtkWidget *) g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-widget");
+}
+void gtk_file_chooser_set_preview_widget_active (GtkFileChooser *chooser, gboolean active)
+{
+  g_object_set_data (G_OBJECT (chooser), "gtkqt-preview-inactive", GINT_TO_POINTER (!active));
+  preview_sync (chooser);
+}
+gboolean gtk_file_chooser_get_preview_widget_active (GtkFileChooser *chooser)
+{
+  return !g_object_get_data (G_OBJECT (chooser), "gtkqt-preview-inactive");
+}
+/* the file name GTK puts under the preview: Qt's dialog shows the
+ * selection in its name field already */
+void gtk_file_chooser_set_use_preview_label (GtkFileChooser *chooser, gboolean use_label)
+{
+  g_object_set_data (G_OBJECT (chooser), "gtkqt-no-preview-label", GINT_TO_POINTER (!use_label));
+}
+gboolean gtk_file_chooser_get_use_preview_label (GtkFileChooser *chooser)
+{
+  return !g_object_get_data (G_OBJECT (chooser), "gtkqt-no-preview-label");
+}
+GFile *gtk_file_chooser_get_preview_file (GtkFileChooser *chooser)
+{
+  gchar *f = gtk_file_chooser_get_preview_filename (chooser);
+  GFile *file = f ? g_file_new_for_path (f) : nullptr;
+  g_free (f);
+  return file;
+}
+
+/* choices: a combo box per choice (a check box when it has no options),
+ * in a row under the file list, as GTK puts them */
+struct ChooserChoice {
+  QPointer<QComboBox> combo;
+  QPointer<QCheckBox> check;
+  QStringList ids;
+};
+static QHash<QString, ChooserChoice> *chooser_choices (GtkFileChooser *chooser)
+{
+  auto *h = static_cast<QHash<QString, ChooserChoice> *> (g_object_get_data (G_OBJECT (chooser), "gtkqt-choices"));
+  if (!h) {
+    h = new QHash<QString, ChooserChoice>;
+    g_object_set_data_full (G_OBJECT (chooser), "gtkqt-choices", h, [] (gpointer p) { delete static_cast<QHash<QString, ChooserChoice> *> (p); });
+  }
+  return h;
+}
+static QHBoxLayout *chooser_choice_row (QFileDialog *fd)
+{
+  auto *row = fd->findChild<QWidget *> (QStringLiteral ("gtkqt-choices"));
+  if (!row) {
+    row = new QWidget (fd);
+    row->setObjectName (QStringLiteral ("gtkqt-choices"));
+    auto *hl = new QHBoxLayout (row);
+    hl->setContentsMargins (0, 0, 0, 0);
+    hl->addStretch (1);
+    if (auto *grid = qobject_cast<QGridLayout *> (fd->layout ())) grid->addWidget (row, grid->rowCount (), 0, 1, grid->columnCount ());
+    row->show ();
+  }
+  return static_cast<QHBoxLayout *> (row->layout ());
+}
+
+void gtk_file_chooser_add_choice (GtkFileChooser *chooser, const char *id, const char *label, const char **options,
+                                  const char **option_labels)
+{
+  auto *fd = gtkqt_q<QFileDialog> (GTK_WIDGET (chooser));
+  if (!fd || !id) return;
+  gtk_file_chooser_remove_choice (chooser, id);
+  QHBoxLayout *row = chooser_choice_row (fd);
+  ChooserChoice c;
+  if (options) {
+    auto *lab = new QLabel (gtkqt_str (label));
+    lab->setObjectName (QStringLiteral ("gtkqt-choice-label-") + QString::fromUtf8 (id));
+    c.combo = new QComboBox;
+    for (int i = 0; options[i]; i++) {
+      c.ids << QString::fromUtf8 (options[i]);
+      c.combo->addItem (gtkqt_str (option_labels ? option_labels[i] : options[i]));
+    }
+    lab->setBuddy (c.combo);
+    row->insertWidget (row->count () - 1, lab);
+    row->insertWidget (row->count () - 1, c.combo);
+  } else {
+    c.check = new QCheckBox (gtkqt_str (label));
+    row->insertWidget (row->count () - 1, c.check);
+  }
+  chooser_choices (chooser)->insert (QString::fromUtf8 (id), c);
+}
+
+void gtk_file_chooser_remove_choice (GtkFileChooser *chooser, const char *id)
+{
+  auto *h = chooser_choices (chooser);
+  auto it = h->find (QString::fromUtf8 (id));
+  if (it == h->end ()) return;
+  delete it->combo.data ();
+  delete it->check.data ();
+  if (auto *fd = gtkqt_q<QFileDialog> (GTK_WIDGET (chooser)))
+    delete fd->findChild<QLabel *> (QStringLiteral ("gtkqt-choice-label-") + QString::fromUtf8 (id));
+  h->erase (it);
+}
+
+void gtk_file_chooser_set_choice (GtkFileChooser *chooser, const char *id, const char *option)
+{
+  auto *h = chooser_choices (chooser);
+  auto it = h->find (QString::fromUtf8 (id));
+  if (it == h->end ()) return;
+  if (it->combo) { int i = it->ids.indexOf (QString::fromUtf8 (option)); if (i >= 0) it->combo->setCurrentIndex (i); }
+  if (it->check) it->check->setChecked (g_strcmp0 (option, "true") == 0);
+}
+
+const char *gtk_file_chooser_get_choice (GtkFileChooser *chooser, const char *id)
+{
+  auto *h = chooser_choices (chooser);
+  auto it = h->find (QString::fromUtf8 (id));
+  if (it == h->end ()) return nullptr;
+  QString v;
+  if (it->combo) v = it->ids.value (it->combo->currentIndex ());
+  if (it->check) v = it->check->isChecked () ? QStringLiteral ("true") : QStringLiteral ("false");
+  return gtkqt_ret (GTK_WIDGET (chooser), v);
 }
 
 } /* extern "C" */
@@ -4729,11 +5238,22 @@ void gdk_cairo_region (cairo_t *cr, const GdkRegion *region)
   for (const QRect &r : region->r) cairo_rectangle (cr, r.x (), r.y (), r.width (), r.height ());
 }
 
-void gdk_window_invalidate_region (GdkWindow *window, const GdkRegion *region, gboolean children)
+/* GTK 2 invalidates a GdkRegion, GTK 3 a cairo region */
+void gtkqt_window_invalidate_gdkregion (GdkWindow *window, const GdkRegion *region, gboolean children)
 {
   if (!window || !region) return;
   for (const QRect &r : region->r) {
     GdkRectangle g = grect (r);
+    gdk_window_invalidate_rect (window, &g, children);
+  }
+}
+void gdk_window_invalidate_region (GdkWindow *window, const cairo_region_t *region, gboolean children)
+{
+  if (!window || !region) return;
+  for (int i = 0, n = cairo_region_num_rectangles (region); i < n; i++) {
+    cairo_rectangle_int_t c;
+    cairo_region_get_rectangle (region, i, &c);
+    GdkRectangle g = { c.x, c.y, c.width, c.height };
     gdk_window_invalidate_rect (window, &g, children);
   }
 }
@@ -4989,6 +5509,22 @@ void gtk_render_background (GtkStyleContext *c, cairo_t *cr, gdouble x, gdouble 
   cairo_save (cr);
   ctx_source (c, cr, true);
   cairo_rectangle (cr, x, y, width, height);
+  cairo_fill (cr);
+  cairo_restore (cr);
+}
+/* an arrow pointing at angle (0 up, clockwise, in radians), size wide,
+ * in the context's colour, as the symbolic pan icons GTK's themes use */
+void gtk_render_arrow (GtkStyleContext *c, cairo_t *cr, gdouble angle, gdouble x, gdouble y, gdouble size)
+{
+  cairo_save (cr);
+  ctx_source (c, cr, false);
+  cairo_translate (cr, x + size / 2, y + size / 2);
+  cairo_rotate (cr, angle);
+  double h = size / 4;
+  cairo_move_to (cr, -size / 2 + h / 2, h);
+  cairo_line_to (cr, 0, -h);
+  cairo_line_to (cr, size / 2 - h / 2, h);
+  cairo_close_path (cr);
   cairo_fill (cr);
   cairo_restore (cr);
 }

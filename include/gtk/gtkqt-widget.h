@@ -28,6 +28,9 @@ typedef struct _GtkCssProvider GtkCssProvider;
 typedef struct _GtkEventController GtkEventController;
 typedef struct _GtkTooltip GtkTooltip;
 
+typedef enum { GTK_WIDGET_HELP_TOOLTIP, GTK_WIDGET_HELP_WHATS_THIS } GtkWidgetHelpType;
+GType gtk_widget_help_type_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_WIDGET_HELP_TYPE (gtk_widget_help_type_get_type ())
 typedef GdkRectangle GtkAllocation;
 typedef enum { GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH, GTK_SIZE_REQUEST_WIDTH_FOR_HEIGHT, GTK_SIZE_REQUEST_CONSTANT_SIZE } GtkSizeRequestMode;
 typedef struct { gint width, height; } GtkRequisition;
@@ -160,7 +163,8 @@ struct _GtkWidgetClass {
   void     (*style_set)            (GtkWidget *widget, GtkStyle *previous_style);
   void     (*state_changed)        (GtkWidget *widget, GtkStateType previous_state);
   void     (*parent_set)           (GtkWidget *widget, GtkWidget *previous_parent);
-  gpointer gtk3_reserved[6];
+  guint    activate_signal;      /* emitted by gtk_widget_activate */
+  gpointer gtk3_reserved[5];
 
   /*< private >*/
   gpointer gtkqt_create;      /* QObject *(*)(GtkWidget *): builds the Qt side */
@@ -278,6 +282,39 @@ void       gtk_widget_set_usize (GtkWidget *widget, gint width, gint height);
 void       gtk_widget_size_request (GtkWidget *widget, GtkRequisition *requisition);
 void       gtk_widget_get_preferred_size (GtkWidget *widget, GtkRequisition *minimum, GtkRequisition *natural);
 void       gtk_widget_get_allocation (GtkWidget *widget, GtkAllocation *allocation);
+/* GTK 3: programs' own widgets and containers */
+typedef gboolean (*GtkTickCallback) (GtkWidget *widget, GdkFrameClock *frame_clock, gpointer user_data);
+void       gtk_widget_size_allocate (GtkWidget *widget, GtkAllocation *allocation);
+void       gtk_widget_size_allocate_with_baseline (GtkWidget *widget, GtkAllocation *allocation, gint baseline);
+void       gtk_widget_set_allocation (GtkWidget *widget, const GtkAllocation *allocation);
+void       gtk_widget_get_allocated_size (GtkWidget *widget, GtkAllocation *allocation, int *baseline);
+void       gtk_widget_set_realized (GtkWidget *widget, gboolean realized);
+void       gtk_widget_unrealize (GtkWidget *widget);
+void       gtk_widget_set_window (GtkWidget *widget, GdkWindow *window);
+void       gtk_widget_register_window (GtkWidget *widget, GdkWindow *window);
+void       gtk_widget_unregister_window (GtkWidget *widget, GdkWindow *window);
+void       gtk_widget_set_parent_window (GtkWidget *widget, GdkWindow *parent_window);
+void       gtk_widget_set_visual (GtkWidget *widget, GdkVisual *visual);
+gboolean   gtk_widget_get_app_paintable (GtkWidget *widget);
+gboolean   gtk_widget_has_screen (GtkWidget *widget);
+gboolean   gtk_widget_in_destruction (GtkWidget *widget);
+gboolean   gtk_widget_has_visible_focus (GtkWidget *widget);
+GdkModifierType gtk_widget_get_modifier_mask (GtkWidget *widget, GdkModifierIntent intent);
+void       gtk_widget_error_bell (GtkWidget *widget);
+void       gtk_widget_queue_draw_region (GtkWidget *widget, const cairo_region_t *region);
+gboolean   gtk_widget_child_focus (GtkWidget *widget, GtkDirectionType direction);
+void       gtk_widget_class_set_css_name (GtkWidgetClass *widget_class, const char *name);
+const char *gtk_widget_class_get_css_name (GtkWidgetClass *widget_class);
+GList     *gtk_widget_list_mnemonic_labels (GtkWidget *widget);
+void       gtk_widget_add_mnemonic_label (GtkWidget *widget, GtkWidget *label);
+void       gtk_widget_remove_mnemonic_label (GtkWidget *widget, GtkWidget *label);
+guint      gtk_widget_add_tick_callback (GtkWidget *widget, GtkTickCallback callback, gpointer user_data, GDestroyNotify notify);
+void       gtk_widget_remove_tick_callback (GtkWidget *widget, guint id);
+GdkFrameClock *gtk_widget_get_frame_clock (GtkWidget *widget);
+GdkEvent  *gtk_get_current_event (void);
+gboolean   gtk_test_widget_send_key (GtkWidget *widget, guint keyval, GdkModifierType modifiers);
+gboolean   gtk_accelerator_valid (guint keyval, GdkModifierType modifiers);
+GtkWidget *gtk_grab_get_current (void);
 /* text direction: Qt's layout direction */
 typedef enum { GTK_TEXT_DIR_NONE, GTK_TEXT_DIR_LTR, GTK_TEXT_DIR_RTL } GtkTextDirection;
 void             gtk_widget_set_direction (GtkWidget *widget, GtkTextDirection dir);
@@ -340,6 +377,8 @@ gboolean   gtk_widget_has_focus (GtkWidget *widget);
 gboolean   gtk_widget_is_focus (GtkWidget *widget);
 void       gtk_widget_grab_focus (GtkWidget *widget);
 void       gtk_widget_set_can_default (GtkWidget *widget, gboolean can_default);
+gboolean   gtk_widget_get_can_default (GtkWidget *widget);
+gboolean   gtk_widget_has_default (GtkWidget *widget);
 void       gtk_widget_grab_default (GtkWidget *widget);
 void       gtk_widget_set_receives_default (GtkWidget *widget, gboolean receives_default);
 void       gtk_widget_set_events (GtkWidget *widget, gint events);
@@ -398,6 +437,7 @@ void       gtk_style_context_add_class (GtkStyleContext *context, const gchar *c
 void       gtk_style_context_remove_class (GtkStyleContext *context, const gchar *class_name);
 gboolean   gtk_style_context_has_class (GtkStyleContext *context, const gchar *class_name);
 void       gtk_style_context_add_provider (GtkStyleContext *context, gpointer provider, guint priority);
+void       gtk_render_arrow (GtkStyleContext *context, cairo_t *cr, gdouble angle, gdouble x, gdouble y, gdouble size);
 void       gtk_style_context_add_provider_for_screen (GdkScreen *screen, gpointer provider, guint priority);
 void       gtk_style_context_add_provider_for_display (GdkDisplay *display, gpointer provider, guint priority);
 GType      gtk_css_provider_get_type (void) G_GNUC_CONST;
@@ -454,7 +494,10 @@ void       gtk_render_line (GtkStyleContext *context, cairo_t *cr, gdouble x0, g
 void       gtk_render_icon (GtkStyleContext *context, cairo_t *cr, GdkPixbuf *pixbuf, gdouble x, gdouble y);
 void       gtk_render_icon_surface (GtkStyleContext *context, cairo_t *cr, cairo_surface_t *surface, gdouble x, gdouble y);
 void       gtk_css_provider_load_from_resource (GtkCssProvider *provider, const char *resource_path);
-#define GTK_STYLE_PROVIDER(o) ((gpointer) (o))
+typedef struct _GtkStyleProvider GtkStyleProvider;   /* a GtkCssProvider here */
+#define GTK_STYLE_PROVIDER(o) ((GtkStyleProvider *) (o))
+#define GTK_CSS_PROVIDER(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_CSS_PROVIDER, GtkCssProvider))
+#define GTK_IS_CSS_PROVIDER(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_CSS_PROVIDER))
 #define GTK_STYLE_PROVIDER_PRIORITY_FALLBACK     1
 #define GTK_STYLE_PROVIDER_PRIORITY_THEME      200
 #define GTK_STYLE_PROVIDER_PRIORITY_SETTINGS   400
@@ -488,6 +531,11 @@ void     gtk_container_forall (GtkContainer *container, GtkCallback callback, gp
 void     gtk_container_set_focus_child (GtkContainer *container, GtkWidget *child);
 void     gtk_container_add_with_properties (GtkContainer *container, GtkWidget *widget, const gchar *first_prop_name, ...);
 void     gtk_container_child_set (GtkContainer *container, GtkWidget *child, const gchar *first_prop_name, ...);
+void     gtk_container_child_get (GtkContainer *container, GtkWidget *child, const gchar *first_prop_name, ...);
+void     gtk_container_child_get_valist (GtkContainer *container, GtkWidget *child, const gchar *first_property_name, va_list var_args);
+GtkWidget *gtk_container_get_focus_child (GtkContainer *container);
+void     gtk_container_class_handle_border_width (GtkContainerClass *klass);
+void     gtk_container_propagate_draw (GtkContainer *container, GtkWidget *child, cairo_t *cr);
 void     gtk_container_resize_children (GtkContainer *container);
 void     gtk_container_check_resize (GtkContainer *container);
 GtkWidget *gtk_bin_get_child (GtkBin *bin);
@@ -545,6 +593,20 @@ void       gtk_window_minimize (GtkWindow *window);
 gboolean   gtk_window_is_active (GtkWindow *window);
 void       gtk_window_set_focus (GtkWindow *window, GtkWidget *focus);
 GtkWidget *gtk_window_get_focus (GtkWindow *window);
+GtkTextDirection gtk_get_locale_direction (void);
+gboolean   gtk_window_activate_default (GtkWindow *window);
+gboolean   gtk_window_activate_key (GtkWindow *window, GdkEventKey *event);
+void       gtk_window_add_mnemonic (GtkWindow *window, guint keyval, GtkWidget *target);
+void       gtk_window_remove_mnemonic (GtkWindow *window, guint keyval, GtkWidget *target);
+GdkModifierType gtk_window_get_mnemonic_modifier (GtkWindow *window);
+const gchar *gtk_window_get_role (GtkWindow *window);
+void       gtk_window_set_accept_focus (GtkWindow *window, gboolean setting);
+gboolean   gtk_window_get_accept_focus (GtkWindow *window);
+void       gtk_window_set_focus_on_map (GtkWindow *window, gboolean setting);
+gboolean   gtk_window_get_focus_on_map (GtkWindow *window);
+void       gtk_window_set_auto_startup_notification (gboolean setting);
+void       gtk_window_set_default_icon_list (GList *list);
+void       gtk_window_set_interactive_debugging (gboolean enable);
 void       gtk_window_set_default (GtkWindow *window, GtkWidget *default_widget);
 void       gtk_window_set_default_widget (GtkWindow *window, GtkWidget *default_widget);
 void       gtk_window_set_child (GtkWindow *window, GtkWidget *child);

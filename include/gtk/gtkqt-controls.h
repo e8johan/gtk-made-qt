@@ -38,6 +38,8 @@ void         gtk_label_set_use_markup (GtkLabel *label, gboolean setting);
 void         gtk_label_set_use_underline (GtkLabel *label, gboolean setting);
 gboolean     gtk_label_get_use_underline (GtkLabel *label);
 void         gtk_label_set_mnemonic_widget (GtkLabel *label, GtkWidget *widget);
+PangoLayout *gtk_label_get_layout (GtkLabel *label);
+void         gtk_label_get_layout_offsets (GtkLabel *label, gint *x, gint *y);
 void         gtk_label_set_justify (GtkLabel *label, GtkJustification jtype);
 void         gtk_label_set_xalign (GtkLabel *label, gfloat xalign);
 void         gtk_label_set_yalign (GtkLabel *label, gfloat yalign);
@@ -185,6 +187,10 @@ GTKQT_SIMPLE_TYPE (GtkLinkButton, GtkButton)
 GType      gtk_link_button_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_link_button_new (const gchar *uri);
 GtkWidget *gtk_link_button_new_with_label (const gchar *uri, const gchar *label);
+void       gtk_link_button_set_uri (GtkLinkButton *link_button, const gchar *uri);
+const gchar *gtk_link_button_get_uri (GtkLinkButton *link_button);
+void       gtk_link_button_set_visited (GtkLinkButton *link_button, gboolean visited);
+gboolean   gtk_link_button_get_visited (GtkLinkButton *link_button);
 
 /* GtkSwitch (GTK 3/4) */
 GTKQT_SIMPLE_TYPE (GtkSwitch, GtkWidget)
@@ -211,7 +217,9 @@ struct _GtkEditable {
   gchar *clipboard_text;
 };
 typedef void (*GtkTextFunction) (GtkEditable *editable, guint32 time_);
-#define GTK_IS_EDITABLE(o) (GTK_IS_ENTRY (o))
+#define GTK_TYPE_EDITABLE  (gtk_editable_get_type ())
+#define GTK_IS_EDITABLE(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_EDITABLE))
+GType gtk_editable_get_type (void) G_GNUC_CONST;
 const char *gtk_editable_get_text (GtkEditable *editable);
 void        gtk_editable_set_text (GtkEditable *editable, const char *text);
 gchar      *gtk_editable_get_chars (GtkEditable *editable, gint start_pos, gint end_pos);
@@ -280,6 +288,16 @@ void         gtk_entry_set_input_purpose (GtkEntry *entry, GtkInputPurpose purpo
 void         gtk_entry_set_icon_from_stock (GtkEntry *entry, GtkEntryIconPosition icon_pos, const gchar *stock_id);
 void         gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition icon_pos, const gchar *icon_name);
 void         gtk_entry_select_region (GtkEntry *entry, gint start, gint end);
+void         gtk_entry_set_icon_activatable (GtkEntry *entry, GtkEntryIconPosition icon_pos, gboolean activatable);
+void         gtk_entry_set_icon_sensitive (GtkEntry *entry, GtkEntryIconPosition icon_pos, gboolean sensitive);
+void         gtk_entry_set_icon_tooltip_text (GtkEntry *entry, GtkEntryIconPosition icon_pos, const gchar *tooltip);
+void         gtk_entry_get_text_area (GtkEntry *entry, GdkRectangle *text_area);
+PangoLayout *gtk_entry_get_layout (GtkEntry *entry);
+void         gtk_entry_get_layout_offsets (GtkEntry *entry, gint *x, gint *y);
+void         gtk_entry_set_attributes (GtkEntry *entry, PangoAttrList *attrs);
+PangoAttrList *gtk_entry_get_attributes (GtkEntry *entry);
+void         gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction);
+gdouble      gtk_entry_get_progress_fraction (GtkEntry *entry);
 void         gtk_entry_set_position (GtkEntry *entry, gint position);
 GtkEntryBuffer *gtk_entry_get_buffer (GtkEntry *entry);
 const char  *gtk_entry_buffer_get_text (GtkEntryBuffer *buffer);
@@ -288,7 +306,15 @@ guint        gtk_entry_buffer_get_length (GtkEntryBuffer *buffer);
 gsize        gtk_entry_buffer_get_bytes (GtkEntryBuffer *buffer);
 
 /* GtkComboBox / GtkComboBoxText (+ GTK 2 text-combo functions) */
-GTKQT_SIMPLE_TYPE (GtkComboBox, GtkBin)
+typedef struct _GtkComboBox { GtkBin parent_instance; } GtkComboBox;
+typedef struct _GtkComboBoxClass {
+  GtkBinClass parent_class;
+  void   (*changed)           (GtkComboBox *combo_box);
+  gchar *(*format_entry_text) (GtkComboBox *combo_box, const gchar *path);
+  gpointer reserved[3];
+} GtkComboBoxClass;
+#define GTK_COMBO_BOX_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_COMBO_BOX, GtkComboBoxClass))
+#define GTK_COMBO_BOX_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_COMBO_BOX, GtkComboBoxClass))
 GTKQT_SIMPLE_TYPE (GtkComboBoxText, GtkComboBox)
 #define GTK_TYPE_COMBO_BOX       (gtk_combo_box_get_type ())
 #define GTK_COMBO_BOX(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_COMBO_BOX, GtkComboBox))
@@ -324,6 +350,7 @@ gint       gtk_combo_box_get_active (GtkComboBox *combo_box);
 const gchar *gtk_combo_box_get_active_id (GtkComboBox *combo_box);
 gboolean   gtk_combo_box_set_active_id (GtkComboBox *combo_box, const gchar *active_id);
 void       gtk_combo_box_popup (GtkComboBox *combo_box);
+void       gtk_combo_box_popdown (GtkComboBox *combo_box);
 
 /* GtkCombo (GTK 1/2): an entry with a drop-down list */
 typedef struct _GtkCombo { GtkBox box; GtkWidget *entry; GtkWidget *list; } GtkCombo;
@@ -377,6 +404,8 @@ GtkWidget *gtk_image_new_from_file (const gchar *filename);
 GtkWidget *gtk_image_new_from_icon_name (const gchar *icon_name, GtkIconSize size);  /* GTK 4: one arg */
 GtkWidget *gtk_image_new_from_stock (const gchar *stock_id, GtkIconSize size);
 GtkWidget *gtk_image_new_from_pixbuf (GdkPixbuf *pixbuf);
+GtkWidget *gtk_image_new_from_surface (cairo_surface_t *surface);
+void       gtk_image_set_from_surface (GtkImage *image, cairo_surface_t *surface);
 void       gtk_image_set_from_file (GtkImage *image, const gchar *filename);
 void       gtk_image_set_from_icon_name (GtkImage *image, const gchar *icon_name, GtkIconSize size);
 void       gtk_image_set_from_pixbuf (GtkImage *image, GdkPixbuf *pixbuf);
@@ -384,7 +413,7 @@ void       gtk_image_set_pixel_size (GtkImage *image, gint pixel_size);
 void       gtk_image_clear (GtkImage *image);
 typedef enum {
   GTK_IMAGE_EMPTY, GTK_IMAGE_PIXMAP, GTK_IMAGE_IMAGE, GTK_IMAGE_PIXBUF, GTK_IMAGE_STOCK, GTK_IMAGE_ICON_SET,
-  GTK_IMAGE_ANIMATION, GTK_IMAGE_ICON_NAME, GTK_IMAGE_GICON
+  GTK_IMAGE_ANIMATION, GTK_IMAGE_ICON_NAME, GTK_IMAGE_GICON, GTK_IMAGE_SURFACE
 } GtkImageType;
 GtkImageType gtk_image_get_storage_type (GtkImage *image);
 GdkPixbuf *gtk_image_get_pixbuf (GtkImage *image);
@@ -461,6 +490,43 @@ void       gtk_gesture_single_set_button (GtkGestureSingle *gesture, guint butto
 guint      gtk_gesture_single_get_current_button (GtkGestureSingle *gesture);
 gboolean   gtk_gesture_drag_get_start_point (GtkGestureDrag *gesture, double *x, double *y);
 gboolean   gtk_gesture_drag_get_offset (GtkGestureDrag *gesture, double *x, double *y);
+/* GTK 3 gestures: made for a widget, owned by the program */
+typedef GtkEventController GtkGestureZoom;
+typedef GtkEventController GtkGestureRotate;
+typedef GtkEventController GtkGestureLongPress;
+typedef GtkEventController GtkGestureMultiPress;
+typedef GtkEventController GtkPadController;
+#define GTK_GESTURE_ZOOM(o)        ((GtkGestureZoom *) (o))
+#define GTK_GESTURE_ROTATE(o)      ((GtkGestureRotate *) (o))
+#define GTK_GESTURE_LONG_PRESS(o)  ((GtkGestureLongPress *) (o))
+#define GTK_GESTURE_MULTI_PRESS(o) ((GtkGestureMultiPress *) (o))
+#define GTK_PAD_CONTROLLER(o)      ((GtkPadController *) (o))
+#define GTK_IS_GESTURE(o)          G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_EVENT_CONTROLLER)
+typedef enum { GTK_PHASE_NONE, GTK_PHASE_CAPTURE, GTK_PHASE_BUBBLE, GTK_PHASE_TARGET } GtkPropagationPhase;
+typedef enum { GTK_EVENT_SEQUENCE_NONE, GTK_EVENT_SEQUENCE_CLAIMED, GTK_EVENT_SEQUENCE_DENIED } GtkEventSequenceState;
+typedef enum { GTK_PAD_ACTION_BUTTON, GTK_PAD_ACTION_RING, GTK_PAD_ACTION_STRIP } GtkPadActionType;
+typedef struct { GtkPadActionType type; gint index; gint mode; gchar *label; gchar *action_name; } GtkPadActionEntry;
+GtkGesture *gtkqt_gesture3_drag_new (GtkWidget *widget);
+GtkGesture *gtkqt_gesture3_multi_press_new (GtkWidget *widget);
+GtkGesture *gtk_gesture_zoom_new (GtkWidget *widget);
+GtkGesture *gtk_gesture_rotate_new (GtkWidget *widget);
+GtkGesture *gtk_gesture_long_press_new (GtkWidget *widget);
+gdouble     gtk_gesture_zoom_get_scale_delta (GtkGestureZoom *gesture);
+gdouble     gtk_gesture_rotate_get_angle_delta (GtkGestureRotate *gesture);
+GtkPadController *gtk_pad_controller_new (GtkWindow *window, GActionGroup *group, GdkDevice *pad);
+void        gtk_pad_controller_set_action (GtkPadController *controller, GtkPadActionType type, gint index, gint mode,
+                                           const gchar *label, const gchar *action_name);
+void        gtk_pad_controller_set_action_entries (GtkPadController *controller, const GtkPadActionEntry *entries, gint n_entries);
+void        gtk_event_controller_set_propagation_phase (GtkEventController *controller, GtkPropagationPhase phase);
+GtkPropagationPhase gtk_event_controller_get_propagation_phase (GtkEventController *controller);
+void        gtk_event_controller_reset (GtkEventController *controller);
+const GdkEvent *gtk_gesture_get_last_event (GtkGesture *gesture, GdkEventSequence *sequence);
+gboolean    gtk_gesture_is_active (GtkGesture *gesture);
+gboolean    gtk_gesture_is_recognized (GtkGesture *gesture);
+GdkEventSequence *gtk_gesture_get_last_updated_sequence (GtkGesture *gesture);
+gboolean    gtk_gesture_set_state (GtkGesture *gesture, GtkEventSequenceState state);
+GdkDevice  *gtk_gesture_get_device (GtkGesture *gesture);
+gboolean    gtk_gesture_get_point (GtkGesture *gesture, GdkEventSequence *sequence, gdouble *x, gdouble *y);
 
 /* GtkArrow (GTK 2/3): an arrow drawn by the Qt style */
 typedef struct _GtkArrow { GtkWidget widget; GtkArrowType arrow_type; GtkShadowType shadow_type; } GtkArrow;
@@ -475,7 +541,13 @@ void       gtk_arrow_set (GtkArrow *arrow, GtkArrowType arrow_type, GtkShadowTyp
 
 /* GtkAccelLabel: a label with an accelerator shown at its right */
 typedef struct _GtkAccelLabel GtkAccelLabel;
-typedef struct { GtkLabelClass parent_class; } GtkAccelLabelClass;
+typedef struct {
+  GtkLabelClass parent_class;
+  gchar *signal_quote1, *signal_quote2;
+  gchar *mod_name_shift, *mod_name_control, *mod_name_alt;
+  gchar *mod_separator;
+  gpointer reserved[4];
+} GtkAccelLabelClass;
 #define GTK_TYPE_ACCEL_LABEL   (gtk_accel_label_get_type ())
 #define GTK_ACCEL_LABEL(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_ACCEL_LABEL, GtkAccelLabel))
 #define GTK_IS_ACCEL_LABEL(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_ACCEL_LABEL))

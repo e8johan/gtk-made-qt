@@ -1,5 +1,10 @@
 includedir=@PC_INCLUDEDIR@
 libdir=@PC_LIBDIR@
+# GTK's own variables: the GDK backend is Qt (none of broadway, wayland,
+# x11), so programs take their backend-neutral paths
+targets=qt
+gtk_binary_version=@GTK_BINARY_VERSION@
+gtk_host=@CMAKE_SYSTEM_PROCESSOR@-linux
 
 Name: GTK made Qt (GTK @GTKQT_API@ API)
 Description: The GTK @GTKQT_API@ C API implemented on top of Qt

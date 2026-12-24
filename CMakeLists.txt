@@ -34,6 +34,8 @@ set(GTKQT_SOURCES
     src/recent.cpp
     src/textlayout.cpp
     src/devices.cpp
+    src/gdk3.cpp
+    src/gtk3widgets.cpp
     src/treemodel.cpp
     src/treeview.cpp
     src/builder.cpp
@@ -193,6 +195,9 @@ foreach(pc ${GTKQT_PC_FILES})
     list(GET f 1 GTKQT_API)
     list(GET f 2 GTK_FAKE_VERSION)
     list(GET f 3 PC_LIBNAME)
+    set(_bv "1.2.0;2.10.0;3.0.0;4.0.0")   # GTK's binary (module ABI) versions
+    math(EXPR _i "${GTKQT_API} - 1")
+    list(GET _bv ${_i} GTK_BINARY_VERSION)
     set(PC_INCLUDEDIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
     set(PC_LIBDIR ${CMAKE_CURRENT_BINARY_DIR}/lib)
     configure_file(pkgconfig/gtk.pc.in ${CMAKE_CURRENT_BINARY_DIR}/lib/pkgconfig/${PCNAME}.pc @ONLY)
@@ -221,8 +226,9 @@ foreach(pcname x11 xext gdk-pixbuf-2.0)
             endif()
             if(pcname STREQUAL gdk-pixbuf-2.0)
                 # GdkPixbuf is part of GTK made Qt (any GTK API version: no
-                # GTKQT_API_VERSION here)
-                file(WRITE ${out} "Name: gdk-pixbuf-2.0\nDescription: GdkPixbuf, on GTK made Qt\nVersion: 2.42.10\nRequires: glib-2.0 gobject-2.0 gio-2.0\nCflags: -I${inc}\nLibs: -L${lib} -l${l}\n")
+                # GTKQT_API_VERSION here); its header includes GDK, which needs
+                # cairo and Pango
+                file(WRITE ${out} "Name: gdk-pixbuf-2.0\nDescription: GdkPixbuf, on GTK made Qt\nVersion: 2.42.10\nRequires: glib-2.0 gobject-2.0 gio-2.0 cairo pango pangocairo\nCflags: -I${inc}\nLibs: -L${lib} -l${l}\n")
             else()
                 file(WRITE ${out} "Name: ${pcname}\nDescription: Xlib for GTK programs, on GTK made Qt\nVersion: 1.8.7\nCflags: -I${inc}\nLibs: -L${lib} -l${l}\n")
             endif()
@@ -275,6 +281,9 @@ if(GTKQT_BUILD_SHARED)
         list(GET f 1 GTKQT_API)
         list(GET f 2 GTK_FAKE_VERSION)
         list(GET f 3 PC_LIBNAME)
+    set(_bv "1.2.0;2.10.0;3.0.0;4.0.0")   # GTK's binary (module ABI) versions
+    math(EXPR _i "${GTKQT_API} - 1")
+    list(GET _bv ${_i} GTK_BINARY_VERSION)
         set(PC_INCLUDEDIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
         set(PC_LIBDIR ${CMAKE_CURRENT_BINARY_DIR}/lib/shared)
         configure_file(pkgconfig/gtk.pc.in ${CMAKE_CURRENT_BINARY_DIR}/lib/shared/pkgconfig/${PCNAME}.pc @ONLY)

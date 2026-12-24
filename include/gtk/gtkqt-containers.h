@@ -69,6 +69,8 @@ void       gtk_box_remove (GtkBox *box, GtkWidget *child);
 void       gtk_box_insert_child_after (GtkBox *box, GtkWidget *child, GtkWidget *sibling);
 void       gtk_box_reorder_child (GtkBox *box, GtkWidget *child, gint position);
 void       gtk_box_set_homogeneous (GtkBox *box, gboolean homogeneous);
+void       gtk_box_set_center_widget (GtkBox *box, GtkWidget *widget);
+GtkWidget *gtk_box_get_center_widget (GtkBox *box);
 gboolean   gtk_box_get_homogeneous (GtkBox *box);
 void       gtk_box_set_spacing (GtkBox *box, gint spacing);
 gint       gtk_box_get_spacing (GtkBox *box);
@@ -200,6 +202,7 @@ const gchar *gtk_frame_get_label (GtkFrame *frame);
 void       gtk_frame_set_shadow_type (GtkFrame *frame, GtkShadowType type);
 GtkShadowType gtk_frame_get_shadow_type (GtkFrame *frame);
 void       gtk_frame_set_label_align (GtkFrame *frame, gfloat xalign, gfloat yalign);
+void       gtk_frame_get_label_align (GtkFrame *frame, gfloat *xalign, gfloat *yalign);
 void       gtk_frame_set_child (GtkFrame *frame, GtkWidget *child);
 GtkWidget *gtk_frame_get_child (GtkFrame *frame);
 
@@ -212,6 +215,53 @@ GType      gtk_alignment_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_alignment_new (gfloat xalign, gfloat yalign, gfloat xscale, gfloat yscale);
 void       gtk_alignment_set (GtkAlignment *alignment, gfloat xalign, gfloat yalign, gfloat xscale, gfloat yscale);
 void       gtk_alignment_set_padding (GtkAlignment *alignment, guint top, guint bottom, guint left, guint right);
+
+/* GtkFlowBox (GTK 3): children in lines that wrap, each in a GtkFlowBoxChild */
+GTKQT_SIMPLE_TYPE (GtkFlowBoxChild, GtkBin)
+GTKQT_SIMPLE_TYPE (GtkFlowBox, GtkContainer)
+#define GTK_TYPE_FLOW_BOX        (gtk_flow_box_get_type ())
+#define GTK_FLOW_BOX(o)          (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FLOW_BOX, GtkFlowBox))
+#define GTK_IS_FLOW_BOX(o)       (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FLOW_BOX))
+#define GTK_TYPE_FLOW_BOX_CHILD  (gtk_flow_box_child_get_type ())
+#define GTK_FLOW_BOX_CHILD(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FLOW_BOX_CHILD, GtkFlowBoxChild))
+#define GTK_IS_FLOW_BOX_CHILD(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FLOW_BOX_CHILD))
+typedef gboolean (*GtkFlowBoxFilterFunc) (GtkFlowBoxChild *child, gpointer user_data);
+typedef gint (*GtkFlowBoxSortFunc) (GtkFlowBoxChild *child1, GtkFlowBoxChild *child2, gpointer user_data);
+typedef void (*GtkFlowBoxForeachFunc) (GtkFlowBox *box, GtkFlowBoxChild *child, gpointer user_data);
+GType      gtk_flow_box_get_type (void) G_GNUC_CONST;
+GType      gtk_flow_box_child_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_flow_box_new (void);
+GtkWidget *gtk_flow_box_child_new (void);
+void       gtk_flow_box_insert (GtkFlowBox *box, GtkWidget *widget, gint position);
+GtkFlowBoxChild *gtk_flow_box_get_child_at_index (GtkFlowBox *box, gint idx);
+GtkFlowBoxChild *gtk_flow_box_get_child_at_pos (GtkFlowBox *box, gint x, gint y);
+void       gtk_flow_box_set_homogeneous (GtkFlowBox *box, gboolean homogeneous);
+gboolean   gtk_flow_box_get_homogeneous (GtkFlowBox *box);
+void       gtk_flow_box_set_row_spacing (GtkFlowBox *box, guint spacing);
+guint      gtk_flow_box_get_row_spacing (GtkFlowBox *box);
+void       gtk_flow_box_set_column_spacing (GtkFlowBox *box, guint spacing);
+guint      gtk_flow_box_get_column_spacing (GtkFlowBox *box);
+void       gtk_flow_box_set_min_children_per_line (GtkFlowBox *box, guint n_children);
+guint      gtk_flow_box_get_min_children_per_line (GtkFlowBox *box);
+void       gtk_flow_box_set_max_children_per_line (GtkFlowBox *box, guint n_children);
+guint      gtk_flow_box_get_max_children_per_line (GtkFlowBox *box);
+void       gtk_flow_box_set_activate_on_single_click (GtkFlowBox *box, gboolean single);
+gboolean   gtk_flow_box_get_activate_on_single_click (GtkFlowBox *box);
+void       gtk_flow_box_selected_foreach (GtkFlowBox *box, GtkFlowBoxForeachFunc func, gpointer data);
+GList     *gtk_flow_box_get_selected_children (GtkFlowBox *box);
+void       gtk_flow_box_select_child (GtkFlowBox *box, GtkFlowBoxChild *child);
+void       gtk_flow_box_unselect_child (GtkFlowBox *box, GtkFlowBoxChild *child);
+void       gtk_flow_box_select_all (GtkFlowBox *box);
+void       gtk_flow_box_unselect_all (GtkFlowBox *box);
+void       gtk_flow_box_set_selection_mode (GtkFlowBox *box, GtkSelectionMode mode);
+GtkSelectionMode gtk_flow_box_get_selection_mode (GtkFlowBox *box);
+void       gtk_flow_box_set_filter_func (GtkFlowBox *box, GtkFlowBoxFilterFunc filter_func, gpointer user_data, GDestroyNotify destroy);
+void       gtk_flow_box_invalidate_filter (GtkFlowBox *box);
+void       gtk_flow_box_set_sort_func (GtkFlowBox *box, GtkFlowBoxSortFunc sort_func, gpointer user_data, GDestroyNotify destroy);
+void       gtk_flow_box_invalidate_sort (GtkFlowBox *box);
+gint       gtk_flow_box_child_get_index (GtkFlowBoxChild *child);
+gboolean   gtk_flow_box_child_is_selected (GtkFlowBoxChild *child);
+void       gtk_flow_box_child_changed (GtkFlowBoxChild *child);
 
 /* GtkListBox (GTK 3): rows of any widgets, selection, sorting, filtering */
 GTKQT_SIMPLE_TYPE (GtkListBoxRow, GtkBin)
@@ -298,19 +348,47 @@ void       gtk_paned_set_start_child (GtkPaned *paned, GtkWidget *child);
 void       gtk_paned_set_end_child (GtkPaned *paned, GtkWidget *child);
 GtkWidget *gtk_paned_get_start_child (GtkPaned *paned);
 GtkWidget *gtk_paned_get_end_child (GtkPaned *paned);
+GtkWidget *gtk_paned_get_child1 (GtkPaned *paned);
+GtkWidget *gtk_paned_get_child2 (GtkPaned *paned);
+void       gtk_paned_set_wide_handle (GtkPaned *paned, gboolean wide);
+gboolean   gtk_paned_get_wide_handle (GtkPaned *paned);
 void       gtk_paned_set_position (GtkPaned *paned, gint position);
 gint       gtk_paned_get_position (GtkPaned *paned);
 
 /* GtkNotebook; GTK 2's "switch-page" passes a GtkNotebookPage, which programs don't look into */
 typedef struct _GtkNotebookPage GtkNotebookPage;
 typedef struct _GtkNotebook { GtkContainer parent_instance; GtkPositionType tab_pos; guint show_tabs : 1, show_border : 1, scrollable : 1; } GtkNotebook;
-typedef struct _GtkNotebookClass { GtkContainerClass parent_class; } GtkNotebookClass;
+typedef struct _GtkNotebookClass {
+  GtkContainerClass parent_class;
+  void (*switch_page)    (GtkNotebook *notebook, GtkWidget *page, guint page_num);
+  gboolean (*select_page) (GtkNotebook *notebook, gboolean move_focus);
+  gboolean (*focus_tab)  (GtkNotebook *notebook, gint type);
+  gboolean (*change_current_page) (GtkNotebook *notebook, gint offset);
+  void (*move_focus_out) (GtkNotebook *notebook, gint direction);
+  gboolean (*reorder_tab) (GtkNotebook *notebook, gint direction, gboolean move_to_last);
+  gint (*insert_page)    (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label, gint position);
+  GtkNotebook *(*create_window) (GtkNotebook *notebook, GtkWidget *page, gint x, gint y);
+  void (*page_reordered) (GtkNotebook *notebook, GtkWidget *child, guint page_num);
+  void (*page_removed)   (GtkNotebook *notebook, GtkWidget *child, guint page_num);
+  void (*page_added)     (GtkNotebook *notebook, GtkWidget *child, guint page_num);
+  gpointer reserved[8];
+} GtkNotebookClass;
+#define GTK_NOTEBOOK_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_NOTEBOOK, GtkNotebookClass))
+#define GTK_NOTEBOOK_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_NOTEBOOK, GtkNotebookClass))
 #define GTK_TYPE_NOTEBOOK (gtk_notebook_get_type ())
 #define GTK_NOTEBOOK(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_NOTEBOOK, GtkNotebook))
 #define GTK_IS_NOTEBOOK(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_NOTEBOOK))
 GType      gtk_notebook_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_notebook_new (void);
 gint       gtk_notebook_append_page (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label);
+void       gtk_notebook_set_menu_label (GtkNotebook *notebook, GtkWidget *child, GtkWidget *menu_label);
+GtkWidget *gtk_notebook_get_menu_label (GtkNotebook *notebook, GtkWidget *child);
+void       gtk_notebook_set_menu_label_text (GtkNotebook *notebook, GtkWidget *child, const gchar *menu_text);
+gint       gtk_notebook_insert_page_menu (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label, gint position);
+gint       gtk_notebook_append_page_menu (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label);
+gint       gtk_notebook_prepend_page_menu (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label);
+void       gtk_notebook_popup_enable (GtkNotebook *notebook);
+void       gtk_notebook_popup_disable (GtkNotebook *notebook);
 gint       gtk_notebook_prepend_page (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label);
 gint       gtk_notebook_insert_page (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, gint position);
 void       gtk_notebook_remove_page (GtkNotebook *notebook, gint page_num);
@@ -371,7 +449,16 @@ GtkWidget *gtk_stack_switcher_new (void);
 void       gtk_stack_switcher_set_stack (GtkStackSwitcher *switcher, GtkStack *stack);
 
 /* GtkScrolledWindow + GtkViewport */
-GTKQT_SIMPLE_TYPE (GtkScrolledWindow, GtkBin)
+typedef struct _GtkScrolledWindow { GtkBin parent_instance; } GtkScrolledWindow;
+typedef struct _GtkScrolledWindowClass {
+  GtkBinClass parent_class;
+  gint scrollbar_spacing;   /* -1: the "scrollbar-spacing" style property */
+  gboolean (*scroll_child)   (GtkScrolledWindow *scrolled_window, GtkScrollType scroll, gboolean horizontal);
+  void     (*move_focus_out) (GtkScrolledWindow *scrolled_window, GtkDirectionType direction);
+  gpointer reserved[4];
+} GtkScrolledWindowClass;
+#define GTK_SCROLLED_WINDOW_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_SCROLLED_WINDOW, GtkScrolledWindowClass))
+#define GTK_SCROLLED_WINDOW_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_SCROLLED_WINDOW, GtkScrolledWindowClass))
 GTKQT_SIMPLE_TYPE (GtkViewport, GtkBin)
 #define GTK_TYPE_SCROLLED_WINDOW (gtk_scrolled_window_get_type ())
 #define GTK_SCROLLED_WINDOW(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SCROLLED_WINDOW, GtkScrolledWindow))
@@ -382,6 +469,8 @@ GTKQT_SIMPLE_TYPE (GtkViewport, GtkBin)
 GType      gtk_scrolled_window_get_type (void) G_GNUC_CONST;
 GType      gtk_viewport_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_scrolled_window_new (GtkAdjustment *hadjustment, GtkAdjustment *vadjustment);  /* GTK 4: no args */
+void       gtk_scrolled_window_set_overlay_scrolling (GtkScrolledWindow *scrolled_window, gboolean overlay_scrolling);
+gboolean   gtk_scrolled_window_get_overlay_scrolling (GtkScrolledWindow *scrolled_window);
 void       gtk_scrolled_window_set_policy (GtkScrolledWindow *scrolled_window, GtkPolicyType hscrollbar_policy, GtkPolicyType vscrollbar_policy);
 void       gtk_scrolled_window_set_shadow_type (GtkScrolledWindow *scrolled_window, GtkShadowType type);
 void       gtk_scrolled_window_set_has_frame (GtkScrolledWindow *scrolled_window, gboolean has_frame);
@@ -413,6 +502,19 @@ GtkWidget *gtk_expander_new (const gchar *label);
 void       gtk_expander_set_expanded (GtkExpander *expander, gboolean expanded);
 gboolean   gtk_expander_get_expanded (GtkExpander *expander);
 void       gtk_expander_set_child (GtkExpander *expander, GtkWidget *child);
+GtkWidget *gtk_expander_new_with_mnemonic (const gchar *label);
+void       gtk_expander_set_label (GtkExpander *expander, const gchar *label);
+const gchar *gtk_expander_get_label (GtkExpander *expander);
+void       gtk_expander_set_use_markup (GtkExpander *expander, gboolean use_markup);
+gboolean   gtk_expander_get_use_markup (GtkExpander *expander);
+void       gtk_expander_set_use_underline (GtkExpander *expander, gboolean use_underline);
+gboolean   gtk_expander_get_use_underline (GtkExpander *expander);
+void       gtk_expander_set_label_widget (GtkExpander *expander, GtkWidget *label_widget);
+GtkWidget *gtk_expander_get_label_widget (GtkExpander *expander);
+void       gtk_expander_set_label_fill (GtkExpander *expander, gboolean label_fill);
+gboolean   gtk_expander_get_label_fill (GtkExpander *expander);
+void       gtk_expander_set_resize_toplevel (GtkExpander *expander, gboolean resize_toplevel);
+gboolean   gtk_expander_get_resize_toplevel (GtkExpander *expander);
 
 /* GtkHeaderBar (GTK 3/4): shown as a bar along the top of the window */
 GTKQT_SIMPLE_TYPE (GtkHeaderBar, GtkContainer)

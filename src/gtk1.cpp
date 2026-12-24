@@ -510,11 +510,110 @@ void gtk_combo_set_use_arrows_always (GtkCombo *, gboolean) {}
 void gtk_spin_button_set_shadow_type (GtkSpinButton *, GtkShadowType) {}
 void gtk_spin_button_set_snap_to_ticks (GtkSpinButton *, gboolean) {}
 gfloat gtk_spin_button_get_value_as_float (GtkSpinButton *spin) { return (gfloat) gtk_spin_button_get_value (spin); }
-void gtk_container_set_resize_mode (GtkContainer *, gint) {}
+/* GTK 3 sizes every container the same way whatever the mode; the
+ * value is kept for programs that read it back */
+void gtk_container_set_resize_mode (GtkContainer *container, gint resize_mode)
+{
+  if (gtk_container_get_resize_mode (container) == resize_mode) return;
+  g_object_set_data (G_OBJECT (container), "gtkqt-resize-mode", GINT_TO_POINTER (resize_mode + 1));
+  g_object_notify (G_OBJECT (container), "resize-mode");
+}
+gint gtk_container_get_resize_mode (GtkContainer *container)
+{
+  gint m = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (container), "gtkqt-resize-mode"));
+  return m ? m - 1 : (GTK_IS_WINDOW (container) ? GTK_RESIZE_QUEUE : GTK_RESIZE_PARENT);
+}
 void gtk_container_set_focus_vadjustment (GtkContainer *, GtkAdjustment *) {}
 void gtk_container_set_focus_hadjustment (GtkContainer *, GtkAdjustment *) {}
-void gtk_grab_add (GtkWidget *) {}
-void gtk_grab_remove (GtkWidget *) {}
+} /* extern "C" */
+
+/* GTK's grabs: while a widget has one, mouse and key input to widgets
+ * outside it (and outside popups) is dropped, as GTK delivers it only to
+ * the grab widget's tree */
+static QList<GtkWidget *> &grab_stack ()
+{
+  static QList<GtkWidget *> stack;
+  return stack;
+}
+
+class GtkQtGrabFilter : public QObject {
+public:
+  using QObject::QObject;
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    switch (e->type ()) {
+    case QEvent::MouseButtonPress: case QEvent::MouseButtonRelease: case QEvent::MouseButtonDblClick:
+    case QEvent::Wheel: case QEvent::KeyPress: case QEvent::KeyRelease: break;
+    default: return false;
+    }
+    auto *target = qobject_cast<QWidget *> (o);
+    if (!target || grab_stack ().isEmpty ()) return false;
+    GtkWidget *g = grab_stack ().last ();
+    QWidget *gw = g->priv && !g->priv->destroyed ? gtkqt_qw (g) : nullptr;
+    if (!gw) return false;
+    if (target == gw || gw->isAncestorOf (target)) return false;
+    /* menus and other popups keep working, as GTK's own grabs nest */
+    if (target->window ()->windowType () == Qt::Popup || target->window ()->windowType () == Qt::ToolTip) return false;
+    if ((e->type () == QEvent::KeyPress || e->type () == QEvent::KeyRelease) && target->window () == gw->window ()) return false;
+    return true;
+  }
+};
+
+extern "C" {
+
+/* "grab-notify" to every widget whose shadowing changed: a widget is
+ * shadowed while the innermost grab is a widget outside its ancestry */
+static bool grab_shadows (GtkWidget *grab, GtkWidget *w)
+{
+  if (!grab) return false;
+  for (GtkWidget *p = w; p; p = p->parent) if (p == grab) return false;
+  return true;
+}
+static void grab_notify_walk (GtkWidget *w, GtkWidget *old_grab, GtkWidget *new_grab)
+{
+  if (!w->priv || w->priv->destroyed) return;
+  bool was = grab_shadows (old_grab, w), now = grab_shadows (new_grab, w);
+  g_object_ref (w);
+  if (was != now) g_signal_emit_by_name (w, "grab-notify", (gboolean) !now);
+  if (GTK_IS_CONTAINER (w)) {
+    GtkWidget *grabs[2] = { old_grab, new_grab };
+    gtk_container_forall (GTK_CONTAINER (w), [] (GtkWidget *c, gpointer d) {
+      auto **g = (GtkWidget **) d;
+      grab_notify_walk (c, g[0], g[1]);
+    }, grabs);
+  }
+  g_object_unref (w);
+}
+static void grab_notify (GtkWidget *old_grab, GtkWidget *new_grab)
+{
+  if (old_grab == new_grab) return;
+  GList *tops = gtk_window_list_toplevels ();
+  g_list_foreach (tops, (GFunc) g_object_ref, nullptr);
+  for (GList *l = tops; l; l = l->next) grab_notify_walk ((GtkWidget *) l->data, old_grab, new_grab);
+  g_list_free_full (tops, g_object_unref);
+}
+
+void gtk_grab_add (GtkWidget *widget)
+{
+  GtkWidget *old_grab = grab_stack ().isEmpty () ? nullptr : grab_stack ().last ();
+  static GtkQtGrabFilter *filter;
+  gtkqt_ensure_app ();
+  if (!filter) { filter = new GtkQtGrabFilter (qApp); qApp->installEventFilter (filter); }
+  grab_stack ().removeAll (widget);
+  grab_stack ().append (widget);
+  g_object_weak_ref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+  grab_notify (old_grab, widget);
+}
+
+void gtk_grab_remove (GtkWidget *widget)
+{
+  GtkWidget *old_grab = grab_stack ().isEmpty () ? nullptr : grab_stack ().last ();
+  if (!grab_stack ().removeAll (widget)) return;
+  g_object_weak_unref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+  grab_notify (old_grab, grab_stack ().isEmpty () ? nullptr : grab_stack ().last ());
+}
+
+GtkWidget *gtk_grab_get_current (void) { return grab_stack ().isEmpty () ? nullptr : grab_stack ().last (); }
 /* Selections: an owner's text goes to Qt's clipboard (PRIMARY to the X
  * selection where Qt has one) when it claims the selection; it loses it,
  * with a "selection-clear-event", when another owner or program claims it. */
@@ -658,8 +757,116 @@ GdkWindow *gdk_window_new (GdkWindow *, GdkWindowAttr *attr, gint mask)
     win->height = attr->height;
     win->event_mask = attr->event_mask;
     (void) mask;
+    /* an offscreen window keeps its pixels in a surface of its own */
+    if (attr->window_type == GDK_WINDOW_OFFSCREEN) {
+      win->surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, qMax (1, attr->width), qMax (1, attr->height));
+      g_object_set_data_full (G_OBJECT (win), "gtkqt-offscreen", win->surface, (GDestroyNotify) cairo_surface_destroy);
+    }
   }
   return win;
+}
+
+cairo_surface_t *gdk_offscreen_window_get_surface (GdkWindow *window)
+{
+  return window ? (cairo_surface_t *) g_object_get_data (G_OBJECT (window), "gtkqt-offscreen") : nullptr;
+}
+void gdk_offscreen_window_set_embedder (GdkWindow *window, GdkWindow *embedder)
+{
+  if (window) g_object_set_data (G_OBJECT (window), "gtkqt-embedder", embedder);
+}
+GdkWindow *gdk_offscreen_window_get_embedder (GdkWindow *window)
+{
+  return window ? (GdkWindow *) g_object_get_data (G_OBJECT (window), "gtkqt-embedder") : nullptr;
+}
+
+/* paint a window's pixels (its backing store or offscreen surface) */
+void gdk_cairo_set_source_window (cairo_t *cr, GdkWindow *window, gdouble x, gdouble y)
+{
+  if (cairo_surface_t *s = gdk_offscreen_window_get_surface (window)) { cairo_set_source_surface (cr, s, x, y); return; }
+  QWidget *qw = win_qwidget (window);
+  if (!qw) return;
+  QImage img = qw->grab ().toImage ().convertToFormat (QImage::Format_ARGB32_Premultiplied);
+  cairo_surface_t *s = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, img.width (), img.height ());
+  cairo_surface_flush (s);
+  for (int j = 0; j < img.height (); j++)
+    memcpy (cairo_image_surface_get_data (s) + j * cairo_image_surface_get_stride (s), img.constScanLine (j), img.width () * 4);
+  cairo_surface_mark_dirty (s);
+  cairo_set_source_surface (cr, s, x - window->origin_x, y - window->origin_y);
+  cairo_surface_destroy (s);
+}
+
+GdkWindow *gdk_window_get_effective_parent (GdkWindow *window)
+{
+  if (GdkWindow *e = gdk_offscreen_window_get_embedder (window)) return e;
+  return gdk_window_get_parent (window);
+}
+GdkWindow *gdk_window_get_effective_toplevel (GdkWindow *window)
+{
+  GdkWindow *w = window;
+  while (GdkWindow *e = gdk_offscreen_window_get_embedder (w)) w = e;
+  return gdk_window_get_toplevel (w);
+}
+
+void gdk_window_coords_to_parent (GdkWindow *window, gdouble x, gdouble y, gdouble *px, gdouble *py)
+{
+  gint wx = 0, wy = 0;
+  gdk_window_get_position (window, &wx, &wy);
+  if (px) *px = x + wx;
+  if (py) *py = y + wy;
+}
+void gdk_window_coords_from_parent (GdkWindow *window, gdouble px, gdouble py, gdouble *x, gdouble *y)
+{
+  gint wx = 0, wy = 0;
+  gdk_window_get_position (window, &wx, &wy);
+  if (x) *x = px - wx;
+  if (y) *y = py - wy;
+}
+
+gint gdk_window_get_scale_factor (GdkWindow *window)
+{
+  QWidget *qw = win_qwidget (window);
+  return qMax (1, (int) qRound (qw ? qw->devicePixelRatioF () : qApp ? qApp->devicePixelRatio () : 1.0));
+}
+
+/* GTK scrolls the window's pixels and exposes the uncovered strip: the
+ * widget repaints the whole of it here */
+void gdk_window_scroll (GdkWindow *window, gint dx, gint dy)
+{
+  if (!dx && !dy) return;
+  if (QWidget *qw = win_qwidget (window)) qw->update ();
+  else if (window && window->widget) gtk_widget_queue_draw (window->widget);
+}
+
+/* Qt compresses motion events itself */
+void gdk_window_set_event_compression (GdkWindow *window, gboolean on)
+{
+  if (window) g_object_set_data (G_OBJECT (window), "gtkqt-no-compression", GINT_TO_POINTER (!on));
+}
+gboolean gdk_window_get_event_compression (GdkWindow *window)
+{
+  return !window || !g_object_get_data (G_OBJECT (window), "gtkqt-no-compression");
+}
+
+void gdk_window_set_transient_for (GdkWindow *window, GdkWindow *parent)
+{
+  QWidget *qw = win_toplevel (window), *pw = win_qwidget (parent);
+  if (!qw || !pw || qw == pw->window ()) return;
+  Qt::WindowFlags f = qw->windowFlags ();
+  bool vis = qw->isVisible ();
+  qw->setParent (pw->window (), f | Qt::Dialog);
+  if (vis) qw->show ();
+}
+
+GdkWindow *gdk_window_get_device_position_double (GdkWindow *window, GdkDevice *, gdouble *x, gdouble *y, GdkModifierType *mask)
+{
+  QWidget *qw = win_qwidget (window);
+  QPointF g = QCursor::pos ();
+  QPointF p = qw ? QPointF (qw->mapFromGlobal (g.toPoint ())) - QPointF (window->origin_x, window->origin_y) : g;
+  if (x) *x = p.x ();
+  if (y) *y = p.y ();
+  if (mask) *mask = (GdkModifierType) gtkqt_qt_mods_to_gdk (QGuiApplication::queryKeyboardModifiers (), QGuiApplication::mouseButtons ());
+  /* the child window under the pointer: our windows have none of their own */
+  return window;
 }
 
 void gdk_window_destroy (GdkWindow *window)
@@ -894,7 +1101,11 @@ void gdk_window_begin_resize_drag (GdkWindow *window, GdkWindowEdge edge, gint, 
   qw->window ()->windowHandle ()->startSystemResize (edges[qBound (0, (int) edge, 7)]);
 }
 void gdk_add_client_message_filter (GdkAtom, gpointer, gpointer) {}
-void gdk_property_change (GdkWindow *, GdkAtom, GdkAtom, gint, GdkPropMode, const guchar *, gint) {}
+void gdk_property_change (GdkWindow *window, GdkAtom property, GdkAtom type, gint format, GdkPropMode mode,
+                          const guchar *data, gint nelements)
+{
+  gtkqt_property_change (window, property, type, format, mode, data, nelements);
+}
 void gdk_set_sm_client_id (const gchar *) {}
 void gdk_error_trap_push (void) {}
 gint gdk_error_trap_pop (void) { return 0; }
@@ -982,15 +1193,25 @@ void gdk_input_remove (gint tag) { g_source_remove ((guint) tag); }
  * Cursors
  * ====================================================================== */
 } /* extern "C" */
-struct GtkQtCursor : _GdkCursor { QCursor cursor; QImage image; };
-static QCursor cursor_of (GdkCursor *cursor) { return static_cast<GtkQtCursor *> (cursor)->cursor; }
+struct GtkQtCursor { QCursor cursor; QImage image; };
+static GtkQtCursor *qcur (GdkCursor *c) { return static_cast<GtkQtCursor *> (c->gtkqt_priv); }
+static QCursor cursor_of (GdkCursor *cursor) { return qcur (cursor)->cursor; }
+typedef struct { GObjectClass parent_class; } GdkCursorClass;
+G_DEFINE_TYPE (GdkCursor, gdk_cursor, G_TYPE_OBJECT)
+static void gdk_cursor_init (GdkCursor *c) { c->gtkqt_priv = new GtkQtCursor; c->ref_count = 1; }
+static void gdk_cursor_class_init (GdkCursorClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = [] (GObject *o) {
+    delete qcur (GDK_CURSOR (o));
+    G_OBJECT_CLASS (gdk_cursor_parent_class)->finalize (o);
+  };
+}
 static GdkCursor *cursor_new (GdkCursorType type, const QCursor &qc, const QImage &image = QImage ())
 {
-  auto *c = new GtkQtCursor;
+  auto *c = (GdkCursor *) g_object_new (GDK_TYPE_CURSOR, nullptr);
   c->type = type;
-  c->ref_count = 1;
-  c->cursor = qc;
-  c->image = image;
+  qcur (c)->cursor = qc;
+  qcur (c)->image = image;
   return c;
 }
 extern "C" {
@@ -1014,6 +1235,10 @@ GdkCursor *gdk_cursor_new (GdkCursorType type)
   case GDK_XTERM: shape = Qt::IBeamCursor; break;
   case GDK_CIRCLE: shape = Qt::ForbiddenCursor; break;
   case GDK_DOT: case GDK_DOTBOX: shape = Qt::CrossCursor; break;
+  case GDK_TOP_LEFT_ARROW: case GDK_LEFT_PTR: case GDK_ARROW: case GDK_X_CURSOR: shape = Qt::ArrowCursor; break;
+  case GDK_EXCHANGE: shape = Qt::BusyCursor; break;
+  case GDK_DIAMOND_CROSS: case GDK_CROSS: case GDK_CROSS_REVERSE: shape = Qt::CrossCursor; break;
+  case GDK_DOUBLE_ARROW: shape = Qt::SizeVerCursor; break;
   case GDK_BLANK_CURSOR: shape = Qt::BlankCursor; break;
   default: break;
   }
@@ -1084,23 +1309,39 @@ GdkCursor *gdk_cursor_new_from_name (GdkDisplay *, const gchar *name)
 }
 GdkPixbuf *gdk_cursor_get_image (GdkCursor *cursor)
 {
-  auto *c = static_cast<GtkQtCursor *> (cursor);
+  auto *c = qcur (cursor);
   if (!c || c->image.isNull ()) return nullptr;
   return gtkqt_pixbuf_from_image (c->image);
 }
 GdkCursorType gdk_cursor_get_cursor_type (GdkCursor *cursor) { return cursor ? cursor->type : GDK_LEFT_PTR; }
 GdkDisplay *gdk_cursor_get_display (GdkCursor *) { return gdk_display_get_default (); }
-GdkCursor *gdk_cursor_ref (GdkCursor *cursor) { if (cursor) cursor->ref_count++; return cursor; }
-void gdk_cursor_unref (GdkCursor *cursor)
-{
-  if (cursor && --cursor->ref_count == 0) delete static_cast<GtkQtCursor *> (cursor);
-}
+GdkCursor *gdk_cursor_ref (GdkCursor *cursor) { if (cursor) g_object_ref (cursor); return cursor; }
+void gdk_cursor_unref (GdkCursor *cursor) { if (cursor) g_object_unref (cursor); }
 void gdk_cursor_destroy (GdkCursor *cursor) { gdk_cursor_unref (cursor); }
 void gdk_window_set_cursor (GdkWindow *window, GdkCursor *cursor)
 {
+  if (window) {
+    if (cursor) gdk_cursor_ref (cursor);
+    g_object_set_data_full (G_OBJECT (window), "gtkqt-cursor", cursor, cursor ? (GDestroyNotify) gdk_cursor_unref : nullptr);
+  }
   QWidget *qw = win_qwidget (window);
   if (!qw) return;
   if (cursor) qw->setCursor (cursor_of (cursor)); else qw->unsetCursor ();
+}
+GdkCursor *gdk_window_get_cursor (GdkWindow *window)
+{
+  return window ? (GdkCursor *) g_object_get_data (G_OBJECT (window), "gtkqt-cursor") : nullptr;
+}
+
+GdkCursor *gdk_cursor_new_from_surface (GdkDisplay *, cairo_surface_t *surface, gdouble x, gdouble y)
+{
+  gtkqt_ensure_app ();
+  QImage img = gtkqt_surface_image (surface);
+  if (img.isNull ()) return gdk_cursor_new (GDK_LEFT_PTR);
+  double sx = 1, sy = 1;
+  cairo_surface_get_device_scale (surface, &sx, &sy);
+  img.setDevicePixelRatio (sx);
+  return cursor_new (GDK_CURSOR_IS_PIXMAP, QCursor (QPixmap::fromImage (img), qRound (x * sx), qRound (y * sy)), img);
 }
 
 } /* extern "C" */

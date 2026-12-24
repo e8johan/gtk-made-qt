@@ -64,8 +64,11 @@ gboolean   gtk_menu_get_reserve_toggle_size (GtkMenu *menu);
 void       gtk_menu_set_screen (GtkMenu *menu, GdkScreen *screen);
 void       gtk_menu_shell_select_first (GtkMenuShell *menu_shell, gboolean search_sensitive);
 void       gtk_menu_shell_deselect (GtkMenuShell *menu_shell);
+GtkWidget *gtk_menu_shell_get_selected_item (GtkMenuShell *menu_shell);
+void       gtk_menu_shell_select_item (GtkMenuShell *menu_shell, GtkWidget *menu_item);
 void       gtk_menu_popdown (GtkMenu *menu);
-void       gtk_menu_attach_to_widget (GtkMenu *menu, GtkWidget *attach_widget, gpointer detacher);
+typedef void (*GtkMenuDetachFunc) (GtkWidget *attach_widget, GtkMenu *menu);
+void       gtk_menu_attach_to_widget (GtkMenu *menu, GtkWidget *attach_widget, GtkMenuDetachFunc detacher);
 void       gtk_menu_detach (GtkMenu *menu);
 GtkWidget *gtk_menu_get_attach_widget (GtkMenu *menu);
 void       gtk_menu_set_accel_group (GtkMenu *menu, GtkAccelGroup *accel_group);
@@ -180,13 +183,24 @@ GtkWidget *gtk_popover_new (GtkWidget *relative_to);   /* GTK 4: no args, pass N
 void       gtk_popover_set_child (GtkPopover *popover, GtkWidget *child);
 void       gtk_popover_popup (GtkPopover *popover);
 void       gtk_popover_popdown (GtkPopover *popover);
+void       gtk_popover_set_modal (GtkPopover *popover, gboolean modal);
+gboolean   gtk_popover_get_modal (GtkPopover *popover);
+void       gtk_popover_set_pointing_to (GtkPopover *popover, const GdkRectangle *rect);
+gboolean   gtk_popover_get_pointing_to (GtkPopover *popover, GdkRectangle *rect);
 void       gtk_popover_set_relative_to (GtkPopover *popover, GtkWidget *relative_to);
 
 /* GtkToolbar (GTK 2/3) */
 GTKQT_SIMPLE_TYPE (GtkToolbar, GtkContainer)
 GTKQT_SIMPLE_TYPE (GtkToolItem, GtkBin)
 GTKQT_SIMPLE_TYPE (GtkToolButton, GtkToolItem)
-GTKQT_SIMPLE_TYPE (GtkToggleToolButton, GtkToolButton)
+typedef struct _GtkToggleToolButton { GtkToolButton parent_instance; } GtkToggleToolButton;
+typedef struct _GtkToggleToolButtonClass {
+  GtkToolButtonClass parent_class;
+  void (*toggled) (GtkToggleToolButton *button);
+  gpointer reserved[4];
+} GtkToggleToolButtonClass;
+#define GTK_TOGGLE_TOOL_BUTTON_CLASS(k)     (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_TOGGLE_TOOL_BUTTON, GtkToggleToolButtonClass))
+#define GTK_TOGGLE_TOOL_BUTTON_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_TOGGLE_TOOL_BUTTON, GtkToggleToolButtonClass))
 GTKQT_SIMPLE_TYPE (GtkSeparatorToolItem, GtkToolItem)
 GTKQT_SIMPLE_TYPE (GtkRadioToolButton, GtkToggleToolButton)
 #define GTK_TYPE_RADIO_TOOL_BUTTON (gtk_radio_tool_button_get_type ())
@@ -244,12 +258,15 @@ GtkOrientation gtk_tool_shell_get_orientation (GtkToolShell *shell);
 GtkToolbarStyle gtk_tool_shell_get_style (GtkToolShell *shell);
 void         gtk_tool_shell_rebuild_menu (GtkToolShell *shell);
 gint         gtk_toolbar_get_n_items (GtkToolbar *toolbar);
+GtkToolItem *gtk_toolbar_get_nth_item (GtkToolbar *toolbar, gint n);
 GtkToolItem *gtk_tool_item_new (void);
 GtkToolItem *gtk_tool_button_new (GtkWidget *icon_widget, const gchar *label);
 GtkToolItem *gtk_tool_button_new_from_stock (const gchar *stock_id);
 void         gtk_tool_button_set_icon_name (GtkToolButton *button, const gchar *icon_name);
 void         gtk_tool_button_set_label (GtkToolButton *button, const gchar *label);
 const gchar *gtk_tool_button_get_label (GtkToolButton *button);
+void         gtk_tool_button_set_label_widget (GtkToolButton *button, GtkWidget *label_widget);
+GtkWidget   *gtk_tool_button_get_label_widget (GtkToolButton *button);
 void         gtk_tool_button_set_use_underline (GtkToolButton *button, gboolean use_underline);
 gboolean     gtk_tool_button_get_use_underline (GtkToolButton *button);
 void         gtk_tool_item_set_proxy_menu_item (GtkToolItem *tool_item, const gchar *menu_item_id, GtkWidget *menu_item);
@@ -316,6 +333,8 @@ const gchar    *gtk_action_get_name (GtkAction *action);
 void            gtk_action_activate (GtkAction *action);
 void            gtk_action_set_sensitive (GtkAction *action, gboolean sensitive);
 void            gtk_action_set_visible (GtkAction *action, gboolean visible);
+void            gtk_action_set_always_show_image (GtkAction *action, gboolean always_show);
+gboolean        gtk_action_get_always_show_image (GtkAction *action);
 gboolean        gtk_toggle_action_get_active (GtkToggleAction *action);
 void            gtk_toggle_action_set_active (GtkToggleAction *action, gboolean is_active);
 GtkActionGroup *gtk_action_group_new (const gchar *name);

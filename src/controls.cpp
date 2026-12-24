@@ -118,14 +118,31 @@ struct LabelData {
   GtkWidget *mnemonic_widget = nullptr;
   PangoAttrList *attrs = nullptr;     /* gtk_label_set_attributes */
   PangoWrapMode wrap_mode = PANGO_WRAP_WORD;
-  ~LabelData () { if (attrs) pango_attr_list_unref (attrs); }
+  GtkWidget *self = nullptr;
+  ~LabelData ();
 };
+
+/* the mnemonic widget is held weakly, as in GTK: when it goes, the label
+ * forgets it; when the label goes, it leaves the widget's mnemonic labels */
+static void label_mnemonic_widget_gone (gpointer label, GObject *)
+{
+  if (auto *d = static_cast<LabelData *> (g_object_get_data (G_OBJECT (label), "gtkqt-label"))) d->mnemonic_widget = nullptr;
+}
+LabelData::~LabelData ()
+{
+  if (attrs) pango_attr_list_unref (attrs);
+  if (mnemonic_widget) {
+    g_object_weak_unref (G_OBJECT (mnemonic_widget), label_mnemonic_widget_gone, self);
+    gtk_widget_remove_mnemonic_label (mnemonic_widget, self);
+  }
+}
 
 static LabelData *label_data (GtkWidget *w)
 {
   auto *d = static_cast<LabelData *> (g_object_get_data (G_OBJECT (w), "gtkqt-label"));
   if (!d) {
     d = new LabelData;
+    d->self = w;
     g_object_set_data_full (G_OBJECT (w), "gtkqt-label", d, [] (gpointer p) { delete static_cast<LabelData *> (p); });
   }
   return d;
@@ -251,14 +268,24 @@ GtkWidget *gtk_label_new_with_mnemonic (const gchar *str)
   return w;
 }
 
-void gtk_label_set_text (GtkLabel *label, const gchar *str)
+/* the text and how to read it; nothing happens when neither changes, as
+ * in GTK (programs re-set labels often: GIMP on every frame) */
+static void label_set_text_full (GtkLabel *label, const gchar *str, bool markup, bool underline)
 {
   LabelData *d = label_data (GTK_WIDGET (label));
-  d->label = gtkqt_str (str);
-  d->markup = false;
-  d->underline = false;
+  QString text = gtkqt_str (str);
+  bool text_changed = d->label != text;
+  if (!text_changed && d->markup == markup && d->underline == underline) return;
+  d->label = text;
+  d->markup = markup;
+  d->underline = underline;
   label_refresh (GTK_WIDGET (label));
-  g_object_notify (G_OBJECT (label), "label");
+  if (text_changed) g_object_notify (G_OBJECT (label), "label");
+}
+
+void gtk_label_set_text (GtkLabel *label, const gchar *str)
+{
+  label_set_text_full (label, str, false, false);
 }
 
 const gchar *gtk_label_get_text (GtkLabel *label)
@@ -272,9 +299,8 @@ const gchar *gtk_label_get_text (GtkLabel *label)
 
 void gtk_label_set_label (GtkLabel *label, const gchar *str)
 {
-  label_data (GTK_WIDGET (label))->label = gtkqt_str (str);
-  label_refresh (GTK_WIDGET (label));
-  g_object_notify (G_OBJECT (label), "label");
+  LabelData *d = label_data (GTK_WIDGET (label));
+  label_set_text_full (label, str, d->markup, d->underline);
 }
 
 const gchar *gtk_label_get_label (GtkLabel *label)
@@ -284,25 +310,17 @@ const gchar *gtk_label_get_label (GtkLabel *label)
 
 void gtk_label_set_markup (GtkLabel *label, const gchar *str)
 {
-  LabelData *d = label_data (GTK_WIDGET (label));
-  d->label = gtkqt_str (str);
-  d->markup = true;
-  d->underline = false;
-  label_refresh (GTK_WIDGET (label));
+  label_set_text_full (label, str, true, false);
 }
 
 void gtk_label_set_markup_with_mnemonic (GtkLabel *label, const gchar *str)
 {
-  gtk_label_set_markup (label, str);
-  label_data (GTK_WIDGET (label))->underline = true;
-  label_refresh (GTK_WIDGET (label));
+  label_set_text_full (label, str, true, true);
 }
 
 void gtk_label_set_text_with_mnemonic (GtkLabel *label, const gchar *str)
 {
-  gtk_label_set_text (label, str);
-  label_data (GTK_WIDGET (label))->underline = true;
-  label_refresh (GTK_WIDGET (label));
+  label_set_text_full (label, str, false, true);
 }
 
 void gtk_label_set_use_markup (GtkLabel *label, gboolean setting)
@@ -335,8 +353,68 @@ gboolean gtk_label_get_use_underline (GtkLabel *label) { return label_data (GTK_
 
 void gtk_label_set_mnemonic_widget (GtkLabel *label, GtkWidget *widget)
 {
-  label_data (GTK_WIDGET (label))->mnemonic_widget = widget;
+  LabelData *d = label_data (GTK_WIDGET (label));
+  if (d->mnemonic_widget == widget) return;
+  if (d->mnemonic_widget) {
+    g_object_weak_unref (G_OBJECT (d->mnemonic_widget), label_mnemonic_widget_gone, label);
+    gtk_widget_remove_mnemonic_label (d->mnemonic_widget, GTK_WIDGET (label));
+  }
+  d->mnemonic_widget = widget;
+  if (widget) {
+    g_object_weak_ref (G_OBJECT (widget), label_mnemonic_widget_gone, label);
+    gtk_widget_add_mnemonic_label (widget, GTK_WIDGET (label));
+  }
   label_refresh (GTK_WIDGET (label));
+}
+
+/* the label's text as Pango lays it out in the label's font and width;
+ * the layout stays the label's */
+PangoLayout *gtk_label_get_layout (GtkLabel *label)
+{
+  GtkWidget *w = GTK_WIDGET (label);
+  LabelData *d = label_data (w);
+  PangoLayout *layout = gtk_widget_create_pango_layout (w, nullptr);
+  QByteArray text = d->label.toUtf8 ();
+  if (d->markup) {
+    if (d->underline) pango_layout_set_markup_with_accel (layout, text.constData (), -1, '_', nullptr);
+    else pango_layout_set_markup (layout, text.constData (), -1);
+  } else {
+    QByteArray plain = d->underline ? QByteArray (gtk_label_get_text (label)) : text;
+    pango_layout_set_text (layout, plain.constData (), -1);
+  }
+  if (d->attrs) pango_layout_set_attributes (layout, d->attrs);
+  auto *ql = gtkqt_q<QLabel> (w);
+  if (ql && ql->wordWrap ()) {
+    pango_layout_set_width (layout, ql->contentsRect ().width () * PANGO_SCALE);
+    pango_layout_set_wrap (layout, d->wrap_mode);
+  }
+  if (ql) {
+    Qt::Alignment h = ql->alignment () & Qt::AlignHorizontal_Mask;
+    pango_layout_set_alignment (layout, h & Qt::AlignRight ? PANGO_ALIGN_RIGHT : h & Qt::AlignHCenter ? PANGO_ALIGN_CENTER
+                                                                                                         : PANGO_ALIGN_LEFT);
+  }
+  g_object_set_data_full (G_OBJECT (label), "gtkqt-layout", layout, g_object_unref);
+  return layout;
+}
+
+/* where that layout is drawn in the label, from its alignment */
+void gtk_label_get_layout_offsets (GtkLabel *label, gint *x, gint *y)
+{
+  PangoLayout *layout = gtk_label_get_layout (label);
+  PangoRectangle logical;
+  pango_layout_get_pixel_extents (layout, nullptr, &logical);
+  auto *ql = gtkqt_q<QLabel> (GTK_WIDGET (label));
+  QRect r = ql ? ql->contentsRect () : QRect ();
+  Qt::Alignment a = ql ? ql->alignment () : Qt::AlignCenter;
+  int lx = r.x (), ly = r.y ();
+  if (!(pango_layout_get_width (layout) > 0)) {
+    if (a & Qt::AlignRight) lx = r.right () + 1 - logical.width;
+    else if (a & Qt::AlignHCenter) lx = r.x () + (r.width () - logical.width) / 2;
+  }
+  if (a & Qt::AlignBottom) ly = r.bottom () + 1 - logical.height;
+  else if (a & Qt::AlignVCenter) ly = r.y () + (r.height () - logical.height) / 2;
+  if (x) *x = lx - logical.x;
+  if (y) *y = ly - logical.y;
 }
 
 static void label_set_halign (GtkLabel *label, Qt::Alignment h)
@@ -531,9 +609,35 @@ static void toggle_connect (GtkWidget *w, QAbstractButton *b)
   });
 }
 
+/* A GtkButton with a child widget (an image, a box) instead of its own
+ * text is as wide as GTK makes it: the child, 8px padding a side, a 16px
+ * minimum and the border; Qt's push button metrics made GIMP's dock menu
+ * buttons 42px wide and pushed the dock tabs into scrolling. The height
+ * stays Qt's. */
+class GtkQtPushButton : public QPushButton {
+public:
+  QSize gtk_size (QSize qt) const
+  {
+    if (!text ().isEmpty () || !icon ().isNull () || !layout ()) return qt;
+    QSize l = layout ()->sizeHint ();   /* the child and the layout's 8px margins */
+    int frame = style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, nullptr, this);
+    return QSize (qMax (l.width (), 16 + 16) + 2 * qMin (frame, 1), qMax (qt.height (), l.height ()));
+  }
+  QSize sizeHint () const override { return gtk_size (QPushButton::sizeHint ()); }
+  QSize minimumSizeHint () const override { return gtk_size (QPushButton::minimumSizeHint ()); }
+};
+
 static QObject *button_create (GtkWidget *w)
 {
-  auto *b = new QPushButton;
+  /* a tool button's inner button is its QToolButton (GTK 2/3 programs
+   * set its relief and focus, and connect to it) */
+  if (w->parent && GTK_IS_TOOL_BUTTON (w->parent) && GTK_BIN (w->parent)->child == w)
+    if (auto *tb = gtkqt_q<QToolButton> (w->parent)) {
+      g_object_set_data (G_OBJECT (w), "gtkqt-borrowed", GINT_TO_POINTER (1));
+      g_object_set_data (G_OBJECT (w), "gtkqt-borrowed-from", w->parent);
+      return tb;
+    }
+  auto *b = new GtkQtPushButton;
   button_connect (w, b);
   return b;
 }
@@ -765,6 +869,7 @@ static QObject *link_create (GtkWidget *w)
     g_signal_emit_by_name (bw, "activate-link", &handled);
     if (!handled)
       QDesktopServices::openUrl (QUrl (gtkqt_str ((const char *) g_object_get_data (G_OBJECT (bw), "gtkqt-uri"))));
+    gtk_link_button_set_visited (GTK_LINK_BUTTON (bw), TRUE);
   });
   return b;
 }
@@ -1218,6 +1323,31 @@ void gtk_radio_button_join_group (GtkRadioButton *radio_button, GtkRadioButton *
   radio_join (GTK_WIDGET (radio_button), group_source ? radio_group_of (GTK_WIDGET (group_source)) : nullptr);
 }
 
+void gtk_link_button_set_uri (GtkLinkButton *link_button, const gchar *uri)
+{
+  g_object_set (link_button, "uri", uri, nullptr);
+  gtk_link_button_set_visited (link_button, FALSE);
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (link_button))) qw->setToolTip (gtkqt_str (uri));
+}
+const gchar *gtk_link_button_get_uri (GtkLinkButton *link_button)
+{
+  return (const gchar *) g_object_get_data (G_OBJECT (link_button), "gtkqt-uri");
+}
+/* a visited link takes the style's visited-link colour */
+void gtk_link_button_set_visited (GtkLinkButton *link_button, gboolean visited)
+{
+  g_object_set_data (G_OBJECT (link_button), "gtkqt-visited", GINT_TO_POINTER (visited));
+  if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (link_button))) {
+    QPalette pal = b->palette ();
+    pal.setColor (QPalette::ButtonText, pal.color (visited ? QPalette::LinkVisited : QPalette::Link));
+    b->setPalette (pal);
+  }
+}
+gboolean gtk_link_button_get_visited (GtkLinkButton *link_button)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (link_button), "gtkqt-visited"));
+}
+
 GtkWidget *gtk_link_button_new (const gchar *uri) { return gtk_link_button_new_with_label (uri, uri); }
 
 GtkWidget *gtk_link_button_new_with_label (const gchar *uri, const gchar *label)
@@ -1351,6 +1481,8 @@ public:
   void paste_text ()
   {
     QString t = QGuiApplication::clipboard ()->text ();
+    /* GTK: a pasted text's lines become one, or only the first is kept */
+    if (gw && g_object_get_data (G_OBJECT (gw), "gtkqt-truncate-multiline")) t = t.section ('\n', 0, 0);
     t.replace ('\n', ' ').remove ('\r');
     replace_selection (t);
   }
@@ -1431,7 +1563,22 @@ static QObject *entry_create (GtkWidget *w)
 }
 
 
-G_DEFINE_TYPE (GtkEntry, gtk_entry, GTK_TYPE_WIDGET)
+/* GtkEditable: the interface entries and spin buttons implement (the
+ * functions reach their QLineEdit) */
+typedef struct { GTypeInterface base_iface; } GtkQtEditableInterface;
+extern "C" GType gtk_editable_get_type (void)
+{
+  static GType t = 0;
+  if (!t) {
+    t = g_type_register_static_simple (G_TYPE_INTERFACE, "GtkEditable", sizeof (GtkQtEditableInterface),
+                                       nullptr, 0, nullptr, (GTypeFlags) 0);
+    g_type_interface_add_prerequisite (t, GTK_TYPE_WIDGET);
+  }
+  return t;
+}
+static void entry_editable_init (gpointer, gpointer) {}
+G_DEFINE_TYPE_WITH_CODE (GtkEntry, gtk_entry, GTK_TYPE_WIDGET,
+                         G_IMPLEMENT_INTERFACE (gtk_editable_get_type (), entry_editable_init))
 
 static void entry_dispose (GObject *o)
 {
@@ -1631,6 +1778,22 @@ static void gtk_entry_class_init (GtkEntryClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_uint (v, gtk_entry_get_text_length (GTK_ENTRY (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("visibility", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_visibility (GTK_ENTRY (o), g_value_get_boolean (v)); }, nullptr);
+  /* GTK 3's (deprecated) room between the frame and the text */
+  gtkqt_prop (klass, g_param_spec_boxed ("inner-border", nullptr, nullptr, gtk_border_get_type (), RW),
+              [] (GObject *o, const GValue *v) {
+                auto *b = (const GtkBorder *) g_value_get_boxed (v);
+                if (QLineEdit *l = editable_line (GTK_EDITABLE (o)))
+                  l->setTextMargins (b ? QMargins (b->left, b->top, b->right, b->bottom) : QMargins ());
+              },
+              [] (GObject *o, GValue *v) {
+                QLineEdit *l = editable_line (GTK_EDITABLE (o));
+                QMargins m = l ? l->textMargins () : QMargins ();
+                GtkBorder b = { (gint16) m.left (), (gint16) m.right (), (gint16) m.top (), (gint16) m.bottom () };
+                g_value_set_boxed (v, &b);
+              });
+  gtkqt_prop (klass, g_param_spec_boolean ("truncate-multiline", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { g_object_set_data (o, "gtkqt-truncate-multiline", GINT_TO_POINTER (g_value_get_boolean (v))); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-truncate-multiline") != nullptr); });
   gtkqt_prop (klass, g_param_spec_int ("max-length", nullptr, nullptr, 0, 65535, 0, RW),
               [] (GObject *o, const GValue *v) { gtk_entry_set_max_length (GTK_ENTRY (o), g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("width-chars", nullptr, nullptr, -1, G_MAXINT, -1, RW),
@@ -1767,6 +1930,116 @@ void gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition ic
   });
 }
 
+static QAction *entry_icon (GtkEntry *entry, GtkEntryIconPosition pos)
+{
+  return static_cast<QAction *> (g_object_get_data (G_OBJECT (entry), pos == GTK_ENTRY_ICON_PRIMARY ? "gtkqt-icon-primary" : "gtkqt-icon-secondary"));
+}
+void gtk_entry_set_icon_activatable (GtkEntry *entry, GtkEntryIconPosition pos, gboolean activatable)
+{
+  if (QAction *a = entry_icon (entry, pos)) a->setProperty ("_gtkqt_activatable", (bool) activatable);
+}
+void gtk_entry_set_icon_sensitive (GtkEntry *entry, GtkEntryIconPosition pos, gboolean sensitive)
+{
+  if (QAction *a = entry_icon (entry, pos)) a->setEnabled (sensitive);
+}
+void gtk_entry_set_icon_tooltip_text (GtkEntry *entry, GtkEntryIconPosition pos, const gchar *tooltip)
+{
+  if (QAction *a = entry_icon (entry, pos)) a->setToolTip (gtkqt_str (tooltip));
+}
+
+/* where the text is: the style's contents rectangle of the line edit */
+static QRect entry_text_rect (QLineEdit *l)
+{
+  QStyleOptionFrame opt;
+  opt.initFrom (l);
+  opt.rect = l->rect ();
+  opt.lineWidth = l->hasFrame () ? l->style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, &opt, l) : 0;
+  QRect r = l->style ()->subElementRect (QStyle::SE_LineEditContents, &opt, l);
+  QMargins m = l->textMargins ();
+  return r.marginsRemoved (m);
+}
+/* in the widget's own coordinates (a spin button's line edit sits inside it) */
+static QRect entry_text_rect_in (GtkEntry *entry, QLineEdit *l)
+{
+  QRect r = entry_text_rect (l);
+  QWidget *qw = gtkqt_qw (GTK_WIDGET (entry));
+  if (qw && qw != l && qw->isAncestorOf (l)) r.translate (l->mapTo (qw, QPoint (0, 0)));
+  return r;
+}
+
+void gtk_entry_get_text_area (GtkEntry *entry, GdkRectangle *area)
+{
+  QLineEdit *l = editable_line (GTK_EDITABLE (entry));
+  QRect r = l ? entry_text_rect_in (entry, l) : QRect ();
+  if (area) *area = { r.x (), r.y (), r.width (), r.height () };
+}
+
+/* the entry's text laid out in its font; the layout is the entry's */
+PangoLayout *gtk_entry_get_layout (GtkEntry *entry)
+{
+  QLineEdit *l = editable_line (GTK_EDITABLE (entry));
+  PangoLayout *layout = gtk_widget_create_pango_layout (GTK_WIDGET (entry), l ? l->text ().toUtf8 ().constData () : "");
+  if (auto *attrs = (PangoAttrList *) g_object_get_data (G_OBJECT (entry), "gtkqt-attributes")) pango_layout_set_attributes (layout, attrs);
+  g_object_set_data_full (G_OBJECT (entry), "gtkqt-layout", layout, g_object_unref);
+  return layout;
+}
+
+void gtk_entry_get_layout_offsets (GtkEntry *entry, gint *x, gint *y)
+{
+  QLineEdit *l = editable_line (GTK_EDITABLE (entry));
+  QRect r = l ? entry_text_rect_in (entry, l) : QRect ();
+  int h = l ? l->fontMetrics ().height () : 0;
+  if (x) *x = r.x () + 2;   /* QLineEdit's horizontal margin */
+  if (y) *y = r.y () + (r.height () - h) / 2;
+}
+
+void gtk_entry_set_attributes (GtkEntry *entry, PangoAttrList *attrs)
+{
+  if (attrs) pango_attr_list_ref (attrs);
+  g_object_set_data_full (G_OBJECT (entry), "gtkqt-attributes", attrs, attrs ? (GDestroyNotify) pango_attr_list_unref : nullptr);
+  QLineEdit *l = editable_line (GTK_EDITABLE (entry));
+  if (!l) return;
+  /* attributes over the whole text become the line edit's font and colour */
+  QFont f = l->parentWidget () ? l->parentWidget ()->font () : QApplication::font ();
+  QPalette pal = l->palette ();
+  PangoAttrIterator *it = attrs ? pango_attr_list_get_iterator (attrs) : nullptr;
+  if (it) {
+    gint start, end;
+    pango_attr_iterator_range (it, &start, &end);
+    if (start == 0 && end >= l->text ().toUtf8 ().size ()) {
+      if (auto *w = (PangoAttrInt *) pango_attr_iterator_get (it, PANGO_ATTR_WEIGHT)) f.setBold (w->value >= PANGO_WEIGHT_BOLD);
+      if (auto *st = (PangoAttrInt *) pango_attr_iterator_get (it, PANGO_ATTR_STYLE)) f.setItalic (st->value != PANGO_STYLE_NORMAL);
+      if (auto *c = (PangoAttrColor *) pango_attr_iterator_get (it, PANGO_ATTR_FOREGROUND))
+        pal.setColor (QPalette::Text, QColor (c->color.red >> 8, c->color.green >> 8, c->color.blue >> 8));
+    }
+    pango_attr_iterator_destroy (it);
+  }
+  l->setFont (f);
+  l->setPalette (pal);
+}
+PangoAttrList *gtk_entry_get_attributes (GtkEntry *entry) { return (PangoAttrList *) g_object_get_data (G_OBJECT (entry), "gtkqt-attributes"); }
+
+/* the progress shown behind the text, as GTK's entries draw it */
+void gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction)
+{
+  fraction = qBound (0.0, fraction, 1.0);
+  g_object_set_data_full (G_OBJECT (entry), "gtkqt-progress", g_memdup2 (&fraction, sizeof fraction), g_free);
+  QLineEdit *l = editable_line (GTK_EDITABLE (entry));
+  if (!l) return;
+  if (fraction <= 0) { l->setStyleSheet (QString ()); return; }
+  QColor hl = l->palette ().color (QPalette::Highlight), base = l->palette ().color (QPalette::Base);
+  hl.setAlpha (110);
+  double stop = qMin (fraction, 0.9999);
+  l->setStyleSheet (QStringLiteral ("QLineEdit { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:%3 %1, "
+                                    "stop:%4 %2, stop:1 %2); }")
+                      .arg (hl.name (QColor::HexArgb), base.name (), QString::number (stop), QString::number (stop + 0.0001)));
+}
+gdouble gtk_entry_get_progress_fraction (GtkEntry *entry)
+{
+  auto *f = (gdouble *) g_object_get_data (G_OBJECT (entry), "gtkqt-progress");
+  return f ? *f : 0.0;
+}
+
 void gtk_entry_select_region (GtkEntry *entry, gint start, gint end) { gtk_editable_select_region (GTK_EDITABLE (entry), start, end); }
 void gtk_entry_set_position (GtkEntry *entry, gint position) { gtk_editable_set_position (GTK_EDITABLE (entry), position); }
 GtkEntryBuffer *gtk_entry_get_buffer (GtkEntry *entry) { return (GtkEntryBuffer *) entry; }
@@ -1786,8 +2059,13 @@ const char *gtk_editable_get_text (GtkEditable *editable)
   return gtkqt_ret ((GtkWidget *) editable, l ? l->text () : QString ());
 }
 
+/* a spin button's "output" handler sets the text to show: it is taken
+ * as the text Qt asks for */
+GtkWidget *gtkqt_spin_capture = nullptr;
+QString gtkqt_spin_captured;
 void gtk_editable_set_text (GtkEditable *editable, const char *text)
 {
+  if (gtkqt_spin_capture && (GtkWidget *) editable == gtkqt_spin_capture) { gtkqt_spin_captured = gtkqt_str (text); return; }
   QLineEdit *l = editable_line (editable);
   if (!l) return;
   if (l->text () == gtkqt_str (text)) return;
@@ -1901,9 +2179,22 @@ void gtk_editable_set_alignment (GtkEditable *editable, gfloat xalign)
 /* ======================================================================
  * GtkComboBox / GtkComboBoxText / GtkCombo
  * ====================================================================== */
+/* "popup-shown" follows the list's window */
+class GtkQtComboPopupWatch : public QObject {
+public:
+  GtkWidget *gw;
+  GtkQtComboPopupWatch (GtkWidget *w, QObject *parent) : QObject (parent), gw (w) {}
+  bool eventFilter (QObject *, QEvent *e) override
+  {
+    if ((e->type () == QEvent::Show || e->type () == QEvent::Hide) && gw->priv && !gw->priv->destroyed)
+      g_object_notify (G_OBJECT (gw), "popup-shown");
+    return false;
+  }
+};
 static QObject *combo_create (GtkWidget *w)
 {
   auto *c = new QComboBox;
+  c->view ()->window ()->installEventFilter (new GtkQtComboPopupWatch (w, c));
   if (g_object_get_data (G_OBJECT (w), "gtkqt-has-entry") || GTK_IS_COMBO (w)) c->setEditable (true);
   if (GTK_IS_COMBO_BOX (w))
     gtkqt_connect (w, c, QOverload<int>::of (&QComboBox::currentIndexChanged), [] (GtkWidget *cw, int) {
@@ -1916,6 +2207,7 @@ static QObject *combo_create (GtkWidget *w)
 
 static void combo_make_entry (GtkWidget *w)
 {
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-entry")) return;
   auto *c = gtkqt_q<QComboBox> (w);
   if (!c) return;
   c->setEditable (true);
@@ -1949,15 +2241,28 @@ static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = combo_dispose;
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), combo_create);
-  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkComboBoxClass, changed),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_int ("active", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_active (GTK_COMBO_BOX (o), g_value_get_int (v)); },
               [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_combo_box_get_active (GTK_COMBO_BOX (o))); });
   gtkqt_prop (klass, g_param_spec_string ("active-id", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_active_id (GTK_COMBO_BOX (o), g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_combo_box_get_active_id (GTK_COMBO_BOX (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("popup-shown", nullptr, nullptr, FALSE, G_PARAM_READABLE), nullptr,
+              [] (GObject *o, GValue *v) {
+                QComboBox *c = gtkqt_q<QComboBox> ((GtkWidget *) o);
+                g_value_set_boolean (v, c && c->view ()->window ()->isVisible ());
+              });
   gtkqt_prop (klass, g_param_spec_boolean ("has-entry", nullptr, nullptr, FALSE, (GParamFlags) (RW | G_PARAM_CONSTRUCT_ONLY)),
-              [] (GObject *o, const GValue *v) { if (g_value_get_boolean (v)) g_object_set_data (o, "gtkqt-has-entry", GINT_TO_POINTER (1)); }, nullptr);
+              [] (GObject *o, const GValue *v) {
+                /* the entry is the combo's child from the start (subclasses
+                 * set has-entry themselves) */
+                if (!g_value_get_boolean (v)) return;
+                g_object_set_data (o, "gtkqt-has-entry", GINT_TO_POINTER (1));
+                combo_make_entry ((GtkWidget *) o);
+              },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, g_object_get_data (o, "gtkqt-has-entry") != nullptr); });
   gtkqt_prop (klass, g_param_spec_int ("entry-text-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_combo_box_set_entry_text_column (GTK_COMBO_BOX (o), g_value_get_int (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("id-column", nullptr, nullptr, -1, G_MAXINT, -1, RW),
@@ -2120,6 +2425,7 @@ gboolean gtk_combo_box_set_active_id (GtkComboBox *combo, const gchar *active_id
 }
 
 void gtk_combo_box_popup (GtkComboBox *combo) { if (QComboBox *c = qcombo (combo)) c->showPopup (); }
+void gtk_combo_box_popdown (GtkComboBox *combo) { if (QComboBox *c = qcombo (combo)) c->hidePopup (); }
 
 /* GtkCombo: as in GTK, combo->list is a GtkList of GtkListItems (programs
  * fill it themselves); the Qt combo box shows those items. Choosing one
@@ -2446,6 +2752,7 @@ static void image_reset (GtkImage *image, GtkImageType type)
   g_object_set_data (o, "gtkqt-pixbuf", nullptr);
   g_object_set_data (o, "gtkqt-animation", nullptr);   /* stops its timer */
   g_object_set_data (o, "gtkqt-icon-name", nullptr);
+  g_object_set_data (o, "gtkqt-surface", nullptr);
   g_object_set_data (o, "gtkqt-storage", GINT_TO_POINTER (type));
 }
 
@@ -2486,6 +2793,14 @@ GtkWidget *gtk_image_new_from_stock (const gchar *stock_id, GtkIconSize size)
 {
   GtkWidget *w = gtk_image_new ();
   gtk_image_set_from_stock (GTK_IMAGE (w), stock_id, size);
+  return w;
+}
+
+/* a cairo image surface: shown through a pixbuf of it */
+GtkWidget *gtk_image_new_from_surface (cairo_surface_t *surface)
+{
+  GtkWidget *w = gtk_image_new ();
+  gtk_image_set_from_surface (GTK_IMAGE (w), surface);
   return w;
 }
 
@@ -2531,6 +2846,34 @@ void gtk_image_set_from_pixbuf (GtkImage *image, GdkPixbuf *pixbuf)
     else l->clear ();
   }
   image_owner_update (image);
+}
+
+/* a surface keeps its device scale: a 2x surface shows at half its pixels */
+void gtk_image_set_from_surface (GtkImage *image, cairo_surface_t *surface)
+{
+  GdkPixbuf *pb = nullptr;
+  double sx = 1, sy = 1;
+  if (surface) {
+    cairo_surface_get_device_scale (surface, &sx, &sy);
+    double x1, y1, x2, y2;
+    cairo_t *cr = cairo_create (surface);
+    cairo_clip_extents (cr, &x1, &y1, &x2, &y2);
+    cairo_destroy (cr);
+    pb = gdk_pixbuf_get_from_surface (surface, 0, 0, (int) std::lround ((x2 - x1) * sx), (int) std::lround ((y2 - y1) * sy));
+  }
+  gtk_image_set_from_pixbuf (image, pb);
+  if (pb) {
+    image_reset (image, GTK_IMAGE_SURFACE);
+    g_object_set_data_full (G_OBJECT (image), "gtkqt-pixbuf", pb, g_object_unref);
+    cairo_surface_reference (surface);
+    g_object_set_data_full (G_OBJECT (image), "gtkqt-surface", surface, (GDestroyNotify) cairo_surface_destroy);
+    if (auto *l = gtkqt_q<QLabel> (GTK_WIDGET (image))) {
+      QPixmap px = QPixmap::fromImage (gtkqt_pixbuf_image (pb));
+      px.setDevicePixelRatio (sx);
+      l->setPixmap (px);
+    }
+    image_owner_update (image);
+  }
 }
 
 /* an animation plays: the iterator says which frame and for how long */
@@ -2674,14 +3017,28 @@ public:
   GtkQtSpinner ()
   {
     timer.setInterval (80);
-    QObject::connect (&timer, &QTimer::timeout, this, [this] { step = (step + 1) % 12; update (); });
+    QObject::connect (&timer, &QTimer::timeout, this, [this] { step = (step + 1) % 12; update (dots_rect ()); });
+  }
+  /* it turns only while spinning and on screen, as GTK's */
+  void sync_timer ()
+  {
+    if (spinning && isVisible ()) { if (!timer.isActive ()) timer.start (); }
+    else timer.stop ();
   }
   void set_spinning (bool on)
   {
     spinning = on;
-    if (on) timer.start (); else timer.stop ();
+    sync_timer ();
     update ();
   }
+  /* only the dots repaint, not the whole allocation */
+  QRect dots_rect () const
+  {
+    int d = qMin (width (), height ());
+    return QRect ((width () - d) / 2, (height () - d) / 2, d, d);
+  }
+  void showEvent (QShowEvent *e) override { QWidget::showEvent (e); sync_timer (); }
+  void hideEvent (QHideEvent *e) override { QWidget::hideEvent (e); sync_timer (); }
   QSize sizeHint () const override { return QSize (16, 16); }
   QSize minimumSizeHint () const override { return QSize (16, 16); }
 protected:
@@ -3098,6 +3455,13 @@ static void accel_label_show (GtkAccelLabel *l)
 }
 static void gtk_accel_label_class_init (GtkAccelLabelClass *klass)
 {
+  /* the words GTK shows accelerators with (programs read them) */
+  klass->signal_quote1 = g_strdup ("<:");
+  klass->signal_quote2 = g_strdup (":>");
+  klass->mod_name_shift = g_strdup ("Shift");
+  klass->mod_name_control = g_strdup ("Ctrl");
+  klass->mod_name_alt = g_strdup ("Alt");
+  klass->mod_separator = g_strdup ("+");
   gtkqt_prop (klass, g_param_spec_object ("accel-widget", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
               [] (GObject *o, const GValue *v) { gtk_accel_label_set_accel_widget (GTK_ACCEL_LABEL (o), (GtkWidget *) g_value_get_object (v)); },
               [] (GObject *o, GValue *v) { g_value_set_object (v, GTK_ACCEL_LABEL (o)->accel_widget); });

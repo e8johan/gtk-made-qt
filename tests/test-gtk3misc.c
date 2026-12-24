@@ -55,6 +55,8 @@ static void send_key (GtkWidget *w, guint keyval, const char *text)
   gdk_event_free (e);
 }
 
+static void on_response (GtkDialog *d, int r, gpointer data) { (void) d; *(int *) data = r; }
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
@@ -201,6 +203,48 @@ int main (int argc, char **argv)
   gtk_widget_get_size_request (msg, &lw, &lh);
   CHECK (lh > 0 && a.height >= lh);   /* all lines fit */
   gtk_widget_destroy (md);
+
+  /* ---------- a dialog that keeps itself on delete (GimpDialog) still
+   * answers Escape's "close" with a DELETE_EVENT response ---------- */
+  GtkWidget *kd = gtk_dialog_new_with_buttons ("keep", GTK_WINDOW (win), 0, "_Cancel", GTK_RESPONSE_CANCEL, NULL);
+  int last_response = 0;
+  g_signal_connect (kd, "response", G_CALLBACK (on_response), &last_response);
+  g_signal_connect (kd, "delete-event", G_CALLBACK (gtk_true), NULL);
+  GtkWidget *kd_alive = kd;
+  g_object_add_weak_pointer (G_OBJECT (kd), (gpointer *) &kd_alive);
+  gtk_widget_show (kd);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  g_signal_emit_by_name (kd, "close");
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (last_response == GTK_RESPONSE_DELETE_EVENT);
+  CHECK (kd_alive != NULL);   /* the handler kept it */
+
+  /* ---------- GTK_POLICY_NEVER: as wide as the content ---------- */
+  GtkWidget *sw = gtk_scrolled_window_new (NULL, NULL);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  GtkWidget *wide = gtk_label_new ("A label that is much wider than the minimum of a scrolled window");
+  gtk_container_add (GTK_CONTAINER (sw), wide);
+  gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (kd))), sw, TRUE, TRUE, 0);
+  gtk_widget_show_all (kd);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  GtkAllocation sa, la;
+  gtk_widget_get_allocation (sw, &sa);
+  gtk_widget_get_allocation (wide, &la);
+  CHECK (la.width > 200 && sa.width >= la.width);
+  /* ---------- a button holding only an image is as narrow as GTK's ---------- */
+  GtkWidget *ib = gtk_button_new ();
+  GtkWidget *ii = gtk_image_new_from_icon_name ("go-previous", GTK_ICON_SIZE_MENU);
+  gtk_image_set_pixel_size (GTK_IMAGE (ii), 12);
+  gtk_container_add (GTK_CONTAINER (ib), ii);
+  gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (kd))), ib, FALSE, FALSE, 0);
+  gtk_widget_show_all (kd);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  GtkRequisition ibr;
+  gtk_widget_get_preferred_size (ib, NULL, &ibr);
+  CHECK (ibr.width > 0 && ibr.width <= 36);   /* GTK: 16px minimum, 8px padding a side, border */
+
+  gtk_widget_destroy (kd);
+  CHECK (kd_alive == NULL);
 
   CHECK (queries == 0);   /* only when a tooltip is due */
   gtk_widget_destroy (win);

@@ -49,6 +49,7 @@ public:
   cairo_surface_t *surface = nullptr;
   bool blit_only = false, flush_pending = false, painting = false;
 
+  GtkQtDrawingWidget () { setProperty ("_gtkqt_draws", true); }   /* emits "draw" itself */
   ~GtkQtDrawingWidget () override { if (surface) cairo_surface_destroy (surface); }
 
   /* does the program draw on this widget? (otherwise a window with children
@@ -272,16 +273,30 @@ void gtk_drawing_area_set_content_height (GtkDrawingArea *self, int height)
 /* ======================================================================
  * GTK 4 event controllers
  * ====================================================================== */
-enum CtrlKind { K_CLICK, K_DRAG, K_KEY, K_MOTION, K_SCROLL, K_FOCUS };
+enum CtrlKind { K_CLICK, K_DRAG, K_KEY, K_MOTION, K_SCROLL, K_FOCUS, K_ZOOM, K_ROTATE, K_LONG_PRESS, K_PAD };
 struct CtrlData { GtkWidget *widget = nullptr; CtrlKind kind; guint button = 1; guint current_button = 0;
-                  bool dragging = false; QPointF start, offset; int scroll_flags = 0; };
+                  bool dragging = false; QPointF start, offset; int scroll_flags = 0;
+                  int phase = 2;                 /* GtkPropagationPhase: BUBBLE */
+                  bool gtk3_owned = false;       /* GTK 3: the program holds the reference */
+                  double scale = 1, angle = 0;   /* zoom / rotate since the gesture began */
+                  bool active = false;
+                  QTimer *long_press = nullptr;
+                  GdkEvent *last_event = nullptr;
+                  ~CtrlData () { delete long_press; if (last_event) gdk_event_free (last_event); } };
 
 static CtrlData *ctrl (gpointer c) { return static_cast<CtrlData *> (((GtkEventController *) c)->priv); }
 
 G_DEFINE_TYPE (GtkEventController, gtk_event_controller, G_TYPE_OBJECT)
 static void gtk_event_controller_init (GtkEventController *c) { c->priv = new CtrlData; }
+static void gtk3_widget_gone (gpointer cp, GObject *) { ctrl (cp)->widget = nullptr; }
 static void ctrl_finalize (GObject *o)
 {
+  CtrlData *d = ctrl (o);
+  if (d->gtk3_owned && d->widget) {
+    /* the program dropped its gesture: the widget forgets it */
+    g_object_weak_unref (G_OBJECT (d->widget), gtk3_widget_gone, o);
+    if (d->widget->priv) d->widget->priv->controllers = g_list_remove (d->widget->priv->controllers, o);
+  }
   delete ctrl (o);
   G_OBJECT_CLASS (gtk_event_controller_parent_class)->finalize (o);
 }
@@ -348,11 +363,65 @@ static GType focus_type ()
   return t;
 }
 
+static GType zoom_type ()
+{
+  static GType t = ctrl_subtype ("GtkGestureZoom", [] (gpointer klass, gpointer) {
+    SIG ("scale-changed", G_TYPE_NONE, 1, G_TYPE_DOUBLE);
+    SIG ("begin", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("update", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("end", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("cancel", G_TYPE_NONE, 1, G_TYPE_POINTER);
+  });
+  return t;
+}
+static GType rotate_type ()
+{
+  static GType t = ctrl_subtype ("GtkGestureRotate", [] (gpointer klass, gpointer) {
+    SIG ("angle-changed", G_TYPE_NONE, 2, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
+    SIG ("begin", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("update", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("end", G_TYPE_NONE, 1, G_TYPE_POINTER);
+    SIG ("cancel", G_TYPE_NONE, 1, G_TYPE_POINTER);
+  });
+  return t;
+}
+static GType long_press_type ()
+{
+  static GType t = ctrl_subtype ("GtkGestureLongPress", [] (gpointer klass, gpointer) {
+    SIG ("pressed", G_TYPE_NONE, 2, G_TYPE_DOUBLE, G_TYPE_DOUBLE);
+    SIG ("cancelled", G_TYPE_NONE, 0);
+    gtkqt_prop (klass, g_param_spec_double ("delay-factor", nullptr, nullptr, 0.5, 2.0, 1.0, G_PARAM_READWRITE),
+                [] (GObject *o, const GValue *v) {
+                  double f = g_value_get_double (v);
+                  g_object_set_data_full (o, "gtkqt-delay", g_memdup2 (&f, sizeof f), g_free);
+                },
+                [] (GObject *o, GValue *v) { auto *f = (double *) g_object_get_data (o, "gtkqt-delay"); g_value_set_double (v, f ? *f : 1.0); });
+  });
+  return t;
+}
+static GType pad_type ()
+{
+  static GType t = ctrl_subtype ("GtkPadController", [] (gpointer, gpointer) {});
+  return t;
+}
+
 static GtkEventController *ctrl_new (GType t, CtrlKind kind)
 {
   auto *c = (GtkEventController *) g_object_new (t, nullptr);
   ctrl (c)->kind = kind;
   return c;
+}
+
+void gtkqt_controllers_release (GtkWidget *widget)
+{
+  GList *l = widget->priv->controllers;
+  widget->priv->controllers = nullptr;
+  for (GList *i = l; i; i = i->next) {
+    CtrlData *d = ctrl (i->data);
+    d->widget = nullptr;
+    if (!d->gtk3_owned) g_object_unref (i->data);   /* GTK 3 gestures are the program's */
+  }
+  g_list_free (l);
 }
 
 void gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *e, bool *consumed)
@@ -361,6 +430,91 @@ void gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *e, bool *consumed)
   for (GList *l = copy; l && !widget->priv->destroyed; l = l->next) {
     auto *c = (GtkEventController *) l->data;
     CtrlData *d = ctrl (c);
+    if (d->phase == 0) continue;   /* GTK_PHASE_NONE: fed by the program only */
+    if (gtkqt_current_event) {
+      if (d->last_event) gdk_event_free (d->last_event);
+      d->last_event = gdk_event_copy (gtkqt_current_event);
+    }
+    if (d->kind == K_ZOOM || d->kind == K_ROTATE) {
+      if (e->type () != QEvent::NativeGesture) continue;
+      auto *ne = static_cast<QNativeGestureEvent *> (e);
+      switch (ne->gestureType ()) {
+      case Qt::BeginNativeGesture:
+        d->active = true; d->scale = 1; d->angle = 0;
+        g_signal_emit_by_name (c, "begin", nullptr);
+        break;
+      case Qt::ZoomNativeGesture:
+        if (d->kind == K_ZOOM) {
+          if (!d->active) { d->active = true; d->scale = 1; g_signal_emit_by_name (c, "begin", nullptr); }
+          d->scale *= 1.0 + ne->value ();
+          g_signal_emit_by_name (c, "update", nullptr);
+          g_signal_emit_by_name (c, "scale-changed", d->scale);
+          *consumed = true;
+        }
+        break;
+      case Qt::RotateNativeGesture:
+        if (d->kind == K_ROTATE) {
+          if (!d->active) { d->active = true; d->angle = 0; g_signal_emit_by_name (c, "begin", nullptr); }
+          double delta = -ne->value () * G_PI / 180.0;   /* Qt: degrees, clockwise positive */
+          d->angle += delta;
+          g_signal_emit_by_name (c, "update", nullptr);
+          g_signal_emit_by_name (c, "angle-changed", d->angle, delta);
+          *consumed = true;
+        }
+        break;
+      case Qt::EndNativeGesture:
+        if (d->active) { d->active = false; g_signal_emit_by_name (c, "end", nullptr); }
+        break;
+      default: break;
+      }
+      continue;
+    }
+    if (d->kind == K_LONG_PRESS) {
+      QWidget *qw = gtkqt_qw (widget);
+      if (e->type () == QEvent::MouseButtonPress) {
+        auto *me = static_cast<QMouseEvent *> (e);
+        guint b = me->button () == Qt::RightButton ? 3 : me->button () == Qt::MiddleButton ? 2 : 1;
+        if (d->button && d->button != b) continue;
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+        d->start = me->position ();
+#else
+        d->start = me->localPos ();
+#endif
+        d->current_button = b;
+        if (!d->long_press) {
+          d->long_press = new QTimer;
+          d->long_press->setSingleShot (true);
+          QObject::connect (d->long_press, &QTimer::timeout, [c] {
+            CtrlData *cd = ctrl (c);
+            cd->active = true;
+            g_signal_emit_by_name (c, "pressed", cd->start.x (), cd->start.y ());
+          });
+        }
+        double factor = 1.0;
+        g_object_get (c, "delay-factor", &factor, nullptr);
+        d->active = false;
+        d->long_press->start ((int) (500 * factor));
+      } else if (e->type () == QEvent::MouseMove && d->long_press && d->long_press->isActive ()) {
+        auto *me = static_cast<QMouseEvent *> (e);
+#if QT_VERSION >= QT_VERSION_CHECK (6, 0, 0)
+        QPointF p = me->position ();
+#else
+        QPointF p = me->localPos ();
+#endif
+        if ((p - d->start).manhattanLength () > QApplication::startDragDistance ()) {
+          d->long_press->stop ();
+          g_signal_emit_by_name (c, "cancelled");
+        }
+      } else if (e->type () == QEvent::MouseButtonRelease && d->long_press && d->long_press->isActive ()) {
+        d->long_press->stop ();
+        g_signal_emit_by_name (c, "cancelled");
+      } else if (e->type () == QEvent::MouseButtonRelease && d->active) {
+        d->active = false;
+        *consumed = true;   /* the press became a long press: no click */
+      }
+      (void) qw;
+      continue;
+    }
     switch (e->type ()) {
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonDblClick:
@@ -473,6 +627,88 @@ gboolean gtk_gesture_drag_get_offset (GtkGestureDrag *gesture, double *x, double
   return d->dragging;
 }
 
+/* ---- GTK 3: gestures made for a widget; the program keeps the reference ---- */
+static void gtk3_attach (GtkEventController *c, GtkWidget *widget)
+{
+  CtrlData *d = ctrl (c);
+  d->gtk3_owned = true;
+  d->widget = widget;
+  if (!widget) return;
+  widget->priv->controllers = g_list_append (widget->priv->controllers, c);
+  g_object_weak_ref (G_OBJECT (widget), gtk3_widget_gone, c);
+  if (QWidget *qw = gtkqt_qw (widget)) {
+    if (d->kind == K_MOTION || d->kind == K_DRAG) qw->setMouseTracking (true);
+    if (d->kind == K_ZOOM || d->kind == K_ROTATE) qw->grabGesture (Qt::PinchGesture);
+  }
+}
+
+GtkGesture *gtkqt_gesture3_drag_new (GtkWidget *w) { GtkEventController *c = ctrl_new (drag_type (), K_DRAG); gtk3_attach (c, w); return c; }
+GtkGesture *gtkqt_gesture3_multi_press_new (GtkWidget *w) { GtkEventController *c = ctrl_new (click_type (), K_CLICK); gtk3_attach (c, w); return c; }
+GtkGesture *gtk_gesture_zoom_new (GtkWidget *w) { GtkEventController *c = ctrl_new (zoom_type (), K_ZOOM); gtk3_attach (c, w); return c; }
+GtkGesture *gtk_gesture_rotate_new (GtkWidget *w) { GtkEventController *c = ctrl_new (rotate_type (), K_ROTATE); gtk3_attach (c, w); return c; }
+GtkGesture *gtk_gesture_long_press_new (GtkWidget *w) { GtkEventController *c = ctrl_new (long_press_type (), K_LONG_PRESS); gtk3_attach (c, w); return c; }
+
+/* the pad's buttons, rings and strips; Qt reports none, so the actions
+ * stay unbound (GIMP only fills them in) */
+GtkPadController *gtk_pad_controller_new (GtkWindow *window, GActionGroup *group, GdkDevice *pad)
+{
+  GtkEventController *c = ctrl_new (pad_type (), K_PAD);
+  g_object_set_data_full (G_OBJECT (c), "gtkqt-action-group", group ? g_object_ref (group) : nullptr, group ? g_object_unref : nullptr);
+  g_object_set_data (G_OBJECT (c), "gtkqt-pad", pad);
+  gtk3_attach (c, GTK_WIDGET (window));
+  return c;
+}
+void gtk_pad_controller_set_action (GtkPadController *controller, GtkPadActionType type, gint index, gint mode,
+                                    const gchar *label, const gchar *action_name)
+{
+  auto *list = (GPtrArray *) g_object_get_data (G_OBJECT (controller), "gtkqt-pad-actions");
+  if (!list) {
+    list = g_ptr_array_new_with_free_func (g_free);
+    g_object_set_data_full (G_OBJECT (controller), "gtkqt-pad-actions", list, (GDestroyNotify) g_ptr_array_unref);
+  }
+  g_ptr_array_add (list, g_strdup_printf ("%d:%d:%d:%s:%s", (int) type, index, mode, label ? label : "", action_name ? action_name : ""));
+}
+void gtk_pad_controller_set_action_entries (GtkPadController *controller, const GtkPadActionEntry *entries, gint n_entries)
+{
+  for (gint i = 0; i < n_entries; i++)
+    gtk_pad_controller_set_action (controller, entries[i].type, entries[i].index, entries[i].mode, entries[i].label, entries[i].action_name);
+}
+
+gdouble gtk_gesture_zoom_get_scale_delta (GtkGestureZoom *gesture) { return ctrl (gesture)->active ? ctrl (gesture)->scale : 1.0; }
+gdouble gtk_gesture_rotate_get_angle_delta (GtkGestureRotate *gesture) { return ctrl (gesture)->active ? ctrl (gesture)->angle : 0.0; }
+
+void gtk_event_controller_set_propagation_phase (GtkEventController *controller, GtkPropagationPhase phase) { ctrl (controller)->phase = phase; }
+GtkPropagationPhase gtk_event_controller_get_propagation_phase (GtkEventController *controller) { return (GtkPropagationPhase) ctrl (controller)->phase; }
+void gtk_event_controller_reset (GtkEventController *controller)
+{
+  CtrlData *d = ctrl (controller);
+  d->dragging = d->active = false;
+  if (d->long_press) d->long_press->stop ();
+}
+const GdkEvent *gtk_gesture_get_last_event (GtkGesture *gesture, GdkEventSequence *) { return ctrl (gesture)->last_event; }
+gboolean gtk_gesture_is_active (GtkGesture *gesture) { CtrlData *d = ctrl (gesture); return d->dragging || d->active; }
+gboolean gtk_gesture_is_recognized (GtkGesture *gesture) { return gtk_gesture_is_active (gesture); }
+GdkEventSequence *gtk_gesture_get_last_updated_sequence (GtkGesture *) { return nullptr; }
+gboolean gtk_gesture_set_state (GtkGesture *gesture, GtkEventSequenceState state)
+{
+  if (state == GTK_EVENT_SEQUENCE_DENIED) gtk_event_controller_reset (gesture);
+  return TRUE;
+}
+GdkDevice *gtk_gesture_get_device (GtkGesture *gesture)
+{
+  const GdkEvent *e = ctrl (gesture)->last_event;
+  return e ? gdk_event_get_device (e) : nullptr;
+}
+gboolean gtk_gesture_get_point (GtkGesture *gesture, GdkEventSequence *, gdouble *x, gdouble *y)
+{
+  CtrlData *d = ctrl (gesture);
+  QPointF p = d->start + d->offset;
+  if (x) *x = p.x ();
+  if (y) *y = p.y ();
+  return d->dragging || d->active;
+}
+GtkWidget *gtk_event_controller_get_widget3 (GtkEventController *controller) { return ctrl (controller)->widget; }
+
 void gtk_widget_add_controller (GtkWidget *widget, GtkEventController *controller)
 {
   CtrlData *d = ctrl (controller);
@@ -510,6 +746,33 @@ GType gdk_rectangle_get_type (void)
   static GType t = g_boxed_type_register_static ("GdkRectangle",
     [] (gpointer p) -> gpointer { return g_memdup2 (p, sizeof (GdkRectangle)); }, g_free);
   return t;
+}
+
+/* as GDK: an empty intersection gives dest 0 x 0 (and FALSE) */
+gboolean gdk_rectangle_intersect (const GdkRectangle *src1, const GdkRectangle *src2, GdkRectangle *dest)
+{
+  int x = MAX (src1->x, src2->x), y = MAX (src1->y, src2->y);
+  int x2 = MIN (src1->x + src1->width, src2->x + src2->width);
+  int y2 = MIN (src1->y + src1->height, src2->y + src2->height);
+  if (x2 > x && y2 > y) {
+    if (dest) { dest->x = x; dest->y = y; dest->width = x2 - x; dest->height = y2 - y; }
+    return TRUE;
+  }
+  if (dest) dest->width = dest->height = 0;
+  return FALSE;
+}
+
+void gdk_rectangle_union (const GdkRectangle *src1, const GdkRectangle *src2, GdkRectangle *dest)
+{
+  int x = MIN (src1->x, src2->x), y = MIN (src1->y, src2->y);
+  dest->width = MAX (src1->x + src1->width, src2->x + src2->width) - x;
+  dest->height = MAX (src1->y + src1->height, src2->y + src2->height) - y;
+  dest->x = x; dest->y = y;
+}
+
+gboolean gdk_rectangle_equal (const GdkRectangle *a, const GdkRectangle *b)
+{
+  return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height;
 }
 
 GType gdk_rgba_get_type (void)
@@ -681,8 +944,23 @@ guint gdk_keyval_from_name (const gchar *keyval_name)
   return GDK_KEY_VoidSymbol;
 }
 
-guint gdk_keyval_to_lower (guint keyval) { return keyval < 0x100 ? (guint) g_unichar_tolower (keyval) : keyval; }
-guint gdk_keyval_to_upper (guint keyval) { return keyval < 0x100 ? (guint) g_unichar_toupper (keyval) : keyval; }
+/* case through the characters the key values stand for */
+void gdk_keyval_convert_case (guint symbol, guint *lower, guint *upper)
+{
+  guint lo = symbol, up = symbol;
+  if (gunichar c = gdk_keyval_to_unicode (symbol)) {
+    guint l = gdk_unicode_to_keyval (g_unichar_tolower (c)), u = gdk_unicode_to_keyval (g_unichar_toupper (c));
+    /* keep only conversions that have key values of their own */
+    if (!(l & 0x01000000) || (symbol & 0x01000000)) lo = l;
+    if (!(u & 0x01000000) || (symbol & 0x01000000)) up = u;
+  }
+  if (lower) *lower = lo;
+  if (upper) *upper = up;
+}
+guint gdk_keyval_to_lower (guint keyval) { guint l; gdk_keyval_convert_case (keyval, &l, nullptr); return l; }
+guint gdk_keyval_to_upper (guint keyval) { guint u; gdk_keyval_convert_case (keyval, nullptr, &u); return u; }
+gboolean gdk_keyval_is_upper (guint keyval) { return gdk_keyval_to_upper (keyval) == keyval && gdk_keyval_to_lower (keyval) != keyval; }
+gboolean gdk_keyval_is_lower (guint keyval) { return gdk_keyval_to_lower (keyval) == keyval && gdk_keyval_to_upper (keyval) != keyval; }
 
 static bool parse_color (const gchar *spec, QColor *out)
 {
@@ -889,8 +1167,63 @@ void gtkqt_threads_leave (void) {}
 extern "C" {
 
 /* ---------- display / screen / threads ---------- */
-GdkDisplay *gdk_display_get_default (void) { gtkqt_ensure_app (); return (GdkDisplay *) qApp; }
-GdkScreen *gdk_screen_get_default (void) { gtkqt_ensure_app (); return (GdkScreen *) QGuiApplication::primaryScreen (); }
+/* GdkDisplay and GdkScreen: one GObject each for the application, with
+ * GDK's signals (programs connect to monitor and seat changes) */
+struct _GdkDisplay { GObject parent_instance; };
+struct _GdkScreen { GObject parent_instance; };
+typedef struct { GObjectClass parent_class; } GdkDisplayClass;
+typedef struct { GObjectClass parent_class; } GdkScreenClass;
+G_DEFINE_TYPE (GdkDisplay, gdk_display, G_TYPE_OBJECT)
+G_DEFINE_TYPE (GdkScreen, gdk_screen, G_TYPE_OBJECT)
+static void gdk_display_init (GdkDisplay *) {}
+static void gdk_screen_init (GdkScreen *) {}
+static void gdk_display_class_init (GdkDisplayClass *klass)
+{
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("opened", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("closed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
+  g_signal_new ("seat-added", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("seat-removed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("monitor-added", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("monitor-removed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_OBJECT);
+  g_signal_new ("setting-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_STRING);
+}
+static void gdk_screen_class_init (GdkScreenClass *klass)
+{
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("size-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("composited-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("monitors-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+}
+static GdkMonitor *monitor_for (QScreen *s);
+static GdkDisplay *the_display;
+static GdkScreen *the_screen;
+static void watch_screen (QScreen *s)
+{
+  auto changed = [] { if (the_screen) { g_signal_emit_by_name (the_screen, "size-changed"); g_signal_emit_by_name (the_screen, "monitors-changed"); } };
+  QObject::connect (s, &QScreen::geometryChanged, qApp, changed);
+}
+static void display_setup ()
+{
+  if (the_display) return;
+  gtkqt_ensure_app ();
+  the_display = (GdkDisplay *) g_object_new (gdk_display_get_type (), nullptr);
+  the_screen = (GdkScreen *) g_object_new (gdk_screen_get_type (), nullptr);
+  for (QScreen *s : QGuiApplication::screens ()) watch_screen (s);
+  QObject::connect (qApp, &QGuiApplication::screenAdded, qApp, [] (QScreen *s) {
+    watch_screen (s);
+    g_signal_emit_by_name (the_display, "monitor-added", monitor_for (s));
+    g_signal_emit_by_name (the_screen, "monitors-changed");
+    g_signal_emit_by_name (the_screen, "size-changed");
+  });
+  QObject::connect (qApp, &QGuiApplication::screenRemoved, qApp, [] (QScreen *s) {
+    g_signal_emit_by_name (the_display, "monitor-removed", monitor_for (s));
+    g_signal_emit_by_name (the_screen, "monitors-changed");
+    g_signal_emit_by_name (the_screen, "size-changed");
+  });
+}
+GdkDisplay *gdk_display_get_default (void) { display_setup (); return the_display; }
+GdkScreen *gdk_screen_get_default (void) { display_setup (); return the_screen; }
 
 gint gdk_screen_get_width (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->virtualGeometry ().width () : 0; }
 gint gdk_screen_get_height (GdkScreen *) { QScreen *s = QGuiApplication::primaryScreen (); return s ? s->virtualGeometry ().height () : 0; }

@@ -184,8 +184,10 @@ static void gtk_action_class_init (GtkActionClass *klass)
                   gtk_tool_item_set_is_important (GTK_TOOL_ITEM (l->data), g_value_get_boolean (v));
               },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, GPOINTER_TO_INT (g_object_get_data (o, "gtkqt-important"))); });
-  for (const char *name : { "hide-if-empty", "visible-horizontal", "visible-vertical", "visible-overflown", "always-show-image",
-                            "draw-as-radio" })
+  gtkqt_prop (klass, g_param_spec_boolean ("always-show-image", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_action_set_always_show_image (GTK_ACTION (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_action_get_always_show_image (GTK_ACTION (o))); });
+  for (const char *name : { "hide-if-empty", "visible-horizontal", "visible-vertical", "visible-overflown", "draw-as-radio" })
     gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, TRUE, RW), [] (GObject *, const GValue *) {}, nullptr);
 }
 
@@ -248,6 +250,18 @@ void gtk_action_set_visible (GtkAction *action, gboolean visible)
   for (const QPointer<QAction> &p : act (action)->proxies) if (p) p->setVisible (visible);
   for (GSList *l = (GSList *) g_object_get_data (G_OBJECT (action), "gtkqt-widget-proxies"); l; l = l->next)
     gtk_widget_set_visible (GTK_WIDGET (l->data), visible);
+}
+
+/* menu proxies show the action's icon even where menus hide icons */
+void gtk_action_set_always_show_image (GtkAction *action, gboolean always_show)
+{
+  g_object_set_data (G_OBJECT (action), "gtkqt-always-show-image", GINT_TO_POINTER (always_show));
+  for (const QPointer<QAction> &p : act (action)->proxies)
+    if (p && always_show) p->setIconVisibleInMenu (true);
+}
+gboolean gtk_action_get_always_show_image (GtkAction *action)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (action), "gtkqt-always-show-image"));
 }
 
 gboolean gtk_toggle_action_get_active (GtkToggleAction *action) { return act (action)->active; }

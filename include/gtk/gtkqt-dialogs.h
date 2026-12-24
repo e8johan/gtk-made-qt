@@ -39,6 +39,9 @@ void       gtk_dialog_response (GtkDialog *dialog, gint response_id);
 gint       gtk_dialog_run (GtkDialog *dialog);
 GtkWidget *gtk_dialog_get_content_area (GtkDialog *dialog);
 GtkWidget *gtk_dialog_get_action_area (GtkDialog *dialog);
+void       gtk_dialog_set_alternative_button_order (GtkDialog *dialog, gint first_response_id, ...);
+void       gtk_dialog_set_alternative_button_order_from_array (GtkDialog *dialog, gint n_params, gint *new_order);
+GtkWidget *gtk_dialog_get_header_bar (GtkDialog *dialog);
 void       gtk_dialog_set_has_separator (GtkDialog *dialog, gboolean setting);
 
 GMountOperation *gtk_mount_operation_new (GtkWindow *parent);
@@ -171,6 +174,20 @@ void       gtk_file_chooser_set_create_folders (GtkFileChooser *chooser, gboolea
 gboolean   gtk_file_chooser_get_create_folders (GtkFileChooser *chooser);
 gchar     *gtk_file_chooser_get_preview_filename (GtkFileChooser *chooser);
 gchar     *gtk_file_chooser_get_preview_uri (GtkFileChooser *chooser);
+void       gtk_file_chooser_set_preview_widget (GtkFileChooser *chooser, GtkWidget *preview_widget);
+GtkWidget *gtk_file_chooser_get_preview_widget (GtkFileChooser *chooser);
+void       gtk_file_chooser_set_preview_widget_active (GtkFileChooser *chooser, gboolean active);
+gboolean   gtk_file_chooser_get_preview_widget_active (GtkFileChooser *chooser);
+void       gtk_file_chooser_set_use_preview_label (GtkFileChooser *chooser, gboolean use_label);
+gboolean   gtk_file_chooser_get_use_preview_label (GtkFileChooser *chooser);
+GFile     *gtk_file_chooser_get_preview_file (GtkFileChooser *chooser);
+void       gtk_file_chooser_add_choice (GtkFileChooser *chooser, const char *id, const char *label, const char **options, const char **option_labels);
+void       gtk_file_chooser_remove_choice (GtkFileChooser *chooser, const char *id);
+void       gtk_file_chooser_set_choice (GtkFileChooser *chooser, const char *id, const char *option);
+const char *gtk_file_chooser_get_choice (GtkFileChooser *chooser, const char *id);
+gboolean   gtk_file_chooser_add_shortcut_folder_uri (GtkFileChooser *chooser, const char *uri, GError **error);
+GFile     *gtk_file_chooser_get_current_folder_file (GtkFileChooser *chooser);
+void       gtk_file_chooser_unselect_file (GtkFileChooser *chooser, GFile *file);
 
 /* GtkNativeDialog / GtkFileChooserNative (GTK 3.20+, 4) */
 typedef struct _GtkNativeDialog { GObject parent_instance; gpointer priv; } GtkNativeDialog;

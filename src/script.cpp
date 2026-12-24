@@ -50,6 +50,8 @@ static QWidget *find_widget (const QString &specIn)
   }
   auto matches = [&spec] (QWidget *w, QWidget *top) {
     if (w->objectName () == spec) return true;
+    /* a widget by its GTK type ("GimpCanvas"): the one whose own Qt widget this is */
+    if (GtkWidget *g = gtkqt_from_qobject (w)) if (gtkqt_qw (g) == w && spec == G_OBJECT_TYPE_NAME (g)) return true;
     if (spec == "textview") return qobject_cast<QTextEdit *> (w) != nullptr;
     if (spec == "entry") return qobject_cast<QLineEdit *> (w) != nullptr;
     if (spec == "treeview") return qobject_cast<QAbstractItemView *> (w) != nullptr;
@@ -302,8 +304,13 @@ static void run_steps (QStringList steps)
           QString text;
           if (auto *b = qobject_cast<QAbstractButton *> (w)) text = b->text ();
           else if (auto *l = qobject_cast<QLabel *> (w)) text = l->text ();
-          printf ("%*s%s %s%s%s %dx%d+%d+%d%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
-                  text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (),
+          QString hints;   /* GTKQT_DUMP_HINTS=1: minimum and preferred sizes too */
+          if (qEnvironmentVariableIsSet ("GTKQT_DUMP_HINTS")) {
+            QSize mn = w->minimumSizeHint ().expandedTo (w->minimumSize ()), h = w->sizeHint ();
+            hints = QStringLiteral (" min %1x%2 hint %3x%4").arg (mn.width ()).arg (mn.height ()).arg (h.width ()).arg (h.height ());
+          }
+          printf ("%*s%s %s%s%s %dx%d+%d+%d%s%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
+                  text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (), qPrintable (hints),
                   QApplication::focusWidget () == w ? " [focus]" : "");
           for (QObject *c : w->children ()) if (auto *cw = qobject_cast<QWidget *> (c); cw && !cw->isWindow ()) dump (cw, depth + 1);
         };
