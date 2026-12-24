@@ -685,6 +685,8 @@ typedef struct { gint x1, y1, x2, y2; } GdkSegment;
 #define GDK_IS_DRAWABLE(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_DRAWABLE))
 #define GDK_IS_WINDOW(o)  GDK_IS_DRAWABLE (o)
 GType gdk_drawable_get_type (void) G_GNUC_CONST;
+GType gdk_window_get_type (void) G_GNUC_CONST;   /* subtypes of GdkDrawable, by GDK's names */
+GType gdk_pixmap_get_type (void) G_GNUC_CONST;
 #define GDK_TYPE_GC       (gdk_gc_get_type ())
 #define GDK_GC(o)         ((GdkGC *) (o))
 #define GDK_IS_GC(o)      (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_GC))

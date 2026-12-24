@@ -48,9 +48,32 @@ static void gdk_drawable_class_init (GdkDrawableClass *klass)
                 G_TYPE_POINTER, G_TYPE_POINTER, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
 }
 
+/* Windows and pixmaps are GdkDrawables underneath (GDK_TYPE_WINDOW and
+ * GDK_TYPE_PIXMAP check for that), but each has a GType of its own with
+ * GDK's name, which language bindings map to Gdk.Window */
+static GType drawable_subtype (const char *name)
+{
+  GTypeQuery q;
+  g_type_query (gdk_drawable_get_type (), &q);
+  return g_type_register_static_simple (gdk_drawable_get_type (), g_intern_static_string (name),
+                                        q.class_size, nullptr, q.instance_size, nullptr, (GTypeFlags) 0);
+}
+extern "C" GType gdk_window_get_type (void)
+{
+  static gsize id = 0;
+  if (g_once_init_enter (&id)) g_once_init_leave (&id, drawable_subtype ("GdkWindow"));
+  return id;
+}
+extern "C" GType gdk_pixmap_get_type (void)
+{
+  static gsize id = 0;
+  if (g_once_init_enter (&id)) g_once_init_leave (&id, drawable_subtype ("GdkPixmap"));
+  return id;
+}
+
 GdkWindow *gtkqt_drawable_new (int kind, GtkWidget *widget)
 {
-  auto *d = (GdkWindow *) g_object_new (gdk_drawable_get_type (), nullptr);
+  auto *d = (GdkWindow *) g_object_new (kind == GTKQT_DRAWABLE_PIXMAP ? gdk_pixmap_get_type () : gdk_window_get_type (), nullptr);
   d->kind = kind;
   d->widget = widget;
   d->depth = 24;
@@ -1414,6 +1437,7 @@ GtkIconSet *gtk_icon_set_new_from_pixbuf (GdkPixbuf *pixbuf)
 }
 GtkIconSet *gtk_icon_set_ref (GtkIconSet *s) { if (s) s->ref++; return s; }
 void gtk_icon_set_unref (GtkIconSet *s) { if (s && --s->ref == 0) delete s; }
+G_DEFINE_BOXED_TYPE (GtkIconSet, gtk_icon_set, gtk_icon_set_ref, gtk_icon_set_unref)
 
 gboolean gtk_icon_size_lookup (GtkIconSize size, gint *width, gint *height)
 {
@@ -5382,7 +5406,7 @@ gboolean gtk_window_get_urgency_hint (GtkWindow *window) { return GPOINTER_TO_IN
 /* the widget's colours from its Qt palette */
 static QColor context_color (GtkStyleContext *context, GtkStateFlags state, bool background)
 {
-  QWidget *qw = context ? gtkqt_qw ((GtkWidget *) context) : nullptr;
+  QWidget *qw = context ? gtkqt_qw (gtkqt_ctx_widget (context)) : nullptr;
   QPalette pal = qw ? qw->palette () : QApplication::palette ();
   QPalette::ColorGroup g = (state & GTK_STATE_FLAG_INSENSITIVE) ? QPalette::Disabled
                            : (state & GTK_STATE_FLAG_BACKDROP) ? QPalette::Inactive : QPalette::Active;
@@ -5446,14 +5470,14 @@ void gtk_widget_unset_state_flags (GtkWidget *w, GtkStateFlags flags)
   if (gtk_widget_get_state_flags (w) != old) g_signal_emit_by_name (w, "state-flags-changed", old);
 }
 
-/* ---------- GtkStyleContext (the widget): saved states, properties ---------- */
+/* ---------- GtkStyleContext (its state is on the widget): saved states, properties ---------- */
 struct CtxFrame { QStringList classes; int state; };
 static QList<CtxFrame> *ctx_stack (GtkStyleContext *c, bool make)
 {
-  auto *l = static_cast<QList<CtxFrame> *> (g_object_get_data (G_OBJECT (c), "gtkqt-style-stack"));
+  auto *l = static_cast<QList<CtxFrame> *> (g_object_get_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-stack"));
   if (!l && make) {
     l = new QList<CtxFrame>;
-    g_object_set_data_full (G_OBJECT (c), "gtkqt-style-stack", l, [] (gpointer p) { delete static_cast<QList<CtxFrame> *> (p); });
+    g_object_set_data_full (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-stack", l, [] (gpointer p) { delete static_cast<QList<CtxFrame> *> (p); });
   }
   return l;
 }
@@ -5464,7 +5488,7 @@ bool gtkqt_style_context_saved (GtkStyleContext *c)
 }
 void gtk_style_context_save (GtkStyleContext *c)
 {
-  GtkWidget *w = (GtkWidget *) c;
+  GtkWidget *w = gtkqt_ctx_widget (c);
   ctx_stack (c, true)->append ({ w->priv->css_classes, (int) gtk_style_context_get_state (c) });
 }
 void gtk_style_context_restore (GtkStyleContext *c)
@@ -5472,49 +5496,49 @@ void gtk_style_context_restore (GtkStyleContext *c)
   QList<CtxFrame> *l = ctx_stack (c, false);
   if (!l || l->isEmpty ()) { g_warning ("gtk_style_context_restore: no saved state"); return; }
   CtxFrame f = l->takeLast ();
-  ((GtkWidget *) c)->priv->css_classes = f.classes;
-  if (l->isEmpty ()) g_object_set_data (G_OBJECT (c), "gtkqt-style-state", nullptr);
-  else g_object_set_data (G_OBJECT (c), "gtkqt-style-state", GINT_TO_POINTER (f.state | 0x40000000));
+  (gtkqt_ctx_widget (c))->priv->css_classes = f.classes;
+  if (l->isEmpty ()) g_object_set_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state", nullptr);
+  else g_object_set_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state", GINT_TO_POINTER (f.state | 0x40000000));
 }
 void gtk_style_context_set_state (GtkStyleContext *c, GtkStateFlags flags)
 {
-  g_object_set_data (G_OBJECT (c), "gtkqt-style-state", GINT_TO_POINTER ((int) flags | 0x40000000));
+  g_object_set_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state", GINT_TO_POINTER ((int) flags | 0x40000000));
 }
 GtkStateFlags gtk_style_context_get_state (GtkStyleContext *c)
 {
-  int v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (c), "gtkqt-style-state"));
+  int v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state"));
   if (v & 0x40000000) return (GtkStateFlags) (v & ~0x40000000);
-  return gtk_widget_get_state_flags ((GtkWidget *) c);
+  return gtk_widget_get_state_flags (gtkqt_ctx_widget (c));
 }
 void gtk_style_context_invalidate (GtkStyleContext *c)
 {
   if (gtkqt_style_context_saved (c)) return;
-  gtkqt_rc_style_widget ((GtkWidget *) c, true);
+  gtkqt_rc_style_widget (gtkqt_ctx_widget (c), true);
 }
-GtkWidget *gtk_style_context_get_widget (GtkStyleContext *c) { return (GtkWidget *) c; }
+GtkWidget *gtk_style_context_get_widget (GtkStyleContext *c) { return gtkqt_ctx_widget (c); }
 void gtk_style_context_set_scale (GtkStyleContext *, gint) {}
 gint gtk_style_context_get_scale (GtkStyleContext *c)
 {
-  QWidget *qw = gtkqt_qw ((GtkWidget *) c);
+  QWidget *qw = gtkqt_qw (gtkqt_ctx_widget (c));
   return qw ? qMax (1, qCeil (qw->devicePixelRatioF ())) : 1;
 }
 
 static QFont ctx_font (GtkStyleContext *c)
 {
-  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  QWidget *qw = c ? gtkqt_qw (gtkqt_ctx_widget (c)) : nullptr;
   return qw ? qw->font () : QApplication::font ();
 }
 const PangoFontDescription *gtk_style_context_get_font (GtkStyleContext *c, GtkStateFlags)
 {
   /* kept with the context, as GTK does */
   PangoFontDescription *d = gtkqt_pango_from_font (ctx_font (c));
-  g_object_set_data_full (G_OBJECT (c), "gtkqt-style-font", d, (GDestroyNotify) pango_font_description_free);
+  g_object_set_data_full (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-font", d, (GDestroyNotify) pango_font_description_free);
   return d;
 }
 static void border_of (GtkStyleContext *c, const char *what, GtkBorder *b)
 {
   *b = GtkBorder {};
-  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  QWidget *qw = c ? gtkqt_qw (gtkqt_ctx_widget (c)) : nullptr;
   if (!qw) return;
   if (!strcmp (what, "border-width")) {
     if (auto *f = qobject_cast<QFrame *> (qw)) { gint16 v = (gint16) f->frameWidth (); *b = GtkBorder { v, v, v, v }; }
@@ -5528,7 +5552,7 @@ void gtk_style_context_get_padding (GtkStyleContext *c, GtkStateFlags, GtkBorder
 void gtk_style_context_get_margin (GtkStyleContext *c, GtkStateFlags, GtkBorder *b) { border_of (c, "margin", b); }
 void gtk_style_context_get_border_color (GtkStyleContext *c, GtkStateFlags state, GdkRGBA *color)
 {
-  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  QWidget *qw = c ? gtkqt_qw (gtkqt_ctx_widget (c)) : nullptr;
   QColor q = (qw ? qw->palette () : QApplication::palette ()).color ((state & GTK_STATE_FLAG_INSENSITIVE) ? QPalette::Disabled : QPalette::Active, QPalette::Mid);
   if (color) *color = GdkRGBA { q.redF (), q.greenF (), q.blueF (), q.alphaF () };
 }

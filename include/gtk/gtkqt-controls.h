@@ -488,6 +488,23 @@ GtkEventController *gtk_event_controller_focus_new (void);
 GtkWidget *gtk_event_controller_get_widget (GtkEventController *controller);
 void       gtk_gesture_single_set_button (GtkGestureSingle *gesture, guint button);
 guint      gtk_gesture_single_get_current_button (GtkGestureSingle *gesture);
+GType      gtk_gesture_click_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_drag_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_key_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_motion_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_scroll_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_focus_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_zoom_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_rotate_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_long_press_get_type (void) G_GNUC_CONST;
+GType      gtk_pad_controller_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_GESTURE_DRAG             (gtk_gesture_drag_get_type ())
+#define GTK_TYPE_EVENT_CONTROLLER_KEY     (gtk_event_controller_key_get_type ())
+#define GTK_TYPE_EVENT_CONTROLLER_MOTION  (gtk_event_controller_motion_get_type ())
+#define GTK_TYPE_EVENT_CONTROLLER_SCROLL  (gtk_event_controller_scroll_get_type ())
+#define GTK_TYPE_GESTURE_ZOOM             (gtk_gesture_zoom_get_type ())
+#define GTK_TYPE_GESTURE_ROTATE           (gtk_gesture_rotate_get_type ())
+#define GTK_TYPE_GESTURE_LONG_PRESS       (gtk_gesture_long_press_get_type ())
 gboolean   gtk_gesture_drag_get_start_point (GtkGestureDrag *gesture, double *x, double *y);
 gboolean   gtk_gesture_drag_get_offset (GtkGestureDrag *gesture, double *x, double *y);
 /* GTK 3 gestures: made for a widget, owned by the program */

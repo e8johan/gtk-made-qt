@@ -702,6 +702,10 @@ GtkTreePath *gtk_tree_path_new_from_indicesv (gint *indices, gsize length);
 void gtk_list_store_set_column_types (GtkListStore *list_store, gint n_columns, GType *types);
 void gtk_tree_store_set_column_types (GtkTreeStore *tree_store, gint n_columns, GType *types);
 void gtk_list_store_set_valuesv (GtkListStore *list_store, GtkTreeIter *iter, gint *columns, GValue *values, gint n_values);
+void gtk_list_store_insert_with_valuesv (GtkListStore *list_store, GtkTreeIter *iter, gint position, gint *columns, GValue *values, gint n_values);
+void gtk_tree_store_insert_with_valuesv (GtkTreeStore *tree_store, GtkTreeIter *iter, GtkTreeIter *parent, gint position,
+                                         gint *columns, GValue *values, gint n_values);
+void gtk_tree_store_set_valuesv (GtkTreeStore *tree_store, GtkTreeIter *iter, gint *columns, GValue *values, gint n_values);
 void                 gtk_tree_row_reference_free (GtkTreeRowReference *reference);
 GtkTreePath         *gtk_tree_row_reference_get_path (GtkTreeRowReference *reference);
 GtkTreeModel        *gtk_tree_row_reference_get_model (GtkTreeRowReference *reference);

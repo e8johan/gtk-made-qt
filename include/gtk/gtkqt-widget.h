@@ -24,6 +24,10 @@ typedef struct _GtkApplication GtkApplication;
 typedef struct _GtkAccelGroup GtkAccelGroup;
 typedef struct _GtkStyle GtkStyle;
 typedef struct _GtkStyleContext GtkStyleContext;
+GType gtk_style_context_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_STYLE_CONTEXT    (gtk_style_context_get_type ())
+#define GTK_STYLE_CONTEXT(o)      (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_STYLE_CONTEXT, GtkStyleContext))
+#define GTK_IS_STYLE_CONTEXT(o)   (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_STYLE_CONTEXT))
 typedef struct _GtkCssProvider GtkCssProvider;
 typedef struct _GtkEventController GtkEventController;
 typedef struct _GtkTooltip GtkTooltip;

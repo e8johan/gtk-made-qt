@@ -354,6 +354,17 @@ gboolean        gtk_action_is_visible (GtkAction *action);
 GList          *gtk_ui_manager_get_action_groups (GtkUIManager *manager);
 guint           gtk_ui_manager_add_ui_from_resource (GtkUIManager *manager, const gchar *resource_path, GError **error);
 GList          *gtk_action_group_list_actions (GtkActionGroup *action_group);
+GType           gtk_radio_action_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_RADIO_ACTION (gtk_radio_action_get_type ())
+#define GTK_RADIO_ACTION(o)   ((GtkRadioAction *) (o))
+#define GTK_IS_TOGGLE_ACTION(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TOGGLE_ACTION))
+#define GTK_IS_RADIO_ACTION(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RADIO_ACTION))
+GtkToggleAction *gtk_toggle_action_new (const gchar *name, const gchar *label, const gchar *tooltip, const gchar *stock_id);
+void            gtk_toggle_action_toggled (GtkToggleAction *action);
+GtkRadioAction *gtk_radio_action_new (const gchar *name, const gchar *label, const gchar *tooltip, const gchar *stock_id, gint value);
+GSList         *gtk_radio_action_get_group (GtkRadioAction *action);
+void            gtk_radio_action_set_group (GtkRadioAction *action, GSList *group);
+void            gtk_radio_action_join_group (GtkRadioAction *action, GtkRadioAction *group_source);
 gint            gtk_radio_action_get_current_value (GtkRadioAction *action);
 void            gtk_radio_action_set_current_value (GtkRadioAction *action, gint current_value);
 void            gtk_ui_manager_insert_action_group (GtkUIManager *manager, GtkActionGroup *action_group, gint pos);

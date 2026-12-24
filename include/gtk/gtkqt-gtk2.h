@@ -124,6 +124,8 @@ void            gtk_icon_factory_remove_default (GtkIconFactory *factory);
 GtkIconSet     *gtk_icon_factory_lookup_default (const gchar *stock_id);
 GtkIconSet     *gtk_icon_set_new (void);
 GtkIconSet     *gtk_icon_set_new_from_pixbuf (GdkPixbuf *pixbuf);
+GType           gtk_icon_set_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_ICON_SET (gtk_icon_set_get_type ())
 GtkIconSet     *gtk_icon_set_ref (GtkIconSet *icon_set);
 void            gtk_icon_set_unref (GtkIconSet *icon_set);
 gboolean        gtk_icon_size_lookup (GtkIconSize size, gint *width, gint *height);
@@ -752,6 +754,107 @@ gboolean          gtk_recent_info_is_local (GtkRecentInfo *info);
 gboolean          gtk_recent_info_exists (GtkRecentInfo *info);
 gboolean          gtk_recent_info_match (GtkRecentInfo *info_a, GtkRecentInfo *info_b);
 GAppInfo         *gtk_recent_info_create_app_info (GtkRecentInfo *info, const gchar *app_name, GError **error);
+
+/* GtkRecentFilter and the GtkRecentChooser interface, with its widget,
+ * dialog and menu: lists of the recent manager's items */
+typedef struct _GtkRecentFilter GtkRecentFilter;
+typedef enum {
+  GTK_RECENT_FILTER_URI = 1 << 0, GTK_RECENT_FILTER_DISPLAY_NAME = 1 << 1, GTK_RECENT_FILTER_MIME_TYPE = 1 << 2,
+  GTK_RECENT_FILTER_APPLICATION = 1 << 3, GTK_RECENT_FILTER_GROUP = 1 << 4, GTK_RECENT_FILTER_AGE = 1 << 5
+} GtkRecentFilterFlags;
+typedef struct {
+  GtkRecentFilterFlags contains;
+  const gchar *uri;
+  const gchar *display_name;
+  const gchar *mime_type;
+  const gchar **applications;
+  const gchar **groups;
+  gint age;
+} GtkRecentFilterInfo;
+typedef gboolean (*GtkRecentFilterFunc) (const GtkRecentFilterInfo *filter_info, gpointer user_data);
+#define GTK_TYPE_RECENT_FILTER    (gtk_recent_filter_get_type ())
+#define GTK_RECENT_FILTER(o)      (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_FILTER, GtkRecentFilter))
+#define GTK_IS_RECENT_FILTER(o)   (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RECENT_FILTER))
+GType             gtk_recent_filter_get_type (void) G_GNUC_CONST;
+GtkRecentFilter  *gtk_recent_filter_new (void);
+void              gtk_recent_filter_set_name (GtkRecentFilter *filter, const gchar *name);
+const gchar      *gtk_recent_filter_get_name (GtkRecentFilter *filter);
+void              gtk_recent_filter_add_mime_type (GtkRecentFilter *filter, const gchar *mime_type);
+void              gtk_recent_filter_add_pattern (GtkRecentFilter *filter, const gchar *pattern);
+void              gtk_recent_filter_add_pixbuf_formats (GtkRecentFilter *filter);
+void              gtk_recent_filter_add_application (GtkRecentFilter *filter, const gchar *application);
+void              gtk_recent_filter_add_group (GtkRecentFilter *filter, const gchar *group);
+void              gtk_recent_filter_add_age (GtkRecentFilter *filter, gint days);
+void              gtk_recent_filter_add_custom (GtkRecentFilter *filter, GtkRecentFilterFlags needed, GtkRecentFilterFunc func,
+                                                gpointer data, GDestroyNotify data_destroy);
+GtkRecentFilterFlags gtk_recent_filter_get_needed (GtkRecentFilter *filter);
+gboolean          gtk_recent_filter_filter (GtkRecentFilter *filter, const GtkRecentFilterInfo *filter_info);
+
+typedef struct _GtkRecentChooser GtkRecentChooser;
+typedef struct { GTypeInterface base_iface; } GtkRecentChooserIface;
+typedef enum { GTK_RECENT_SORT_NONE, GTK_RECENT_SORT_MRU, GTK_RECENT_SORT_LRU, GTK_RECENT_SORT_CUSTOM } GtkRecentSortType;
+typedef gint (*GtkRecentSortFunc) (GtkRecentInfo *a, GtkRecentInfo *b, gpointer data);
+typedef enum { GTK_RECENT_CHOOSER_ERROR_NOT_FOUND, GTK_RECENT_CHOOSER_ERROR_INVALID_URI } GtkRecentChooserError;
+#define GTK_RECENT_CHOOSER_ERROR  (gtk_recent_chooser_error_quark ())
+#define GTK_TYPE_RECENT_CHOOSER   (gtk_recent_chooser_get_type ())
+#define GTK_RECENT_CHOOSER(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER, GtkRecentChooser))
+#define GTK_IS_RECENT_CHOOSER(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RECENT_CHOOSER))
+GQuark            gtk_recent_chooser_error_quark (void);
+GType             gtk_recent_chooser_get_type (void) G_GNUC_CONST;
+void              gtk_recent_chooser_set_show_private (GtkRecentChooser *chooser, gboolean show_private);
+gboolean          gtk_recent_chooser_get_show_private (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_show_not_found (GtkRecentChooser *chooser, gboolean show_not_found);
+gboolean          gtk_recent_chooser_get_show_not_found (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_select_multiple (GtkRecentChooser *chooser, gboolean select_multiple);
+gboolean          gtk_recent_chooser_get_select_multiple (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_limit (GtkRecentChooser *chooser, gint limit);
+gint              gtk_recent_chooser_get_limit (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_local_only (GtkRecentChooser *chooser, gboolean local_only);
+gboolean          gtk_recent_chooser_get_local_only (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_show_tips (GtkRecentChooser *chooser, gboolean show_tips);
+gboolean          gtk_recent_chooser_get_show_tips (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_show_icons (GtkRecentChooser *chooser, gboolean show_icons);
+gboolean          gtk_recent_chooser_get_show_icons (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_sort_type (GtkRecentChooser *chooser, GtkRecentSortType sort_type);
+GtkRecentSortType gtk_recent_chooser_get_sort_type (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_sort_func (GtkRecentChooser *chooser, GtkRecentSortFunc sort_func, gpointer sort_data,
+                                                    GDestroyNotify data_destroy);
+gboolean          gtk_recent_chooser_set_current_uri (GtkRecentChooser *chooser, const gchar *uri, GError **error);
+gchar            *gtk_recent_chooser_get_current_uri (GtkRecentChooser *chooser);
+GtkRecentInfo    *gtk_recent_chooser_get_current_item (GtkRecentChooser *chooser);
+gboolean          gtk_recent_chooser_select_uri (GtkRecentChooser *chooser, const gchar *uri, GError **error);
+void              gtk_recent_chooser_unselect_uri (GtkRecentChooser *chooser, const gchar *uri);
+void              gtk_recent_chooser_select_all (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_unselect_all (GtkRecentChooser *chooser);
+GList            *gtk_recent_chooser_get_items (GtkRecentChooser *chooser);
+gchar           **gtk_recent_chooser_get_uris (GtkRecentChooser *chooser, gsize *length);
+void              gtk_recent_chooser_add_filter (GtkRecentChooser *chooser, GtkRecentFilter *filter);
+void              gtk_recent_chooser_remove_filter (GtkRecentChooser *chooser, GtkRecentFilter *filter);
+GSList           *gtk_recent_chooser_list_filters (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_filter (GtkRecentChooser *chooser, GtkRecentFilter *filter);
+GtkRecentFilter  *gtk_recent_chooser_get_filter (GtkRecentChooser *chooser);
+
+GTKQT_SIMPLE_TYPE (GtkRecentChooserWidget, GtkVBox)
+GTKQT_SIMPLE_TYPE (GtkRecentChooserDialog, GtkDialog)
+GTKQT_SIMPLE_TYPE (GtkRecentChooserMenu, GtkMenu)
+#define GTK_TYPE_RECENT_CHOOSER_WIDGET (gtk_recent_chooser_widget_get_type ())
+#define GTK_TYPE_RECENT_CHOOSER_DIALOG (gtk_recent_chooser_dialog_get_type ())
+#define GTK_TYPE_RECENT_CHOOSER_MENU   (gtk_recent_chooser_menu_get_type ())
+#define GTK_RECENT_CHOOSER_WIDGET(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER_WIDGET, GtkRecentChooserWidget))
+#define GTK_RECENT_CHOOSER_DIALOG(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER_DIALOG, GtkRecentChooserDialog))
+#define GTK_RECENT_CHOOSER_MENU(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER_MENU, GtkRecentChooserMenu))
+GType             gtk_recent_chooser_widget_get_type (void) G_GNUC_CONST;
+GType             gtk_recent_chooser_dialog_get_type (void) G_GNUC_CONST;
+GType             gtk_recent_chooser_menu_get_type (void) G_GNUC_CONST;
+GtkWidget        *gtk_recent_chooser_widget_new (void);
+GtkWidget        *gtk_recent_chooser_widget_new_for_manager (GtkRecentManager *manager);
+GtkWidget        *gtk_recent_chooser_dialog_new (const gchar *title, GtkWindow *parent, const gchar *first_button_text, ...);
+GtkWidget        *gtk_recent_chooser_dialog_new_for_manager (const gchar *title, GtkWindow *parent, GtkRecentManager *manager,
+                                                             const gchar *first_button_text, ...);
+GtkWidget        *gtk_recent_chooser_menu_new (void);
+GtkWidget        *gtk_recent_chooser_menu_new_for_manager (GtkRecentManager *manager);
+gboolean          gtk_recent_chooser_menu_get_show_numbers (GtkRecentChooserMenu *menu);
+void              gtk_recent_chooser_menu_set_show_numbers (GtkRecentChooserMenu *menu, gboolean show_numbers);
 
 /* GtkStatusIcon: a QSystemTrayIcon */
 typedef struct _GtkStatusIcon { GObject parent_instance; gpointer priv; } GtkStatusIcon;

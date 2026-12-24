@@ -32,6 +32,7 @@ set(GTKQT_SOURCES
     src/layout.cpp
     src/listbox.cpp
     src/recent.cpp
+    src/recentchooser.cpp
     src/textlayout.cpp
     src/devices.cpp
     src/gdk3.cpp
@@ -47,6 +48,7 @@ set(GTKQT_SOURCES
     src/gtk1.cpp
     src/gtk1widgets.cpp
     src/gdkx11.c
+    src/girtypes.c
 )
 
 # GtkBuilder's table of the library's own GType functions
@@ -315,9 +317,39 @@ foreach(script gtk-config glib-config)
     install(PROGRAMS ${GTKQT_STAGE}/bin/${script} DESTINATION ${GTKQT_INSTALL_LIBDIR}/bin)
 endforeach()
 
+# GObject introspection for the GTK 3 API (language bindings such as
+# PyGObject): GTK 3.24's own introspection data (gir/, without its
+# documentation), naming the shared library, compiled to typelibs. They
+# go in directories of their own, so a system GTK's stay untouched;
+# gtk-made-qt-env points the introspection tools there.
+find_program(GTKQT_GIR_COMPILER NAMES g-ir-compiler gi-compile-repository)
+set(GTKQT_TYPELIB_DIR ${GTKQT_INSTALL_LIBDIR}/girepository-1.0)
+set(GTKQT_GIR_DIR ${CMAKE_INSTALL_FULL_DATADIR}/gtk-made-qt/gir-1.0)
+set(GTKQT_BUILD_TYPELIB_DIR ${CMAKE_CURRENT_BINARY_DIR}/girepository-1.0)
+if(GTKQT_BUILD_SHARED AND GTKQT_GIR_COMPILER)
+    set(typelibs)
+    foreach(g GdkPixbuf-2.0 Gdk-3.0 Gtk-3.0)
+        add_custom_command(OUTPUT ${GTKQT_BUILD_TYPELIB_DIR}/${g}.typelib
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${GTKQT_BUILD_TYPELIB_DIR}
+            COMMAND ${GTKQT_GIR_COMPILER} --includedir=${CMAKE_CURRENT_SOURCE_DIR}/gir
+                    ${CMAKE_CURRENT_SOURCE_DIR}/gir/${g}.gir -o ${GTKQT_BUILD_TYPELIB_DIR}/${g}.typelib
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gir/${g}.gir)
+        list(APPEND typelibs ${GTKQT_BUILD_TYPELIB_DIR}/${g}.typelib)
+        install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/gir/${g}.gir DESTINATION ${GTKQT_GIR_DIR})
+    endforeach()
+    add_custom_target(gtkqt-typelibs ALL DEPENDS ${typelibs})
+    install(FILES ${typelibs} DESTINATION ${GTKQT_TYPELIB_DIR})
+else()
+    message(STATUS "GTK 3 typelibs: not built (needs the shared library and g-ir-compiler)")
+endif()
+
 set(GTKQT_ENV_LIBDIR ${GTKQT_INSTALL_LIBDIR})
+set(GTKQT_ENV_GIRDIR ${GTKQT_GIR_DIR})
+set(GTKQT_ENV_TYPELIBDIR ${GTKQT_TYPELIB_DIR})
 configure_file(tools/gtk-made-qt-env.in ${GTKQT_STAGE}/gtk-made-qt-env @ONLY)
 set(GTKQT_ENV_LIBDIR ${CMAKE_CURRENT_BINARY_DIR}/lib)
+set(GTKQT_ENV_GIRDIR ${CMAKE_CURRENT_SOURCE_DIR}/gir)
+set(GTKQT_ENV_TYPELIBDIR ${GTKQT_BUILD_TYPELIB_DIR})
 configure_file(tools/gtk-made-qt-env.in ${CMAKE_CURRENT_BINARY_DIR}/gtk-made-qt-env @ONLY
     FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 file(WRITE ${GTKQT_STAGE}/gtk-made-qt.pc

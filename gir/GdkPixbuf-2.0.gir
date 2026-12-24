@@ -1,0 +1,3648 @@
+<?xml version="1.0"?>
+<!-- This file was automatically generated from C sources - DO NOT EDIT!
+To affect the contents of this file, edit the original C definitions,
+and/or use gtk-doc annotations.  -->
+<repository version="1.2"
+            xmlns="http://www.gtk.org/introspection/core/1.0"
+            xmlns:c="http://www.gtk.org/introspection/c/1.0"
+            xmlns:glib="http://www.gtk.org/introspection/glib/1.0">
+  <include name="GModule" version="2.0"/>
+  <include name="Gio" version="2.0"/>
+  <package name="gdk-pixbuf-2.0"/>
+  <c:include name="gdk-pixbuf/gdk-pixbuf.h"/>
+  <namespace name="GdkPixbuf"
+             version="2.0"
+             shared-library="libgtk-made-qt.so.0"
+             c:identifier-prefixes="Gdk"
+             c:symbol-prefixes="gdk">
+    <enumeration name="Colorspace"
+                 glib:type-name="GdkColorspace"
+                 glib:get-type="gdk_colorspace_get_type"
+                 c:type="GdkColorspace">
+      <member name="rgb"
+              value="0"
+              c:identifier="GDK_COLORSPACE_RGB"
+              glib:nick="rgb"
+              glib:name="GDK_COLORSPACE_RGB">
+      </member>
+    </enumeration>
+    <function-macro name="IS_PIXBUF"
+                    c:identifier="GDK_IS_PIXBUF"
+                    introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_ANIMATION"
+                    c:identifier="GDK_IS_PIXBUF_ANIMATION"
+                    introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_ANIMATION_CLASS"
+                    c:identifier="GDK_IS_PIXBUF_ANIMATION_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_ANIMATION_ITER"
+                    c:identifier="GDK_IS_PIXBUF_ANIMATION_ITER"
+                    introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_ANIMATION_ITER_CLASS"
+                    c:identifier="GDK_IS_PIXBUF_ANIMATION_ITER_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_LOADER"
+                    c:identifier="GDK_IS_PIXBUF_LOADER"
+                    introspectable="0">
+      <parameters>
+        <parameter name="obj">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_LOADER_CLASS"
+                    c:identifier="GDK_IS_PIXBUF_LOADER_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_SIMPLE_ANIM"
+                    c:identifier="GDK_IS_PIXBUF_SIMPLE_ANIM"
+                    introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="IS_PIXBUF_SIMPLE_ANIM_CLASS"
+                    c:identifier="GDK_IS_PIXBUF_SIMPLE_ANIM_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <enumeration name="InterpType"
+                 glib:type-name="GdkInterpType"
+                 glib:get-type="gdk_interp_type_get_type"
+                 c:type="GdkInterpType">
+      <member name="nearest"
+              value="0"
+              c:identifier="GDK_INTERP_NEAREST"
+              glib:nick="nearest"
+              glib:name="GDK_INTERP_NEAREST">
+      </member>
+      <member name="tiles"
+              value="1"
+              c:identifier="GDK_INTERP_TILES"
+              glib:nick="tiles"
+              glib:name="GDK_INTERP_TILES">
+      </member>
+      <member name="bilinear"
+              value="2"
+              c:identifier="GDK_INTERP_BILINEAR"
+              glib:nick="bilinear"
+              glib:name="GDK_INTERP_BILINEAR">
+      </member>
+      <member name="hyper"
+              value="3"
+              c:identifier="GDK_INTERP_HYPER"
+              glib:nick="hyper"
+              glib:name="GDK_INTERP_HYPER">
+      </member>
+    </enumeration>
+    <function-macro name="PIXBUF" c:identifier="GDK_PIXBUF" introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_ANIMATION"
+                    c:identifier="GDK_PIXBUF_ANIMATION"
+                    introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_ANIMATION_CLASS"
+                    c:identifier="GDK_PIXBUF_ANIMATION_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_ANIMATION_GET_CLASS"
+                    c:identifier="GDK_PIXBUF_ANIMATION_GET_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="obj">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_ANIMATION_ITER"
+                    c:identifier="GDK_PIXBUF_ANIMATION_ITER"
+                    introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_ANIMATION_ITER_CLASS"
+                    c:identifier="GDK_PIXBUF_ANIMATION_ITER_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_ANIMATION_ITER_GET_CLASS"
+                    c:identifier="GDK_PIXBUF_ANIMATION_ITER_GET_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="obj">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_CHECK_VERSION"
+                    c:identifier="GDK_PIXBUF_CHECK_VERSION"
+                    version="2.36"
+                    introspectable="0">
+      <parameters>
+        <parameter name="major">
+        </parameter>
+        <parameter name="minor">
+        </parameter>
+        <parameter name="micro">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_0_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_0_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_10_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_10_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_12_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_12_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_14_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_14_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_16_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_16_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_18_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_18_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_20_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_20_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_22_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_22_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_24_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_24_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_26_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_26_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_28_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_28_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_2_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_2_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_30_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_30_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_32_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_32_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_34_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_34_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_36_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_36_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_38_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_38_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_40_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_40_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_4_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_4_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_6_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_6_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_DEPRECATED_IN_2_8_FOR"
+                    c:identifier="GDK_PIXBUF_DEPRECATED_IN_2_8_FOR"
+                    introspectable="0">
+      <parameters>
+        <parameter name="f">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_LOADER"
+                    c:identifier="GDK_PIXBUF_LOADER"
+                    introspectable="0">
+      <parameters>
+        <parameter name="obj">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_LOADER_CLASS"
+                    c:identifier="GDK_PIXBUF_LOADER_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_LOADER_GET_CLASS"
+                    c:identifier="GDK_PIXBUF_LOADER_GET_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="obj">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <constant name="PIXBUF_MAJOR" value="2" c:type="GDK_PIXBUF_MAJOR">
+      <type name="gint" c:type="gint"/>
+    </constant>
+    <constant name="PIXBUF_MICRO" value="10" c:type="GDK_PIXBUF_MICRO">
+      <type name="gint" c:type="gint"/>
+    </constant>
+    <constant name="PIXBUF_MINOR" value="42" c:type="GDK_PIXBUF_MINOR">
+      <type name="gint" c:type="gint"/>
+    </constant>
+    <function-macro name="PIXBUF_SIMPLE_ANIM"
+                    c:identifier="GDK_PIXBUF_SIMPLE_ANIM"
+                    introspectable="0">
+      <parameters>
+        <parameter name="object">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_SIMPLE_ANIM_CLASS"
+                    c:identifier="GDK_PIXBUF_SIMPLE_ANIM_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="klass">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <function-macro name="PIXBUF_SIMPLE_ANIM_GET_CLASS"
+                    c:identifier="GDK_PIXBUF_SIMPLE_ANIM_GET_CLASS"
+                    introspectable="0">
+      <parameters>
+        <parameter name="obj">
+        </parameter>
+      </parameters>
+    </function-macro>
+    <constant name="PIXBUF_VERSION"
+              value="2.42.10"
+              c:type="GDK_PIXBUF_VERSION">
+      <type name="utf8" c:type="gchar*"/>
+    </constant>
+    <class name="Pixbuf"
+           c:symbol-prefix="pixbuf"
+           c:type="GdkPixbuf"
+           parent="GObject.Object"
+           glib:type-name="GdkPixbuf"
+           glib:get-type="gdk_pixbuf_get_type">
+      <implements name="Gio.Icon"/>
+      <implements name="Gio.LoadableIcon"/>
+      <constructor name="new" c:identifier="gdk_pixbuf_new">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="colorspace" transfer-ownership="none">
+            <type name="Colorspace" c:type="GdkColorspace"/>
+          </parameter>
+          <parameter name="has_alpha" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+          <parameter name="bits_per_sample" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_bytes"
+                   c:identifier="gdk_pixbuf_new_from_bytes"
+                   version="2.32">
+        <return-value transfer-ownership="full">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="data" transfer-ownership="none">
+            <type name="GLib.Bytes" c:type="GBytes*"/>
+          </parameter>
+          <parameter name="colorspace" transfer-ownership="none">
+            <type name="Colorspace" c:type="GdkColorspace"/>
+          </parameter>
+          <parameter name="has_alpha" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+          <parameter name="bits_per_sample" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="rowstride" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_data"
+                   c:identifier="gdk_pixbuf_new_from_data">
+        <return-value transfer-ownership="full">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="data" transfer-ownership="none">
+            <array zero-terminated="0" c:type="const guchar*">
+              <type name="guint8" c:type="guchar"/>
+            </array>
+          </parameter>
+          <parameter name="colorspace" transfer-ownership="none">
+            <type name="Colorspace" c:type="GdkColorspace"/>
+          </parameter>
+          <parameter name="has_alpha" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+          <parameter name="bits_per_sample" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="rowstride" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="destroy_fn"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1"
+                     scope="async"
+                     closure="8">
+            <type name="PixbufDestroyNotify" c:type="GdkPixbufDestroyNotify"/>
+          </parameter>
+          <parameter name="destroy_fn_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_file"
+                   c:identifier="gdk_pixbuf_new_from_file"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const char*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_file_at_scale"
+                   c:identifier="gdk_pixbuf_new_from_file_at_scale"
+                   version="2.6"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const char*"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="preserve_aspect_ratio" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_file_at_size"
+                   c:identifier="gdk_pixbuf_new_from_file_at_size"
+                   version="2.4"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const char*"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_inline"
+                   c:identifier="gdk_pixbuf_new_from_inline"
+                   deprecated="1"
+                   deprecated-version="2.32"
+                   throws="1">
+        <return-value transfer-ownership="full">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="data_length" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="data" transfer-ownership="none">
+            <array length="0" zero-terminated="0" c:type="const guint8*">
+              <type name="guint8" c:type="guint8"/>
+            </array>
+          </parameter>
+          <parameter name="copy_pixels" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_resource"
+                   c:identifier="gdk_pixbuf_new_from_resource"
+                   version="2.26"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="resource_path" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_resource_at_scale"
+                   c:identifier="gdk_pixbuf_new_from_resource_at_scale"
+                   version="2.26"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="resource_path" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="preserve_aspect_ratio" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_stream"
+                   c:identifier="gdk_pixbuf_new_from_stream"
+                   version="2.14"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.InputStream" c:type="GInputStream*"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_stream_at_scale"
+                   c:identifier="gdk_pixbuf_new_from_stream_at_scale"
+                   version="2.14"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.InputStream" c:type="GInputStream*"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="preserve_aspect_ratio" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_stream_finish"
+                   c:identifier="gdk_pixbuf_new_from_stream_finish"
+                   version="2.24"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="async_result" transfer-ownership="none">
+            <type name="Gio.AsyncResult" c:type="GAsyncResult*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_xpm_data"
+                   c:identifier="gdk_pixbuf_new_from_xpm_data">
+        <return-value transfer-ownership="full">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <parameter name="data" transfer-ownership="none">
+            <array c:type="const char**">
+              <type name="utf8" c:type="char*"/>
+            </array>
+          </parameter>
+        </parameters>
+      </constructor>
+      <function name="calculate_rowstride"
+                c:identifier="gdk_pixbuf_calculate_rowstride"
+                version="2.36.8">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="gint"/>
+        </return-value>
+        <parameters>
+          <parameter name="colorspace" transfer-ownership="none">
+            <type name="Colorspace" c:type="GdkColorspace"/>
+          </parameter>
+          <parameter name="has_alpha" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+          <parameter name="bits_per_sample" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </function>
+      <function name="get_file_info"
+                c:identifier="gdk_pixbuf_get_file_info"
+                version="2.4"
+                glib:async-func="get_file_info_async">
+        <return-value transfer-ownership="none" nullable="1">
+          <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+        </return-value>
+        <parameters>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const gchar*"/>
+          </parameter>
+          <parameter name="width"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full"
+                     optional="1"
+                     allow-none="1">
+            <type name="gint" c:type="gint*"/>
+          </parameter>
+          <parameter name="height"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full"
+                     optional="1"
+                     allow-none="1">
+            <type name="gint" c:type="gint*"/>
+          </parameter>
+        </parameters>
+      </function>
+      <function name="get_file_info_async"
+                c:identifier="gdk_pixbuf_get_file_info_async"
+                version="2.32"
+                glib:finish-func="get_file_info_finish"
+                glib:sync-func="get_file_info">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const gchar*"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+          <parameter name="callback"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1"
+                     scope="async"
+                     closure="3">
+            <type name="Gio.AsyncReadyCallback" c:type="GAsyncReadyCallback"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+        </parameters>
+      </function>
+      <function name="get_file_info_finish"
+                c:identifier="gdk_pixbuf_get_file_info_finish"
+                version="2.32"
+                throws="1">
+        <return-value transfer-ownership="none" nullable="1">
+          <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+        </return-value>
+        <parameters>
+          <parameter name="async_result" transfer-ownership="none">
+            <type name="Gio.AsyncResult" c:type="GAsyncResult*"/>
+          </parameter>
+          <parameter name="width"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full">
+            <type name="gint" c:type="gint*"/>
+          </parameter>
+          <parameter name="height"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full">
+            <type name="gint" c:type="gint*"/>
+          </parameter>
+        </parameters>
+      </function>
+      <function name="get_formats"
+                c:identifier="gdk_pixbuf_get_formats"
+                version="2.2">
+        <return-value transfer-ownership="container">
+          <type name="GLib.SList" c:type="GSList*">
+            <type name="PixbufFormat"/>
+          </type>
+        </return-value>
+      </function>
+      <function name="init_modules"
+                c:identifier="gdk_pixbuf_init_modules"
+                version="2.40"
+                throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <parameter name="path" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+        </parameters>
+      </function>
+      <function name="new_from_stream_async"
+                c:identifier="gdk_pixbuf_new_from_stream_async"
+                version="2.24"
+                glib:finish-func="new_from_stream_finish">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.InputStream" c:type="GInputStream*"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+          <parameter name="callback"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1"
+                     scope="async"
+                     closure="3">
+            <type name="Gio.AsyncReadyCallback" c:type="GAsyncReadyCallback"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+        </parameters>
+      </function>
+      <function name="new_from_stream_at_scale_async"
+                c:identifier="gdk_pixbuf_new_from_stream_at_scale_async"
+                version="2.24">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.InputStream" c:type="GInputStream*"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="preserve_aspect_ratio" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+          <parameter name="callback"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1"
+                     scope="async"
+                     closure="6">
+            <type name="Gio.AsyncReadyCallback" c:type="GAsyncReadyCallback"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+        </parameters>
+      </function>
+      <function name="save_to_stream_finish"
+                c:identifier="gdk_pixbuf_save_to_stream_finish"
+                version="2.24"
+                throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <parameter name="async_result" transfer-ownership="none">
+            <type name="Gio.AsyncResult" c:type="GAsyncResult*"/>
+          </parameter>
+        </parameters>
+      </function>
+      <method name="add_alpha" c:identifier="gdk_pixbuf_add_alpha">
+        <return-value transfer-ownership="full">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="substitute_color" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+          <parameter name="r" transfer-ownership="none">
+            <type name="guint8" c:type="guchar"/>
+          </parameter>
+          <parameter name="g" transfer-ownership="none">
+            <type name="guint8" c:type="guchar"/>
+          </parameter>
+          <parameter name="b" transfer-ownership="none">
+            <type name="guint8" c:type="guchar"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="apply_embedded_orientation"
+              c:identifier="gdk_pixbuf_apply_embedded_orientation"
+              version="2.12">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="composite" c:identifier="gdk_pixbuf_composite">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="dest" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+          <parameter name="dest_x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="offset_x" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="offset_y" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="scale_x" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="scale_y" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="interp_type" transfer-ownership="none">
+            <type name="InterpType" c:type="GdkInterpType"/>
+          </parameter>
+          <parameter name="overall_alpha" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="composite_color" c:identifier="gdk_pixbuf_composite_color">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="dest" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+          <parameter name="dest_x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="offset_x" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="offset_y" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="scale_x" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="scale_y" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="interp_type" transfer-ownership="none">
+            <type name="InterpType" c:type="GdkInterpType"/>
+          </parameter>
+          <parameter name="overall_alpha" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="check_x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="check_y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="check_size" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="color1" transfer-ownership="none">
+            <type name="guint32" c:type="guint32"/>
+          </parameter>
+          <parameter name="color2" transfer-ownership="none">
+            <type name="guint32" c:type="guint32"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="composite_color_simple"
+              c:identifier="gdk_pixbuf_composite_color_simple">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="dest_width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="interp_type" transfer-ownership="none">
+            <type name="InterpType" c:type="GdkInterpType"/>
+          </parameter>
+          <parameter name="overall_alpha" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="check_size" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="color1" transfer-ownership="none">
+            <type name="guint32" c:type="guint32"/>
+          </parameter>
+          <parameter name="color2" transfer-ownership="none">
+            <type name="guint32" c:type="guint32"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="copy" c:identifier="gdk_pixbuf_copy">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="copy_area" c:identifier="gdk_pixbuf_copy_area">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src_pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="src_x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="src_y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+          <parameter name="dest_x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="copy_options"
+              c:identifier="gdk_pixbuf_copy_options"
+              version="2.36">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src_pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="dest_pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="fill" c:identifier="gdk_pixbuf_fill">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="pixel" transfer-ownership="none">
+            <type name="guint32" c:type="guint32"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="flip" c:identifier="gdk_pixbuf_flip" version="2.6">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="horizontal" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="get_bits_per_sample"
+              c:identifier="gdk_pixbuf_get_bits_per_sample"
+              glib:get-property="bits-per-sample">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_byte_length"
+              c:identifier="gdk_pixbuf_get_byte_length"
+              version="2.26">
+        <return-value transfer-ownership="none">
+          <type name="gsize" c:type="gsize"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_colorspace"
+              c:identifier="gdk_pixbuf_get_colorspace"
+              glib:get-property="colorspace">
+        <return-value transfer-ownership="none">
+          <type name="Colorspace" c:type="GdkColorspace"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_has_alpha"
+              c:identifier="gdk_pixbuf_get_has_alpha"
+              glib:get-property="has-alpha">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_height"
+              c:identifier="gdk_pixbuf_get_height"
+              glib:get-property="height">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_n_channels"
+              c:identifier="gdk_pixbuf_get_n_channels"
+              glib:get-property="n-channels">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_option" c:identifier="gdk_pixbuf_get_option">
+        <return-value transfer-ownership="none" nullable="1">
+          <type name="utf8" c:type="const gchar*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="key" transfer-ownership="none">
+            <type name="utf8" c:type="const gchar*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="get_options"
+              c:identifier="gdk_pixbuf_get_options"
+              version="2.32">
+        <return-value transfer-ownership="container">
+          <type name="GLib.HashTable" c:type="GHashTable*">
+            <type name="utf8"/>
+            <type name="utf8"/>
+          </type>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_pixels"
+              c:identifier="gdk_pixbuf_get_pixels"
+              shadowed-by="get_pixels_with_length"
+              glib:get-property="pixels">
+        <return-value transfer-ownership="none">
+          <array zero-terminated="0" c:type="guchar*">
+            <type name="guint8" c:type="guchar"/>
+          </array>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_pixels_with_length"
+              c:identifier="gdk_pixbuf_get_pixels_with_length"
+              shadows="get_pixels"
+              version="2.26">
+        <return-value transfer-ownership="none">
+          <array length="0" zero-terminated="0" c:type="guchar*">
+            <type name="guint8" c:type="guchar"/>
+          </array>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="length"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full">
+            <type name="guint" c:type="guint*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="get_rowstride"
+              c:identifier="gdk_pixbuf_get_rowstride"
+              glib:get-property="rowstride">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_width"
+              c:identifier="gdk_pixbuf_get_width"
+              glib:get-property="width">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="new_subpixbuf" c:identifier="gdk_pixbuf_new_subpixbuf">
+        <return-value transfer-ownership="full">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src_pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="src_x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="src_y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="read_pixel_bytes"
+              c:identifier="gdk_pixbuf_read_pixel_bytes"
+              version="2.32">
+        <return-value transfer-ownership="full">
+          <type name="GLib.Bytes" c:type="GBytes*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="read_pixels"
+              c:identifier="gdk_pixbuf_read_pixels"
+              version="2.32">
+        <return-value transfer-ownership="none">
+          <type name="guint8" c:type="const guint8*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="ref"
+              c:identifier="gdk_pixbuf_ref"
+              introspectable="0"
+              deprecated="1"
+              deprecated-version="2.0">
+        <return-value>
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="remove_option"
+              c:identifier="gdk_pixbuf_remove_option"
+              version="2.36">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="key" transfer-ownership="none">
+            <type name="utf8" c:type="const gchar*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="rotate_simple"
+              c:identifier="gdk_pixbuf_rotate_simple"
+              version="2.6">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="angle" transfer-ownership="none">
+            <type name="PixbufRotation" c:type="GdkPixbufRotation"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="saturate_and_pixelate"
+              c:identifier="gdk_pixbuf_saturate_and_pixelate">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="dest" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+          <parameter name="saturation" transfer-ownership="none">
+            <type name="gfloat" c:type="gfloat"/>
+          </parameter>
+          <parameter name="pixelate" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save" c:identifier="gdk_pixbuf_save" introspectable="0">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const char*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="error"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.Error" c:type="GError**"/>
+          </parameter>
+          <parameter name="..." transfer-ownership="none">
+            <varargs/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_buffer"
+              c:identifier="gdk_pixbuf_save_to_buffer"
+              version="2.4"
+              introspectable="0">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="buffer"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full">
+            <array length="1" zero-terminated="0" c:type="gchar**">
+              <type name="guint8"/>
+            </array>
+          </parameter>
+          <parameter name="buffer_size"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full">
+            <type name="gsize" c:type="gsize*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="error"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.Error" c:type="GError**"/>
+          </parameter>
+          <parameter name="..." transfer-ownership="none">
+            <varargs/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_bufferv"
+              c:identifier="gdk_pixbuf_save_to_bufferv"
+              version="2.4"
+              throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="buffer"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full">
+            <array length="1" zero-terminated="0" c:type="gchar**">
+              <type name="guint8"/>
+            </array>
+          </parameter>
+          <parameter name="buffer_size"
+                     direction="out"
+                     caller-allocates="0"
+                     transfer-ownership="full">
+            <type name="gsize" c:type="gsize*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="option_keys"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+          <parameter name="option_values"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_callback"
+              c:identifier="gdk_pixbuf_save_to_callback"
+              version="2.4"
+              introspectable="0">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="save_func"
+                     transfer-ownership="none"
+                     scope="call"
+                     closure="1">
+            <type name="PixbufSaveFunc" c:type="GdkPixbufSaveFunc"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="error"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.Error" c:type="GError**"/>
+          </parameter>
+          <parameter name="..." transfer-ownership="none">
+            <varargs/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_callbackv"
+              c:identifier="gdk_pixbuf_save_to_callbackv"
+              version="2.4"
+              throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="save_func"
+                     transfer-ownership="none"
+                     scope="call"
+                     closure="1">
+            <type name="PixbufSaveFunc" c:type="GdkPixbufSaveFunc"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="option_keys"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+          <parameter name="option_values"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_stream"
+              c:identifier="gdk_pixbuf_save_to_stream"
+              version="2.14"
+              introspectable="0">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.OutputStream" c:type="GOutputStream*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+          <parameter name="error"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.Error" c:type="GError**"/>
+          </parameter>
+          <parameter name="..." transfer-ownership="none">
+            <varargs/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_stream_async"
+              c:identifier="gdk_pixbuf_save_to_stream_async"
+              version="2.24"
+              introspectable="0">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.OutputStream" c:type="GOutputStream*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const gchar*"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+          <parameter name="callback"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1"
+                     scope="async"
+                     closure="4">
+            <type name="Gio.AsyncReadyCallback" c:type="GAsyncReadyCallback"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+          <parameter name="..." transfer-ownership="none">
+            <varargs/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_streamv"
+              c:identifier="gdk_pixbuf_save_to_streamv"
+              version="2.36"
+              throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.OutputStream" c:type="GOutputStream*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="option_keys"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+          <parameter name="option_values"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="save_to_streamv_async"
+              c:identifier="gdk_pixbuf_save_to_streamv_async"
+              version="2.36">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.OutputStream" c:type="GOutputStream*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const gchar*"/>
+          </parameter>
+          <parameter name="option_keys"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="gchar**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+          <parameter name="option_values"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="gchar**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+          <parameter name="callback"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1"
+                     scope="async"
+                     closure="6">
+            <type name="Gio.AsyncReadyCallback" c:type="GAsyncReadyCallback"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="savev" c:identifier="gdk_pixbuf_savev" throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const char*"/>
+          </parameter>
+          <parameter name="type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+          <parameter name="option_keys"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+          <parameter name="option_values"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <array c:type="char**">
+              <type name="utf8"/>
+            </array>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="scale" c:identifier="gdk_pixbuf_scale">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="dest" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+          <parameter name="dest_x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="offset_x" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="offset_y" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="scale_x" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="scale_y" transfer-ownership="none">
+            <type name="gdouble" c:type="double"/>
+          </parameter>
+          <parameter name="interp_type" transfer-ownership="none">
+            <type name="InterpType" c:type="GdkInterpType"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="scale_simple" c:identifier="gdk_pixbuf_scale_simple">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="src" transfer-ownership="none">
+            <type name="Pixbuf" c:type="const GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="dest_width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="dest_height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="interp_type" transfer-ownership="none">
+            <type name="InterpType" c:type="GdkInterpType"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="set_option"
+              c:identifier="gdk_pixbuf_set_option"
+              version="2.2">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+          <parameter name="key" transfer-ownership="none">
+            <type name="utf8" c:type="const gchar*"/>
+          </parameter>
+          <parameter name="value" transfer-ownership="none">
+            <type name="utf8" c:type="const gchar*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="unref"
+              c:identifier="gdk_pixbuf_unref"
+              introspectable="0"
+              deprecated="1"
+              deprecated-version="2.0">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <property name="bits-per-sample"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_bits_per_sample"
+                default-value="8">
+        <type name="gint" c:type="gint"/>
+      </property>
+      <property name="colorspace"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_colorspace"
+                default-value="GDK_COLORSPACE_RGB">
+        <type name="Colorspace"/>
+      </property>
+      <property name="has-alpha"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_has_alpha"
+                default-value="FALSE">
+        <type name="gboolean" c:type="gboolean"/>
+      </property>
+      <property name="height"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_height"
+                default-value="1">
+        <type name="gint" c:type="gint"/>
+      </property>
+      <property name="n-channels"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_n_channels"
+                default-value="3">
+        <type name="gint" c:type="gint"/>
+      </property>
+      <property name="pixel-bytes"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none">
+        <type name="GLib.Bytes"/>
+      </property>
+      <property name="pixels"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_pixels">
+        <type name="gpointer" c:type="gpointer"/>
+      </property>
+      <property name="rowstride"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_rowstride"
+                default-value="1">
+        <type name="gint" c:type="gint"/>
+      </property>
+      <property name="width"
+                writable="1"
+                construct-only="1"
+                transfer-ownership="none"
+                getter="get_width"
+                default-value="1">
+        <type name="gint" c:type="gint"/>
+      </property>
+    </class>
+    <enumeration name="PixbufAlphaMode"
+                 deprecated="1"
+                 deprecated-version="2.42"
+                 glib:type-name="GdkPixbufAlphaMode"
+                 glib:get-type="gdk_pixbuf_alpha_mode_get_type"
+                 c:type="GdkPixbufAlphaMode">
+      <member name="bilevel"
+              value="0"
+              c:identifier="GDK_PIXBUF_ALPHA_BILEVEL"
+              glib:nick="bilevel"
+              glib:name="GDK_PIXBUF_ALPHA_BILEVEL">
+      </member>
+      <member name="full"
+              value="1"
+              c:identifier="GDK_PIXBUF_ALPHA_FULL"
+              glib:nick="full"
+              glib:name="GDK_PIXBUF_ALPHA_FULL">
+      </member>
+    </enumeration>
+    <class name="PixbufAnimation"
+           c:symbol-prefix="pixbuf_animation"
+           c:type="GdkPixbufAnimation"
+           parent="GObject.Object"
+           glib:type-name="GdkPixbufAnimation"
+           glib:get-type="gdk_pixbuf_animation_get_type"
+           glib:type-struct="PixbufAnimationClass">
+      <constructor name="new_from_file"
+                   c:identifier="gdk_pixbuf_animation_new_from_file"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </return-value>
+        <parameters>
+          <parameter name="filename" transfer-ownership="none">
+            <type name="filename" c:type="const char*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_resource"
+                   c:identifier="gdk_pixbuf_animation_new_from_resource"
+                   version="2.28"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </return-value>
+        <parameters>
+          <parameter name="resource_path" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_stream"
+                   c:identifier="gdk_pixbuf_animation_new_from_stream"
+                   version="2.28"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </return-value>
+        <parameters>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.InputStream" c:type="GInputStream*"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_from_stream_finish"
+                   c:identifier="gdk_pixbuf_animation_new_from_stream_finish"
+                   version="2.28"
+                   throws="1">
+        <return-value transfer-ownership="full" nullable="1">
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </return-value>
+        <parameters>
+          <parameter name="async_result" transfer-ownership="none">
+            <type name="Gio.AsyncResult" c:type="GAsyncResult*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <function name="new_from_stream_async"
+                c:identifier="gdk_pixbuf_animation_new_from_stream_async"
+                version="2.28"
+                glib:finish-func="new_from_stream_finish">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <parameter name="stream" transfer-ownership="none">
+            <type name="Gio.InputStream" c:type="GInputStream*"/>
+          </parameter>
+          <parameter name="cancellable"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="Gio.Cancellable" c:type="GCancellable*"/>
+          </parameter>
+          <parameter name="callback"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1"
+                     scope="async"
+                     closure="3">
+            <type name="Gio.AsyncReadyCallback" c:type="GAsyncReadyCallback"/>
+          </parameter>
+          <parameter name="user_data"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="gpointer" c:type="gpointer"/>
+          </parameter>
+        </parameters>
+      </function>
+      <virtual-method name="get_iter" invoker="get_iter">
+        <return-value transfer-ownership="full">
+          <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+          <parameter name="start_time"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.TimeVal" c:type="const GTimeVal*"/>
+          </parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="get_size">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int*"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int*"/>
+          </parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="get_static_image" invoker="get_static_image">
+        <return-value transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="is_static_image" invoker="is_static_image">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </virtual-method>
+      <method name="get_height" c:identifier="gdk_pixbuf_animation_get_height">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_iter" c:identifier="gdk_pixbuf_animation_get_iter">
+        <return-value transfer-ownership="full">
+          <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+          <parameter name="start_time"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.TimeVal" c:type="const GTimeVal*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="get_static_image"
+              c:identifier="gdk_pixbuf_animation_get_static_image">
+        <return-value transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_width" c:identifier="gdk_pixbuf_animation_get_width">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="is_static_image"
+              c:identifier="gdk_pixbuf_animation_is_static_image">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="ref"
+              c:identifier="gdk_pixbuf_animation_ref"
+              introspectable="0"
+              deprecated="1"
+              deprecated-version="2.0">
+        <return-value>
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="unref"
+              c:identifier="gdk_pixbuf_animation_unref"
+              introspectable="0"
+              deprecated="1"
+              deprecated-version="2.0">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <field name="parent_instance">
+        <type name="GObject.Object" c:type="GObject"/>
+      </field>
+    </class>
+    <record name="PixbufAnimationClass"
+            c:type="GdkPixbufAnimationClass"
+            glib:is-gtype-struct-for="PixbufAnimation">
+      <field name="parent_class">
+        <type name="GObject.ObjectClass" c:type="GObjectClass"/>
+      </field>
+      <field name="is_static_image">
+        <callback name="is_static_image">
+          <return-value transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </return-value>
+          <parameters>
+            <parameter name="animation" transfer-ownership="none">
+              <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="get_static_image">
+        <callback name="get_static_image">
+          <return-value transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </return-value>
+          <parameters>
+            <parameter name="animation" transfer-ownership="none">
+              <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="get_size">
+        <callback name="get_size">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+          <parameters>
+            <parameter name="animation" transfer-ownership="none">
+              <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+            </parameter>
+            <parameter name="width" transfer-ownership="none">
+              <type name="gint" c:type="int*"/>
+            </parameter>
+            <parameter name="height" transfer-ownership="none">
+              <type name="gint" c:type="int*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="get_iter">
+        <callback name="get_iter">
+          <return-value transfer-ownership="full">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </return-value>
+          <parameters>
+            <parameter name="animation" transfer-ownership="none">
+              <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+            </parameter>
+            <parameter name="start_time"
+                       transfer-ownership="none"
+                       nullable="1"
+                       allow-none="1">
+              <type name="GLib.TimeVal" c:type="const GTimeVal*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+    </record>
+    <class name="PixbufAnimationIter"
+           c:symbol-prefix="pixbuf_animation_iter"
+           c:type="GdkPixbufAnimationIter"
+           parent="GObject.Object"
+           glib:type-name="GdkPixbufAnimationIter"
+           glib:get-type="gdk_pixbuf_animation_iter_get_type"
+           glib:type-struct="PixbufAnimationIterClass">
+      <virtual-method name="advance" invoker="advance">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+          <parameter name="current_time"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.TimeVal" c:type="const GTimeVal*"/>
+          </parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="get_delay_time" invoker="get_delay_time">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="get_pixbuf" invoker="get_pixbuf">
+        <return-value transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="on_currently_loading_frame"
+                      invoker="on_currently_loading_frame">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+        </parameters>
+      </virtual-method>
+      <method name="advance" c:identifier="gdk_pixbuf_animation_iter_advance">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+          <parameter name="current_time"
+                     transfer-ownership="none"
+                     nullable="1"
+                     allow-none="1">
+            <type name="GLib.TimeVal" c:type="const GTimeVal*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="get_delay_time"
+              c:identifier="gdk_pixbuf_animation_iter_get_delay_time">
+        <return-value transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_pixbuf"
+              c:identifier="gdk_pixbuf_animation_iter_get_pixbuf">
+        <return-value transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="on_currently_loading_frame"
+              c:identifier="gdk_pixbuf_animation_iter_on_currently_loading_frame">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="iter" transfer-ownership="none">
+            <type name="PixbufAnimationIter" c:type="GdkPixbufAnimationIter*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <field name="parent_instance">
+        <type name="GObject.Object" c:type="GObject"/>
+      </field>
+    </class>
+    <record name="PixbufAnimationIterClass"
+            c:type="GdkPixbufAnimationIterClass"
+            glib:is-gtype-struct-for="PixbufAnimationIter">
+      <field name="parent_class">
+        <type name="GObject.ObjectClass" c:type="GObjectClass"/>
+      </field>
+      <field name="get_delay_time">
+        <callback name="get_delay_time">
+          <return-value transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </return-value>
+          <parameters>
+            <parameter name="iter" transfer-ownership="none">
+              <type name="PixbufAnimationIter"
+                    c:type="GdkPixbufAnimationIter*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="get_pixbuf">
+        <callback name="get_pixbuf">
+          <return-value transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </return-value>
+          <parameters>
+            <parameter name="iter" transfer-ownership="none">
+              <type name="PixbufAnimationIter"
+                    c:type="GdkPixbufAnimationIter*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="on_currently_loading_frame">
+        <callback name="on_currently_loading_frame">
+          <return-value transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </return-value>
+          <parameters>
+            <parameter name="iter" transfer-ownership="none">
+              <type name="PixbufAnimationIter"
+                    c:type="GdkPixbufAnimationIter*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="advance">
+        <callback name="advance">
+          <return-value transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </return-value>
+          <parameters>
+            <parameter name="iter" transfer-ownership="none">
+              <type name="PixbufAnimationIter"
+                    c:type="GdkPixbufAnimationIter*"/>
+            </parameter>
+            <parameter name="current_time"
+                       transfer-ownership="none"
+                       nullable="1"
+                       allow-none="1">
+              <type name="GLib.TimeVal" c:type="const GTimeVal*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+    </record>
+    <callback name="PixbufDestroyNotify" c:type="GdkPixbufDestroyNotify">
+      <return-value transfer-ownership="none">
+        <type name="none" c:type="void"/>
+      </return-value>
+      <parameters>
+        <parameter name="pixels" transfer-ownership="none">
+          <array zero-terminated="0" c:type="guchar*">
+            <type name="guint8"/>
+          </array>
+        </parameter>
+        <parameter name="data"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1"
+                   closure="1">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <enumeration name="PixbufError"
+                 glib:type-name="GdkPixbufError"
+                 glib:get-type="gdk_pixbuf_error_get_type"
+                 c:type="GdkPixbufError"
+                 glib:error-domain="gdk-pixbuf-error-quark">
+      <member name="corrupt_image"
+              value="0"
+              c:identifier="GDK_PIXBUF_ERROR_CORRUPT_IMAGE"
+              glib:nick="corrupt-image"
+              glib:name="GDK_PIXBUF_ERROR_CORRUPT_IMAGE">
+      </member>
+      <member name="insufficient_memory"
+              value="1"
+              c:identifier="GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY"
+              glib:nick="insufficient-memory"
+              glib:name="GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY">
+      </member>
+      <member name="bad_option"
+              value="2"
+              c:identifier="GDK_PIXBUF_ERROR_BAD_OPTION"
+              glib:nick="bad-option"
+              glib:name="GDK_PIXBUF_ERROR_BAD_OPTION">
+      </member>
+      <member name="unknown_type"
+              value="3"
+              c:identifier="GDK_PIXBUF_ERROR_UNKNOWN_TYPE"
+              glib:nick="unknown-type"
+              glib:name="GDK_PIXBUF_ERROR_UNKNOWN_TYPE">
+      </member>
+      <member name="unsupported_operation"
+              value="4"
+              c:identifier="GDK_PIXBUF_ERROR_UNSUPPORTED_OPERATION"
+              glib:nick="unsupported-operation"
+              glib:name="GDK_PIXBUF_ERROR_UNSUPPORTED_OPERATION">
+      </member>
+      <member name="failed"
+              value="5"
+              c:identifier="GDK_PIXBUF_ERROR_FAILED"
+              glib:nick="failed"
+              glib:name="GDK_PIXBUF_ERROR_FAILED">
+      </member>
+      <member name="incomplete_animation"
+              value="6"
+              c:identifier="GDK_PIXBUF_ERROR_INCOMPLETE_ANIMATION"
+              glib:nick="incomplete-animation"
+              glib:name="GDK_PIXBUF_ERROR_INCOMPLETE_ANIMATION">
+      </member>
+      <function name="quark" c:identifier="gdk_pixbuf_error_quark">
+        <return-value transfer-ownership="none">
+          <type name="GLib.Quark" c:type="GQuark"/>
+        </return-value>
+      </function>
+    </enumeration>
+    <record name="PixbufFormat"
+            c:type="GdkPixbufFormat"
+            version="2.2"
+            glib:type-name="GdkPixbufFormat"
+            glib:get-type="gdk_pixbuf_format_get_type"
+            c:symbol-prefix="pixbuf_format">
+      <field name="name" writable="1">
+        <type name="utf8" c:type="gchar*"/>
+      </field>
+      <field name="signature" writable="1">
+        <type name="PixbufModulePattern" c:type="GdkPixbufModulePattern*"/>
+      </field>
+      <field name="domain" writable="1">
+        <type name="utf8" c:type="gchar*"/>
+      </field>
+      <field name="description" writable="1">
+        <type name="utf8" c:type="gchar*"/>
+      </field>
+      <field name="mime_types" writable="1">
+        <array c:type="gchar**">
+          <type name="utf8" c:type="gchar*"/>
+        </array>
+      </field>
+      <field name="extensions" writable="1">
+        <array c:type="gchar**">
+          <type name="utf8" c:type="gchar*"/>
+        </array>
+      </field>
+      <field name="flags" writable="1">
+        <type name="guint32" c:type="guint32"/>
+      </field>
+      <field name="disabled" writable="1">
+        <type name="gboolean" c:type="gboolean"/>
+      </field>
+      <field name="license" writable="1">
+        <type name="utf8" c:type="gchar*"/>
+      </field>
+      <method name="copy" c:identifier="gdk_pixbuf_format_copy" version="2.22">
+        <return-value transfer-ownership="full">
+          <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="const GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="free" c:identifier="gdk_pixbuf_format_free" version="2.22">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_description"
+              c:identifier="gdk_pixbuf_format_get_description"
+              version="2.2">
+        <return-value transfer-ownership="full">
+          <type name="utf8" c:type="gchar*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_extensions"
+              c:identifier="gdk_pixbuf_format_get_extensions"
+              version="2.2">
+        <return-value transfer-ownership="full">
+          <array c:type="gchar**">
+            <type name="utf8"/>
+          </array>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_license"
+              c:identifier="gdk_pixbuf_format_get_license"
+              version="2.6">
+        <return-value transfer-ownership="full">
+          <type name="utf8" c:type="gchar*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_mime_types"
+              c:identifier="gdk_pixbuf_format_get_mime_types"
+              version="2.2">
+        <return-value transfer-ownership="full">
+          <array c:type="gchar**">
+            <type name="utf8"/>
+          </array>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_name"
+              c:identifier="gdk_pixbuf_format_get_name"
+              version="2.2">
+        <return-value transfer-ownership="full">
+          <type name="utf8" c:type="gchar*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="is_disabled"
+              c:identifier="gdk_pixbuf_format_is_disabled"
+              version="2.6">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="is_save_option_supported"
+              c:identifier="gdk_pixbuf_format_is_save_option_supported"
+              version="2.36">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+          <parameter name="option_key" transfer-ownership="none">
+            <type name="utf8" c:type="const gchar*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="is_scalable"
+              c:identifier="gdk_pixbuf_format_is_scalable"
+              version="2.6">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="is_writable"
+              c:identifier="gdk_pixbuf_format_is_writable"
+              version="2.2">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="set_disabled"
+              c:identifier="gdk_pixbuf_format_set_disabled"
+              version="2.6">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="format" transfer-ownership="none">
+            <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+          </instance-parameter>
+          <parameter name="disabled" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+        </parameters>
+      </method>
+    </record>
+    <bitfield name="PixbufFormatFlags"
+              version="2.2"
+              c:type="GdkPixbufFormatFlags">
+      <member name="writable"
+              value="1"
+              c:identifier="GDK_PIXBUF_FORMAT_WRITABLE">
+      </member>
+      <member name="scalable"
+              value="2"
+              c:identifier="GDK_PIXBUF_FORMAT_SCALABLE">
+      </member>
+      <member name="threadsafe"
+              value="4"
+              c:identifier="GDK_PIXBUF_FORMAT_THREADSAFE">
+      </member>
+    </bitfield>
+    <class name="PixbufLoader"
+           c:symbol-prefix="pixbuf_loader"
+           c:type="GdkPixbufLoader"
+           parent="GObject.Object"
+           glib:type-name="GdkPixbufLoader"
+           glib:get-type="gdk_pixbuf_loader_get_type"
+           glib:type-struct="PixbufLoaderClass">
+      <constructor name="new" c:identifier="gdk_pixbuf_loader_new">
+        <return-value transfer-ownership="full">
+          <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+        </return-value>
+      </constructor>
+      <constructor name="new_with_mime_type"
+                   c:identifier="gdk_pixbuf_loader_new_with_mime_type"
+                   version="2.4"
+                   throws="1">
+        <return-value transfer-ownership="full">
+          <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+        </return-value>
+        <parameters>
+          <parameter name="mime_type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <constructor name="new_with_type"
+                   c:identifier="gdk_pixbuf_loader_new_with_type"
+                   throws="1">
+        <return-value transfer-ownership="full">
+          <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+        </return-value>
+        <parameters>
+          <parameter name="image_type" transfer-ownership="none">
+            <type name="utf8" c:type="const char*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <virtual-method name="area_prepared">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="area_updated">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+          <parameter name="x" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="y" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="closed">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+        </parameters>
+      </virtual-method>
+      <virtual-method name="size_prepared">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </virtual-method>
+      <method name="close" c:identifier="gdk_pixbuf_loader_close" throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_animation"
+              c:identifier="gdk_pixbuf_loader_get_animation">
+        <return-value transfer-ownership="none" nullable="1">
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_format"
+              c:identifier="gdk_pixbuf_loader_get_format"
+              version="2.2">
+        <return-value transfer-ownership="none" nullable="1">
+          <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="get_pixbuf" c:identifier="gdk_pixbuf_loader_get_pixbuf">
+        <return-value transfer-ownership="none" nullable="1">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="set_size"
+              c:identifier="gdk_pixbuf_loader_set_size"
+              version="2.2">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="int"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="write" c:identifier="gdk_pixbuf_loader_write" throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+          <parameter name="buf" transfer-ownership="none">
+            <array length="1" zero-terminated="0" c:type="const guchar*">
+              <type name="guint8" c:type="guchar"/>
+            </array>
+          </parameter>
+          <parameter name="count" transfer-ownership="none">
+            <type name="gsize" c:type="gsize"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="write_bytes"
+              c:identifier="gdk_pixbuf_loader_write_bytes"
+              version="2.30"
+              throws="1">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="loader" transfer-ownership="none">
+            <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+          </instance-parameter>
+          <parameter name="buffer" transfer-ownership="none">
+            <type name="GLib.Bytes" c:type="GBytes*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <field name="parent_instance" readable="0" private="1">
+        <type name="GObject.Object" c:type="GObject"/>
+      </field>
+      <field name="priv" readable="0" private="1">
+        <type name="gpointer" c:type="gpointer"/>
+      </field>
+      <glib:signal name="area-prepared" when="last">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+      </glib:signal>
+      <glib:signal name="area-updated" when="last">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <parameter name="x" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="y" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+        </parameters>
+      </glib:signal>
+      <glib:signal name="closed" when="last">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+      </glib:signal>
+      <glib:signal name="size-prepared" when="last">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+        </parameters>
+      </glib:signal>
+    </class>
+    <record name="PixbufLoaderClass"
+            c:type="GdkPixbufLoaderClass"
+            glib:is-gtype-struct-for="PixbufLoader">
+      <field name="parent_class">
+        <type name="GObject.ObjectClass" c:type="GObjectClass"/>
+      </field>
+      <field name="size_prepared">
+        <callback name="size_prepared">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+          <parameters>
+            <parameter name="loader" transfer-ownership="none">
+              <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+            </parameter>
+            <parameter name="width" transfer-ownership="none">
+              <type name="gint" c:type="int"/>
+            </parameter>
+            <parameter name="height" transfer-ownership="none">
+              <type name="gint" c:type="int"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="area_prepared">
+        <callback name="area_prepared">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+          <parameters>
+            <parameter name="loader" transfer-ownership="none">
+              <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="area_updated">
+        <callback name="area_updated">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+          <parameters>
+            <parameter name="loader" transfer-ownership="none">
+              <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+            </parameter>
+            <parameter name="x" transfer-ownership="none">
+              <type name="gint" c:type="int"/>
+            </parameter>
+            <parameter name="y" transfer-ownership="none">
+              <type name="gint" c:type="int"/>
+            </parameter>
+            <parameter name="width" transfer-ownership="none">
+              <type name="gint" c:type="int"/>
+            </parameter>
+            <parameter name="height" transfer-ownership="none">
+              <type name="gint" c:type="int"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+      <field name="closed">
+        <callback name="closed">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+          <parameters>
+            <parameter name="loader" transfer-ownership="none">
+              <type name="PixbufLoader" c:type="GdkPixbufLoader*"/>
+            </parameter>
+          </parameters>
+        </callback>
+      </field>
+    </record>
+    <record name="PixbufModule" c:type="GdkPixbufModule">
+      <field name="module_name" writable="1">
+        <type name="utf8" c:type="char*"/>
+      </field>
+      <field name="module_path" writable="1">
+        <type name="utf8" c:type="char*"/>
+      </field>
+      <field name="module" writable="1">
+        <type name="GModule.Module" c:type="GModule*"/>
+      </field>
+      <field name="info" writable="1">
+        <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+      </field>
+      <field name="load" writable="1">
+        <type name="PixbufModuleLoadFunc" c:type="GdkPixbufModuleLoadFunc"/>
+      </field>
+      <field name="load_xpm_data" writable="1">
+        <type name="PixbufModuleLoadXpmDataFunc"
+              c:type="GdkPixbufModuleLoadXpmDataFunc"/>
+      </field>
+      <field name="begin_load" introspectable="0" writable="1">
+        <type name="PixbufModuleBeginLoadFunc"
+              c:type="GdkPixbufModuleBeginLoadFunc"/>
+      </field>
+      <field name="stop_load" writable="1">
+        <type name="PixbufModuleStopLoadFunc"
+              c:type="GdkPixbufModuleStopLoadFunc"/>
+      </field>
+      <field name="load_increment" writable="1">
+        <type name="PixbufModuleIncrementLoadFunc"
+              c:type="GdkPixbufModuleIncrementLoadFunc"/>
+      </field>
+      <field name="load_animation" writable="1">
+        <type name="PixbufModuleLoadAnimationFunc"
+              c:type="GdkPixbufModuleLoadAnimationFunc"/>
+      </field>
+      <field name="save" writable="1">
+        <type name="PixbufModuleSaveFunc" c:type="GdkPixbufModuleSaveFunc"/>
+      </field>
+      <field name="save_to_callback" introspectable="0" writable="1">
+        <type name="PixbufModuleSaveCallbackFunc"
+              c:type="GdkPixbufModuleSaveCallbackFunc"/>
+      </field>
+      <field name="is_save_option_supported" writable="1">
+        <type name="PixbufModuleSaveOptionSupportedFunc"
+              c:type="GdkPixbufModuleSaveOptionSupportedFunc"/>
+      </field>
+      <field name="_reserved1" introspectable="0">
+        <callback name="_reserved1">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+        </callback>
+      </field>
+      <field name="_reserved2" introspectable="0">
+        <callback name="_reserved2">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+        </callback>
+      </field>
+      <field name="_reserved3" introspectable="0">
+        <callback name="_reserved3">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+        </callback>
+      </field>
+      <field name="_reserved4" introspectable="0">
+        <callback name="_reserved4">
+          <return-value transfer-ownership="none">
+            <type name="none" c:type="void"/>
+          </return-value>
+        </callback>
+      </field>
+    </record>
+    <callback name="PixbufModuleBeginLoadFunc"
+              c:type="GdkPixbufModuleBeginLoadFunc"
+              introspectable="0"
+              throws="1">
+      <return-value transfer-ownership="full" nullable="1">
+        <type name="gpointer" c:type="gpointer"/>
+      </return-value>
+      <parameters>
+        <parameter name="size_func" transfer-ownership="none">
+          <type name="PixbufModuleSizeFunc" c:type="GdkPixbufModuleSizeFunc"/>
+        </parameter>
+        <parameter name="prepared_func" transfer-ownership="none">
+          <type name="PixbufModulePreparedFunc"
+                c:type="GdkPixbufModulePreparedFunc"/>
+        </parameter>
+        <parameter name="updated_func" transfer-ownership="none" closure="3">
+          <type name="PixbufModuleUpdatedFunc"
+                c:type="GdkPixbufModuleUpdatedFunc"/>
+        </parameter>
+        <parameter name="user_data"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1"
+                   closure="3">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleFillInfoFunc"
+              c:type="GdkPixbufModuleFillInfoFunc"
+              version="2.2">
+      <return-value transfer-ownership="none">
+        <type name="none" c:type="void"/>
+      </return-value>
+      <parameters>
+        <parameter name="info" transfer-ownership="none">
+          <type name="PixbufFormat" c:type="GdkPixbufFormat*"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleFillVtableFunc"
+              c:type="GdkPixbufModuleFillVtableFunc"
+              version="2.2">
+      <return-value transfer-ownership="none">
+        <type name="none" c:type="void"/>
+      </return-value>
+      <parameters>
+        <parameter name="module" transfer-ownership="none">
+          <type name="PixbufModule" c:type="GdkPixbufModule*"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleIncrementLoadFunc"
+              c:type="GdkPixbufModuleIncrementLoadFunc"
+              throws="1">
+      <return-value transfer-ownership="none">
+        <type name="gboolean" c:type="gboolean"/>
+      </return-value>
+      <parameters>
+        <parameter name="context"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+        <parameter name="buf" transfer-ownership="none">
+          <array length="2" zero-terminated="0" c:type="const guchar*">
+            <type name="guint8"/>
+          </array>
+        </parameter>
+        <parameter name="size" transfer-ownership="none">
+          <type name="guint" c:type="guint"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleLoadAnimationFunc"
+              c:type="GdkPixbufModuleLoadAnimationFunc"
+              throws="1">
+      <return-value transfer-ownership="full">
+        <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+      </return-value>
+      <parameters>
+        <parameter name="f"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <type name="gpointer" c:type="FILE*"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleLoadFunc"
+              c:type="GdkPixbufModuleLoadFunc"
+              throws="1">
+      <return-value transfer-ownership="full">
+        <type name="Pixbuf" c:type="GdkPixbuf*"/>
+      </return-value>
+      <parameters>
+        <parameter name="f"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <type name="gpointer" c:type="FILE*"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleLoadXpmDataFunc"
+              c:type="GdkPixbufModuleLoadXpmDataFunc">
+      <return-value transfer-ownership="full">
+        <type name="Pixbuf" c:type="GdkPixbuf*"/>
+      </return-value>
+      <parameters>
+        <parameter name="data" transfer-ownership="none">
+          <array c:type="const char**">
+            <type name="utf8" c:type="char*"/>
+          </array>
+        </parameter>
+      </parameters>
+    </callback>
+    <record name="PixbufModulePattern"
+            c:type="GdkPixbufModulePattern"
+            version="2.2">
+      <field name="prefix" writable="1">
+        <type name="utf8" c:type="char*"/>
+      </field>
+      <field name="mask" writable="1">
+        <type name="utf8" c:type="char*"/>
+      </field>
+      <field name="relevance" writable="1">
+        <type name="gint" c:type="int"/>
+      </field>
+    </record>
+    <callback name="PixbufModulePreparedFunc"
+              c:type="GdkPixbufModulePreparedFunc"
+              version="2.2">
+      <return-value transfer-ownership="none">
+        <type name="none" c:type="void"/>
+      </return-value>
+      <parameters>
+        <parameter name="pixbuf" transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </parameter>
+        <parameter name="anim" transfer-ownership="none">
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </parameter>
+        <parameter name="user_data"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1"
+                   closure="2">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleSaveCallbackFunc"
+              c:type="GdkPixbufModuleSaveCallbackFunc"
+              introspectable="0"
+              throws="1">
+      <return-value transfer-ownership="none">
+        <type name="gboolean" c:type="gboolean"/>
+      </return-value>
+      <parameters>
+        <parameter name="save_func" transfer-ownership="none" closure="1">
+          <type name="PixbufSaveFunc" c:type="GdkPixbufSaveFunc"/>
+        </parameter>
+        <parameter name="user_data"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1"
+                   closure="1">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+        <parameter name="pixbuf" transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </parameter>
+        <parameter name="option_keys"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <array c:type="gchar**">
+            <type name="utf8" c:type="gchar*"/>
+          </array>
+        </parameter>
+        <parameter name="option_values"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <array c:type="gchar**">
+            <type name="utf8" c:type="gchar*"/>
+          </array>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleSaveFunc"
+              c:type="GdkPixbufModuleSaveFunc"
+              throws="1">
+      <return-value transfer-ownership="none">
+        <type name="gboolean" c:type="gboolean"/>
+      </return-value>
+      <parameters>
+        <parameter name="f"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <type name="gpointer" c:type="FILE*"/>
+        </parameter>
+        <parameter name="pixbuf" transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </parameter>
+        <parameter name="param_keys"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <array c:type="gchar**">
+            <type name="utf8" c:type="gchar*"/>
+          </array>
+        </parameter>
+        <parameter name="param_values"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1">
+          <array c:type="gchar**">
+            <type name="utf8" c:type="gchar*"/>
+          </array>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleSaveOptionSupportedFunc"
+              c:type="GdkPixbufModuleSaveOptionSupportedFunc">
+      <return-value transfer-ownership="none">
+        <type name="gboolean" c:type="gboolean"/>
+      </return-value>
+      <parameters>
+        <parameter name="option_key" transfer-ownership="none">
+          <type name="utf8" c:type="const gchar*"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleSizeFunc"
+              c:type="GdkPixbufModuleSizeFunc"
+              version="2.2">
+      <return-value transfer-ownership="none">
+        <type name="none" c:type="void"/>
+      </return-value>
+      <parameters>
+        <parameter name="width" transfer-ownership="none">
+          <type name="gint" c:type="gint*"/>
+        </parameter>
+        <parameter name="height" transfer-ownership="none">
+          <type name="gint" c:type="gint*"/>
+        </parameter>
+        <parameter name="user_data"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1"
+                   closure="2">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleStopLoadFunc"
+              c:type="GdkPixbufModuleStopLoadFunc"
+              throws="1">
+      <return-value transfer-ownership="none">
+        <type name="gboolean" c:type="gboolean"/>
+      </return-value>
+      <parameters>
+        <parameter name="context"
+                   transfer-ownership="full"
+                   nullable="1"
+                   allow-none="1">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <callback name="PixbufModuleUpdatedFunc"
+              c:type="GdkPixbufModuleUpdatedFunc"
+              version="2.2">
+      <return-value transfer-ownership="none">
+        <type name="none" c:type="void"/>
+      </return-value>
+      <parameters>
+        <parameter name="pixbuf" transfer-ownership="none">
+          <type name="Pixbuf" c:type="GdkPixbuf*"/>
+        </parameter>
+        <parameter name="x" transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </parameter>
+        <parameter name="y" transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </parameter>
+        <parameter name="width" transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </parameter>
+        <parameter name="height" transfer-ownership="none">
+          <type name="gint" c:type="int"/>
+        </parameter>
+        <parameter name="user_data"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1"
+                   closure="5">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <class name="PixbufNonAnim"
+           c:symbol-prefix="pixbuf_non_anim"
+           parent="PixbufAnimation"
+           glib:type-name="GdkPixbufNonAnim"
+           glib:get-type="gdk_pixbuf_non_anim_get_type">
+      <constructor name="new" c:identifier="gdk_pixbuf_non_anim_new">
+        <return-value transfer-ownership="full">
+          <type name="PixbufAnimation" c:type="GdkPixbufAnimation*"/>
+        </return-value>
+        <parameters>
+          <parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+        </parameters>
+      </constructor>
+    </class>
+    <enumeration name="PixbufRotation"
+                 glib:type-name="GdkPixbufRotation"
+                 glib:get-type="gdk_pixbuf_rotation_get_type"
+                 c:type="GdkPixbufRotation">
+      <member name="none"
+              value="0"
+              c:identifier="GDK_PIXBUF_ROTATE_NONE"
+              glib:nick="none"
+              glib:name="GDK_PIXBUF_ROTATE_NONE">
+      </member>
+      <member name="counterclockwise"
+              value="90"
+              c:identifier="GDK_PIXBUF_ROTATE_COUNTERCLOCKWISE"
+              glib:nick="counterclockwise"
+              glib:name="GDK_PIXBUF_ROTATE_COUNTERCLOCKWISE">
+      </member>
+      <member name="upsidedown"
+              value="180"
+              c:identifier="GDK_PIXBUF_ROTATE_UPSIDEDOWN"
+              glib:nick="upsidedown"
+              glib:name="GDK_PIXBUF_ROTATE_UPSIDEDOWN">
+      </member>
+      <member name="clockwise"
+              value="270"
+              c:identifier="GDK_PIXBUF_ROTATE_CLOCKWISE"
+              glib:nick="clockwise"
+              glib:name="GDK_PIXBUF_ROTATE_CLOCKWISE">
+      </member>
+    </enumeration>
+    <callback name="PixbufSaveFunc" c:type="GdkPixbufSaveFunc" version="2.4">
+      <return-value transfer-ownership="none">
+        <type name="gboolean" c:type="gboolean"/>
+      </return-value>
+      <parameters>
+        <parameter name="buf" transfer-ownership="none">
+          <array length="1" zero-terminated="0" c:type="const gchar*">
+            <type name="guint8"/>
+          </array>
+        </parameter>
+        <parameter name="count" transfer-ownership="none">
+          <type name="gsize" c:type="gsize"/>
+        </parameter>
+        <parameter name="error"
+                   direction="out"
+                   caller-allocates="0"
+                   transfer-ownership="full">
+          <type name="GLib.Error" c:type="GError**"/>
+        </parameter>
+        <parameter name="data"
+                   transfer-ownership="none"
+                   nullable="1"
+                   allow-none="1"
+                   closure="3">
+          <type name="gpointer" c:type="gpointer"/>
+        </parameter>
+      </parameters>
+    </callback>
+    <class name="PixbufSimpleAnim"
+           c:symbol-prefix="pixbuf_simple_anim"
+           c:type="GdkPixbufSimpleAnim"
+           parent="PixbufAnimation"
+           glib:type-name="GdkPixbufSimpleAnim"
+           glib:get-type="gdk_pixbuf_simple_anim_get_type"
+           glib:type-struct="PixbufSimpleAnimClass">
+      <constructor name="new"
+                   c:identifier="gdk_pixbuf_simple_anim_new"
+                   version="2.8">
+        <return-value transfer-ownership="full">
+          <type name="PixbufSimpleAnim" c:type="GdkPixbufSimpleAnim*"/>
+        </return-value>
+        <parameters>
+          <parameter name="width" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="height" transfer-ownership="none">
+            <type name="gint" c:type="gint"/>
+          </parameter>
+          <parameter name="rate" transfer-ownership="none">
+            <type name="gfloat" c:type="gfloat"/>
+          </parameter>
+        </parameters>
+      </constructor>
+      <method name="add_frame"
+              c:identifier="gdk_pixbuf_simple_anim_add_frame"
+              version="2.8">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufSimpleAnim" c:type="GdkPixbufSimpleAnim*"/>
+          </instance-parameter>
+          <parameter name="pixbuf" transfer-ownership="none">
+            <type name="Pixbuf" c:type="GdkPixbuf*"/>
+          </parameter>
+        </parameters>
+      </method>
+      <method name="get_loop"
+              c:identifier="gdk_pixbuf_simple_anim_get_loop"
+              glib:get-property="loop"
+              version="2.18">
+        <return-value transfer-ownership="none">
+          <type name="gboolean" c:type="gboolean"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufSimpleAnim" c:type="GdkPixbufSimpleAnim*"/>
+          </instance-parameter>
+        </parameters>
+      </method>
+      <method name="set_loop"
+              c:identifier="gdk_pixbuf_simple_anim_set_loop"
+              glib:set-property="loop"
+              version="2.18">
+        <return-value transfer-ownership="none">
+          <type name="none" c:type="void"/>
+        </return-value>
+        <parameters>
+          <instance-parameter name="animation" transfer-ownership="none">
+            <type name="PixbufSimpleAnim" c:type="GdkPixbufSimpleAnim*"/>
+          </instance-parameter>
+          <parameter name="loop" transfer-ownership="none">
+            <type name="gboolean" c:type="gboolean"/>
+          </parameter>
+        </parameters>
+      </method>
+      <property name="loop"
+                version="2.18"
+                writable="1"
+                transfer-ownership="none"
+                setter="set_loop"
+                getter="get_loop"
+                default-value="FALSE">
+        <type name="gboolean" c:type="gboolean"/>
+      </property>
+    </class>
+    <record name="PixbufSimpleAnimClass"
+            c:type="GdkPixbufSimpleAnimClass"
+            disguised="1"
+            opaque="1"
+            glib:is-gtype-struct-for="PixbufSimpleAnim">
+    </record>
+    <class name="PixbufSimpleAnimIter"
+           c:symbol-prefix="pixbuf_simple_anim_iter"
+           parent="PixbufAnimationIter"
+           glib:type-name="GdkPixbufSimpleAnimIter"
+           glib:get-type="gdk_pixbuf_simple_anim_iter_get_type">
+    </class>
+    <function name="pixbuf_error_quark"
+              c:identifier="gdk_pixbuf_error_quark"
+              moved-to="PixbufError.quark">
+      <return-value transfer-ownership="none">
+        <type name="GLib.Quark" c:type="GQuark"/>
+      </return-value>
+    </function>
+  </namespace>
+</repository>

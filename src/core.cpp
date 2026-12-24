@@ -1958,6 +1958,10 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
   case QEvent::KeyPress:
   case QEvent::KeyRelease: {
     if (gtkqt_synthetic_key) return false;
+    /* a key the grabbing window passed on to its focus widget comes back
+     * up to it when nobody takes it (Shift alone): GTK delivers it once */
+    static QWidget *grab_forwarding = nullptr;
+    if (qw == grab_forwarding) return true;
     auto *ke = static_cast<QKeyEvent *> (e);
     QByteArray txt = ke->text ().toUtf8 ();
     ev.key.type = e->type () == QEvent::KeyPress ? GDK_KEY_PRESS : GDK_KEY_RELEASE;
@@ -1981,7 +1985,10 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
       if (f && f != qw && f->window () == qw) {
         QKeyEvent copy (ke->type (), ke->key (), ke->modifiers (), ke->nativeScanCode (), ke->nativeVirtualKey (),
                         ke->nativeModifiers (), ke->text (), ke->isAutoRepeat (), ke->count ());
+        QPointer<QWidget> outer = grab_forwarding;
+        grab_forwarding = qw;
         QApplication::sendEvent (f, &copy);
+        grab_forwarding = outer;
         return true;
       }
     }
@@ -2815,22 +2822,60 @@ void gtk_widget_set_css_classes (GtkWidget *widget, const char **classes)
 }
 
 /* GtkStyleContext is just the widget in disguise. */
-GtkStyleContext *gtk_widget_get_style_context (GtkWidget *widget) { return (GtkStyleContext *) widget; }
+} /* extern "C" */
+/* GtkStyleContext: one per widget, made when asked for; its state is kept
+ * on the widget. The library's own code may still pass the widget itself
+ * as a context: gtkqt_ctx_widget takes either. */
+struct _GtkStyleContext { GObject parent_instance; GtkWidget *widget; };
+typedef struct { GObjectClass parent_class; void (*changed) (GtkStyleContext *); } GtkStyleContextClass;
+G_DEFINE_TYPE (GtkStyleContext, gtk_style_context, G_TYPE_OBJECT)
+static void gtk_style_context_init (GtkStyleContext *) {}
+static void gtk_style_context_class_init (GtkStyleContextClass *klass)
+{
+  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkStyleContextClass, changed),
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+}
+GtkWidget *gtkqt_ctx_widget (GtkStyleContext *c)
+{
+  if (!c) return nullptr;
+  if (G_TYPE_CHECK_INSTANCE_TYPE (c, gtk_style_context_get_type ())) return c->widget;
+  return (GtkWidget *) c;
+}
+extern "C" {
+GtkStyleContext *gtk_widget_get_style_context (GtkWidget *widget)
+{
+  if (!widget) return nullptr;
+  auto *c = (GtkStyleContext *) g_object_get_data (G_OBJECT (widget), "gtkqt-style-context");
+  if (!c) {
+    c = (GtkStyleContext *) g_object_new (gtk_style_context_get_type (), nullptr);
+    c->widget = widget;
+    g_object_set_data_full (G_OBJECT (widget), "gtkqt-style-context", c, [] (gpointer p) {
+      auto *ctx = (GtkStyleContext *) p;
+      ctx->widget = nullptr;
+      g_object_unref (ctx);
+    });
+    /* the widget's style computed again: the context changed */
+    g_signal_connect_object (widget, "style-updated", G_CALLBACK (+[] (GtkStyleContext *ctx) {
+      g_signal_emit_by_name (ctx, "changed");
+    }), c, G_CONNECT_SWAPPED);
+  }
+  return c;
+}
 /* inside gtk_style_context_save (): the context's classes only, for
  * drawing; the Qt widget keeps its look */
 void gtk_style_context_add_class (GtkStyleContext *c, const gchar *n)
 {
-  GtkWidget *w = (GtkWidget *) c;
+  GtkWidget *w = gtkqt_ctx_widget (c);
   if (gtkqt_style_context_saved (c)) { QString cls = gtkqt_str (n); if (!w->priv->css_classes.contains (cls)) w->priv->css_classes.append (cls); }
   else gtk_widget_add_css_class (w, n);
 }
 void gtk_style_context_remove_class (GtkStyleContext *c, const gchar *n)
 {
-  GtkWidget *w = (GtkWidget *) c;
+  GtkWidget *w = gtkqt_ctx_widget (c);
   if (gtkqt_style_context_saved (c)) w->priv->css_classes.removeAll (gtkqt_str (n));
   else gtk_widget_remove_css_class (w, n);
 }
-gboolean gtk_style_context_has_class (GtkStyleContext *c, const gchar *n) { return gtk_widget_has_css_class ((GtkWidget *) c, n); }
+gboolean gtk_style_context_has_class (GtkStyleContext *c, const gchar *n) { return gtk_widget_has_css_class (gtkqt_ctx_widget (c), n); }
 
 } /* extern "C" */
 

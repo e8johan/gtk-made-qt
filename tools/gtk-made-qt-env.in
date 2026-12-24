@@ -5,7 +5,8 @@
 #   gtk-made-qt-env make ...       run one command with them set
 #
 # pkg-config gtk+-2.0 / gtk+-3.0 / gtk4 (and -lgtk-x11-2.0 ...) then resolve
-# to GTK made Qt, linked statically.
+# to GTK made Qt, linked statically. GObject introspection (g-ir-scanner,
+# PyGObject) finds GTK made Qt's Gtk-3.0 / Gdk-3.0 / GdkPixbuf-2.0 first.
 #
 #   gtk-made-qt-env --shared ...   link the shared library instead: for
 #                                  programs whose plugins or own shared
@@ -15,10 +16,14 @@ if [ "$1" = "--shared" ]; then libdir="$libdir/shared"; shift; fi
 pcpath="$libdir/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 ldflags="-L$libdir${LDFLAGS:+ $LDFLAGS}"
 path="$libdir/bin:$PATH"
+girpath="@GTKQT_ENV_GIRDIR@${GI_GIR_PATH:+:$GI_GIR_PATH}"
+typelibpath="@GTKQT_ENV_TYPELIBDIR@${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
 if [ $# -eq 0 ]; then
   printf 'export PKG_CONFIG_PATH="%s"\n' "$pcpath"
   printf 'export LDFLAGS="%s"\n' "$ldflags"
   printf 'export PATH="%s"\n' "$path"
+  printf 'export GI_GIR_PATH="%s"\n' "$girpath"
+  printf 'export GI_TYPELIB_PATH="%s"\n' "$typelibpath"
   exit 0
 fi
-PKG_CONFIG_PATH="$pcpath" LDFLAGS="$ldflags" PATH="$path" exec "$@"
+PKG_CONFIG_PATH="$pcpath" LDFLAGS="$ldflags" PATH="$path" GI_GIR_PATH="$girpath" GI_TYPELIB_PATH="$typelibpath" exec "$@"

@@ -206,7 +206,8 @@ typedef void (*GtkQtPropGet) (GObject *object, GValue *value);
 void gtkqt_prop (gpointer klass, GParamSpec *pspec, GtkQtPropSet set, GtkQtPropGet get);
 extern "C" void gtkqt_cairo_set_window (cairo_t *cr, GdkWindow *window);   /* for gtk_cairo_should_draw_window */
 extern "C" bool gtkqt_buildable_overrides (GObject *o, bool internal);   /* a class answering GtkBuilder itself */
-extern "C" bool gtkqt_style_context_saved (GtkStyleContext *c);   /* within gtk_style_context_save () */
+extern "C" bool gtkqt_style_context_saved (GtkStyleContext *c);
+GtkWidget *gtkqt_ctx_widget (GtkStyleContext *c);   /* a style context's widget (or the widget passed as one) */   /* within gtk_style_context_save () */
 extern "C" void gtkqt_dnd_attach (GtkWidget *w);   /* drag destination/source filters, once the Qt side exists */
 bool gtkqt_class_size (GtkWidget *w, QSize qt_hint, QSize qt_min, QSize *hint, QSize *min);   /* a program class's own sizes */
 const char *gtkqt_current_pspec_name (void);

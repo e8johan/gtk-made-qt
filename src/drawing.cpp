@@ -405,6 +405,21 @@ static GType pad_type ()
   return t;
 }
 
+/* the controllers' GTypes under GTK's function names (language bindings
+ * look them up by these) */
+extern "C" {
+GType gtk_gesture_click_get_type (void) { return click_type (); }
+GType gtk_gesture_drag_get_type (void) { return drag_type (); }
+GType gtk_event_controller_key_get_type (void) { return key_type (); }
+GType gtk_event_controller_motion_get_type (void) { return motion_type (); }
+GType gtk_event_controller_scroll_get_type (void) { return scroll_type (); }
+GType gtk_event_controller_focus_get_type (void) { return focus_type (); }
+GType gtk_gesture_zoom_get_type (void) { return zoom_type (); }
+GType gtk_gesture_rotate_get_type (void) { return rotate_type (); }
+GType gtk_gesture_long_press_get_type (void) { return long_press_type (); }
+GType gtk_pad_controller_get_type (void) { return pad_type (); }
+}
+
 static GtkEventController *ctrl_new (GType t, CtrlKind kind)
 {
   auto *c = (GtkEventController *) g_object_new (t, nullptr);

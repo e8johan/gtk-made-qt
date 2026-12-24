@@ -191,7 +191,33 @@ static void gtk_action_class_init (GtkActionClass *klass)
     gtkqt_prop (klass, g_param_spec_boolean (name, nullptr, nullptr, TRUE, RW), [] (GObject *, const GValue *) {}, nullptr);
 }
 
-GType gtk_toggle_action_get_type (void) { return gtk_action_get_type (); }
+/* GtkToggleAction and GtkRadioAction: subclasses with the same instance,
+ * marked as toggles from their instance init */
+static void toggle_action_instance_init (GTypeInstance *i, gpointer) { act (i)->toggle = true; }
+static GType action_subtype (GType parent, const char *name, GClassInitFunc class_init)
+{
+  GTypeQuery q;
+  g_type_query (parent, &q);
+  return g_type_register_static_simple (parent, g_intern_static_string (name), q.class_size, class_init,
+                                        q.instance_size, toggle_action_instance_init, (GTypeFlags) 0);
+}
+GType gtk_toggle_action_get_type (void)
+{
+  static gsize id = 0;
+  if (g_once_init_enter (&id)) g_once_init_leave (&id, action_subtype (gtk_action_get_type (), "GtkToggleAction", nullptr));
+  return id;
+}
+GType gtk_radio_action_get_type (void)
+{
+  static gsize id = 0;
+  if (g_once_init_enter (&id))
+    g_once_init_leave (&id, action_subtype (gtk_toggle_action_get_type (), "GtkRadioAction", [] (gpointer klass, gpointer) {
+      gtkqt_prop (klass, g_param_spec_int ("current-value", nullptr, nullptr, G_MININT, G_MAXINT, 0, RW),
+                  [] (GObject *o, const GValue *v) { gtk_radio_action_set_current_value ((GtkRadioAction *) o, g_value_get_int (v)); },
+                  [] (GObject *o, GValue *v) { g_value_set_int (v, gtk_radio_action_get_current_value ((GtkRadioAction *) o)); });
+    }));
+  return id;
+}
 
 static void action_set_active (GtkAction *a, bool on, bool emit)
 {
@@ -287,9 +313,10 @@ static void group_finalize (GObject *o)
 }
 static void gtk_action_group_class_init (GtkActionGroupClass *klass) { G_OBJECT_CLASS (klass)->finalize = group_finalize; }
 
-static GtkAction *action_from_entry (const char *name, const char *stock, const char *label, const char *accel, const char *tooltip)
+static GtkAction *action_from_entry (const char *name, const char *stock, const char *label, const char *accel, const char *tooltip,
+                                     GType type = GTK_TYPE_ACTION)
 {
-  GtkAction *a = gtk_action_new (name, label, tooltip, stock);
+  auto *a = (GtkAction *) g_object_new (type, "name", name, "label", label, "tooltip", tooltip, "stock-id", stock, nullptr);
   ActionData *d = act (a);
   if (!label && stock) d->label = gtkqt_stock_label (stock).replace ('&', '_');
   d->accel = gtkqt_str (accel);
@@ -328,8 +355,7 @@ void gtk_action_group_add_toggle_actions (GtkActionGroup *g, const GtkToggleActi
 {
   for (guint i = 0; i < n; i++) {
     const GtkToggleActionEntry &e = entries[i];
-    GtkAction *a = action_from_entry (e.name, e.stock_id, e.label, e.accelerator, e.tooltip);
-    act (a)->toggle = true;
+    GtkAction *a = action_from_entry (e.name, e.stock_id, e.label, e.accelerator, e.tooltip, gtk_toggle_action_get_type ());
     act (a)->active = e.is_active;
     if (e.callback) g_signal_connect (a, "activate", e.callback, user_data);
     gtk_action_group_add_action (g, a);
@@ -344,8 +370,7 @@ void gtk_action_group_add_radio_actions (GtkActionGroup *g, const GtkRadioAction
   QList<GtkAction *> made;
   for (guint i = 0; i < n; i++) {
     const GtkRadioActionEntry &e = entries[i];
-    GtkAction *a = action_from_entry (e.name, e.stock_id, e.label, e.accelerator, e.tooltip);
-    act (a)->toggle = true;
+    GtkAction *a = action_from_entry (e.name, e.stock_id, e.label, e.accelerator, e.tooltip, gtk_radio_action_get_type ());
     act (a)->radio_value = e.value;
     act (a)->active = e.value == value;
     group = g_slist_append (group, a);
@@ -362,6 +387,51 @@ GList *gtk_action_group_list_actions (GtkActionGroup *g)
   GList *l = nullptr;
   for (GtkAction *a : grp (g)->actions) l = g_list_append (l, a);
   return l;
+}
+
+GtkToggleAction *gtk_toggle_action_new (const gchar *name, const gchar *label, const gchar *tooltip, const gchar *stock_id)
+{
+  return (GtkToggleAction *) g_object_new (gtk_toggle_action_get_type (), "name", name, "label", label,
+                                           "tooltip", tooltip, "stock-id", stock_id, nullptr);
+}
+void gtk_toggle_action_toggled (GtkToggleAction *action) { g_signal_emit_by_name (action, "toggled"); }
+
+GtkRadioAction *gtk_radio_action_new (const gchar *name, const gchar *label, const gchar *tooltip, const gchar *stock_id, gint value)
+{
+  return (GtkRadioAction *) g_object_new (gtk_radio_action_get_type (), "name", name, "label", label,
+                                          "tooltip", tooltip, "stock-id", stock_id, "value", value, nullptr);
+}
+GSList *gtk_radio_action_get_group (GtkRadioAction *action)
+{
+  ActionData *d = act (action);
+  if (!d->radio_group) d->radio_group = g_slist_append (nullptr, action);
+  return d->radio_group;
+}
+/* every member shares one list: a change of its head goes to all of them */
+static void radio_group_relink (GSList *group)
+{
+  for (GSList *l = group; l; l = l->next) act (l->data)->radio_group = group;
+}
+void gtk_radio_action_set_group (GtkRadioAction *action, GSList *group)
+{
+  ActionData *d = act (action);
+  if (d->radio_group == group && g_slist_find (group, action)) return;
+  if (d->radio_group) {   /* leave the old group */
+    GSList *rest = g_slist_remove (d->radio_group, action);
+    radio_group_relink (rest);
+    d->radio_group = nullptr;
+  }
+  if (group) {
+    group = g_slist_append (group, action);
+    radio_group_relink (group);
+    if (d->active) action_set_active (action, false, true);
+  } else {
+    d->radio_group = g_slist_append (nullptr, action);
+  }
+}
+void gtk_radio_action_join_group (GtkRadioAction *action, GtkRadioAction *group_source)
+{
+  gtk_radio_action_set_group (action, group_source ? gtk_radio_action_get_group (group_source) : nullptr);
 }
 
 /* the value of the group's active member */
