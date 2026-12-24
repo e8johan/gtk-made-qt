@@ -339,3 +339,61 @@ Things that cost time once; check here before debugging something similar.
   shares the row (GIMP's dock tabs).
 - Icon names that are also old stock ids (GIMP's "gtk-select-font") are
   looked up as they are first: GTK 3 does not map them.
+- GTK 3 reads style properties (gtk_widget_style_get) from CSS:
+  "-GimpToolPalette-tool-icon-size: large-toolbar". Widgets get
+  "style-updated" once they are in a window, after a screen provider
+  change and when their classes change; programs read their style
+  properties only there (GIMP's toolbox icon size).
+- "* { -gtk-icon-style: symbolic }" makes GTK prefer an icon's -symbolic
+  form, and a -symbolic icon is drawn in the text colour (the SVGs are grey
+  placeholders). Qt's theme lookup falls back to shorter names ("foo-
+  symbolic" finds a colour "foo"): check the theme really has the file
+  before recolouring.
+- GTK 3 spin buttons are an entry followed by "-" and "+" buttons, sized
+  by the theme's "spinbutton button" box; their minimum width is the
+  natural one (the range's widest value), unlike Qt's spin box.
+- A theme box depends on the widget's ancestors ("GimpDock :not(toolbutton)
+  > button"): cache it per window as well as per style sheet, and measure
+  again when a widget moves to another window. Qt's default layout
+  constraint copies a child layout's minimum into the widget only when the
+  layout runs, which hidden notebook pages put off: run it when the
+  margins change. Size groups measure again too.
+- GTK 3 frames get their border from the theme's "border" node; GIMP's
+  "border { border: 0 }" makes every frame a padding-less one. A bare
+  node selector matches internal nodes of any widget.
+- An ellipsizing text cell lets a GtkComboBox shrink to "…" (GIMP's
+  paint options fit their dock only so).
+- GTK answers gtk_widget_get_preferred_size from a cache until
+  gtk_widget_queue_resize. Programs compare it with what they now want and
+  queue a resize only if it differs (GimpView once its image is set); we
+  answer fresh, so a change in a program class's size has to trigger the
+  relayout itself.
+- QTabBar sizes a tab's widget once, when it is set; it must be measured
+  again when the widget asks for a new layout. QTabBar's "expanding"
+  stretches a lone tab across the bar; GTK only spreads tabs whose page
+  has tab-expand.
+- A GtkComboBox draws its current row with the cells laid out as
+  GtkCellAreaBox does: cells packed at the end come from the right
+  (GIMP's "Mode ... Normal" with the value right-aligned).
+
+- gdk_keyval_to_lower changes case and nothing else. Going through
+  Unicode turned KP_Enter into Return and KP_1 into "1", so a binding set
+  that binds Return and KP_Enter (GIMP's popups) got one entry with the
+  signal twice: "confirm" ran again on a destroyed popup.
+- A GtkWindow's "type" is a construct property (gtk_window_new passes it
+  through g_object_new); popups are Qt::Popup windows.
+- GTK emits map-event before the X window is mapped from the program's
+  point of view: a keyboard grab taken there (GimpPopup) must activate
+  the window and grab again once Qt has shown it. Keys reach the grabbing
+  window first; what it leaves goes on to its focus widget.
+- A grab ends with its window: hidden or destroyed windows release the
+  keyboard and pointer, and a destroyed widget leaves GTK's grab stack.
+  Nothing is emitted on a destroyed widget, whatever Qt still delivers.
+- g_object_weak_unref needs the same function as weak_ref: two identical
+  lambdas are two functions (GLib's "couldn't find weak ref" critical).
+- GtkScrolledWindow has no frame unless a shadow is set. With
+  GTK_POLICY_NEVER it is exactly as big as its child in that direction,
+  with GTK_POLICY_EXTERNAL the child does not count at all (GIMP's dialog
+  headers keep the image name in one).
+- GtkWidgetClass has default handlers returning FALSE for every event
+  slot; subclasses chain up to them (GimpPopup's map-event).

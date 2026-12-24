@@ -14,6 +14,10 @@
 #include <gobject/gvaluecollector.h>
 
 #include <QPainter>
+#include <QIconEngine>
+#include <QDir>
+#include <QSettings>
+#include <QDirIterator>
 #include <QtWidgets>
 #include <QEventLoop>
 #include <QKeySequence>
@@ -660,6 +664,80 @@ QString gtkqt_stock_label (const gchar *stock_id)
   return s ? gtkqt_mnemonic (s->label) : QString ();
 }
 
+int gtkqt_icon_style = 0;
+
+/* GTK draws a "-symbolic" icon in the text colour (its SVGs are grey
+ * placeholders): the icon's shape, filled with the palette's text colour
+ * for the mode it is drawn in */
+class GtkQtSymbolicIconEngine : public QIconEngine {
+public:
+  explicit GtkQtSymbolicIconEngine (const QIcon &base) : base (base) {}
+  QIconEngine *clone () const override { return new GtkQtSymbolicIconEngine (base); }
+  QString key () const override { return QStringLiteral ("gtkqt-symbolic"); }
+  QSize actualSize (const QSize &size, QIcon::Mode mode, QIcon::State state) override { return base.actualSize (size, mode, state); }
+  QList<QSize> availableSizes (QIcon::Mode mode, QIcon::State state) override { return base.availableSizes (mode, state); }
+  bool isNull () override { return base.isNull (); }
+  QPixmap pixmap (const QSize &size, QIcon::Mode mode, QIcon::State state) override { return scaledPixmap (size, mode, state, 1.0); }
+  QPixmap scaledPixmap (const QSize &size, QIcon::Mode mode, QIcon::State state, qreal scale) override
+  {
+    QPixmap pm = base.pixmap (size, scale, QIcon::Normal, state);
+    if (pm.isNull ()) return pm;
+    QPalette pal = QGuiApplication::palette ();
+    QColor c = pal.color (mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active,
+                          mode == QIcon::Selected ? QPalette::HighlightedText : QPalette::WindowText);
+    QPainter p (&pm);
+    p.setCompositionMode (QPainter::CompositionMode_SourceIn);
+    p.fillRect (pm.rect (), c);
+    return pm;
+  }
+  void paint (QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override
+  {
+    qreal dpr = painter->device () ? painter->device ()->devicePixelRatioF () : 1.0;
+    QPixmap pm = scaledPixmap (rect.size (), mode, state, dpr);
+    painter->drawPixmap (rect, pm);
+  }
+private:
+  QIcon base;
+};
+/* Qt's theme lookup falls back to shorter names ("foo-symbolic" finds a
+ * colour "foo"): a symbolic icon is only one the theme really has. The
+ * names in the current theme, the themes it inherits and hicolor, kept
+ * until the theme or the search path changes. */
+static bool theme_has_icon (const QString &name)
+{
+  static QString cached_key;
+  static QSet<QString> names;
+  QStringList paths = QIcon::themeSearchPaths ();
+  QString key = QIcon::themeName () + QLatin1Char ('|') + paths.join (QLatin1Char (':'));
+  if (key != cached_key) {
+    cached_key = key;
+    names.clear ();
+    QStringList themes { QIcon::themeName () }, done;
+    while (!themes.isEmpty ()) {
+      QString t = themes.takeFirst ();
+      if (t.isEmpty () || done.contains (t)) continue;
+      done << t;
+      for (const QString &base : paths) {
+        QDir dir (base + QLatin1Char ('/') + t);
+        if (!dir.exists ()) continue;
+        QSettings index (dir.filePath (QStringLiteral ("index.theme")), QSettings::IniFormat);
+        for (const QString &parent : index.value (QStringLiteral ("Icon Theme/Inherits")).toStringList ()) themes << parent.trimmed ();
+        QDirIterator it (dir.path (), { QStringLiteral ("*.svg"), QStringLiteral ("*.png"), QStringLiteral ("*.xpm") }, QDir::Files,
+                         QDirIterator::Subdirectories | QDirIterator::FollowSymlinks);
+        while (it.hasNext ()) names.insert (QFileInfo (it.next ()).completeBaseName ());
+      }
+      if (themes.isEmpty () && !done.contains (QStringLiteral ("hicolor"))) themes << QStringLiteral ("hicolor");
+    }
+  }
+  return names.contains (name);
+}
+static QIcon symbolic_icon (const QString &name)
+{
+  if (!theme_has_icon (name)) return QIcon ();
+  QIcon icon = QIcon::fromTheme (name);
+  return icon.isNull () ? icon : QIcon (new GtkQtSymbolicIconEngine (icon));
+}
+
 QIcon gtkqt_icon (const gchar *icon_name)
 {
   if (!icon_name || !*icon_name) return QIcon ();
@@ -676,15 +754,20 @@ QIcon gtkqt_icon (const gchar *icon_name)
   QString name = QString::fromUtf8 (icon_name);
   if (name.startsWith ('/') && QFile::exists (name))
     return QIcon (name);
-  QIcon icon = QIcon::fromTheme (name);
-  if (!icon.isNull ()) return icon;
-  if (name.endsWith (QLatin1String ("-symbolic"))) {
-    icon = QIcon::fromTheme (name.chopped (9));
+  bool sym = name.endsWith (QLatin1String ("-symbolic"));
+  QString regular = sym ? name.chopped (9) : name, symbolic = sym ? name : name + QLatin1String ("-symbolic");
+  QIcon icon;
+  /* the theme's -gtk-icon-style picks the form first, then the other */
+  if (gtkqt_icon_style == 2 || (gtkqt_icon_style == 0 && sym)) {
+    icon = symbolic_icon (symbolic);
     if (!icon.isNull ()) return icon;
+    icon = QIcon::fromTheme (regular);
   } else {
-    icon = QIcon::fromTheme (name + QLatin1String ("-symbolic"));   /* themes with only symbolic forms */
+    icon = QIcon::fromTheme (regular);
     if (!icon.isNull ()) return icon;
+    icon = symbolic_icon (symbolic);   /* themes with only symbolic forms */
   }
+  if (!icon.isNull ()) return icon;
   /* Fall back on Qt's built-in standard pixmaps for the common ones. */
   static const struct { const char *name; QStyle::StandardPixmap sp; } fallbacks[] = {
     { "dialog-information", QStyle::SP_MessageBoxInformation }, { "dialog-warning", QStyle::SP_MessageBoxWarning },
@@ -975,6 +1058,21 @@ bool gtkqt_class_size (GtkWidget *w, QSize qt_hint, QSize qt_min, QSize *hint, Q
   base_size_widget = outer; base_hint = oh; base_min = om;
   if (hint) *hint = QSize (nw, nh);
   if (min) *min = QSize (mw, mh);
+  /* GTK caches a widget's request until gtk_widget_queue_resize, so
+   * programs ask for it and queue a resize only when it differs from
+   * what they now compute (GimpView, after its image is set). We always
+   * answer fresh, so notice the change ourselves and lay out again */
+  static GQuark last_q = g_quark_from_static_string ("gtkqt-class-size");
+  auto *last = static_cast<QRect *> (g_object_get_qdata (G_OBJECT (w), last_q));
+  QRect now (mw, mh, nw, nh);
+  if (!last) g_object_set_qdata_full (G_OBJECT (w), last_q, new QRect (now), [] (gpointer p) { delete static_cast<QRect *> (p); });
+  else if (*last != now) {
+    *last = now;
+    if (QWidget *qw = gtkqt_qw (w)) {
+      QPointer<QWidget> guard (qw);
+      QTimer::singleShot (0, qw, [guard] { if (guard) guard->updateGeometry (); });
+    }
+  }
   return true;
 }
 
@@ -990,12 +1088,59 @@ static void widget_default_realize (GtkWidget *w)
   gtkqt_gdk_window (w);
 }
 
+/* GTK 3's "style-updated": the widget's style was computed again. GTK
+ * emits it once a widget has a style (in a window, or realized), when a
+ * screen-wide style provider or the theme changes, and when the widget's
+ * classes or name change; programs read their style properties there. */
+static GQuark styled_quark (void)
+{
+  static GQuark q = g_quark_from_static_string ("gtkqt-styled");
+  return q;
+}
+void gtkqt_emit_style_updated (GtkWidget *w)
+{
+  if (gtkqt_api != 3 || !w || !w->priv || w->priv->destroyed) return;
+  g_object_set_qdata (G_OBJECT (w), styled_quark (), GINT_TO_POINTER (1));
+  g_object_ref (w);
+  g_signal_emit_by_name (w, "style-updated");
+  g_object_unref (w);
+}
+static void style_updated_first (GtkWidget *w)
+{
+  if (gtkqt_api == 3 && w && !g_object_get_qdata (G_OBJECT (w), styled_quark ())) gtkqt_emit_style_updated (w);
+}
+/* after a provider or theme change: every widget that has a style, once,
+ * from the main loop (several providers are often added in a row) */
+void gtkqt_style_updated_all (void)
+{
+  if (gtkqt_api != 3 || !QCoreApplication::instance ()) return;
+  static bool queued = false;
+  if (queued) return;
+  queued = true;
+  QTimer::singleShot (0, qApp, [] {
+    queued = false;
+    QList<GtkWidget *> list;
+    for (QWidget *qw : QApplication::allWidgets ()) {
+      auto *w = (GtkWidget *) qw->property ("_gtkqt_widget").value<void *> ();
+      if (w && w->priv && !w->priv->destroyed && g_object_get_qdata (G_OBJECT (w), styled_quark ()) && !list.contains (w)) {
+        g_object_ref (w);
+        list << w;
+      }
+    }
+    for (GtkWidget *w : list) {
+      gtkqt_emit_style_updated (w);
+      g_object_unref (w);
+    }
+  });
+}
+
 /* GTK emits realize before a widget is first drawn; GTK 1/2 custom widgets
  * create their GdkWindow there. */
 static void ensure_realized (GtkWidget *w)
 {
   if (!w || (w->flags & GTK_REALIZED) || !w->priv || w->priv->destroyed) return;
   if (w->parent && !(w->parent->flags & GTK_REALIZED)) ensure_realized (w->parent);
+  style_updated_first (w);
   w->flags |= GTK_REALIZED;
   g_signal_emit (w, widget_signals[SIG_REALIZE], 0);
 }
@@ -1144,6 +1289,10 @@ static void gtk_widget_dispose (GObject *o)
     if (w->parent && GTK_IS_CONTAINER (w->parent))
       gtk_container_remove (GTK_CONTAINER (w->parent), w);
     g_signal_emit (w, widget_signals[SIG_DESTROY], 0);
+    /* GTK unmaps a destroyed widget, which ends its grab: events must not
+     * go on being routed to it (GimpPopup removes its grab only while it
+     * is the current one) */
+    gtk_grab_remove (w);
     gtkqt_controllers_release (w);
     for (GActionGroup *g : p->action_groups) g_object_unref (g);
     p->action_groups.clear ();
@@ -1238,6 +1387,11 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   klass->focus_in_event = [] (GtkWidget *, GdkEventFocus *) -> gboolean { return FALSE; };
   klass->focus_out_event = [] (GtkWidget *, GdkEventFocus *) -> gboolean { return FALSE; };
   klass->configure_event = [] (GtkWidget *, GdkEventConfigure *) -> gboolean { return FALSE; };
+  /* GtkWindow fills these in GTK 3; subclasses chain up (GimpPopup's map_event) */
+  klass->map_event = [] (GtkWidget *, GdkEventAny *) -> gboolean { return FALSE; };
+  klass->unmap_event = [] (GtkWidget *, GdkEventAny *) -> gboolean { return FALSE; };
+  klass->window_state_event = [] (GtkWidget *, GdkEventWindowState *) -> gboolean { return FALSE; };
+  klass->visibility_notify_event = [] (GtkWidget *, GdkEventVisibility *) -> gboolean { return FALSE; };
 
   GType t = G_TYPE_FROM_CLASS (klass);
   auto sig0 = [t] (const char *name, guint offset, GSignalFlags flags = G_SIGNAL_RUN_LAST) {
@@ -1295,6 +1449,24 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_EXPOSE] = sigev ("expose-event", G_STRUCT_OFFSET (GtkWidgetClass, expose_event));
   sigev ("client-event", 0);   /* X client messages: never delivered without X */
   sigev ("damage-event", 0);   /* GDK_DAMAGE: offscreen windows, which Qt does not report */
+  /* the rest of GTK 3's widget signals; programs connect to them (GimpPopup
+   * to grab-broken-event) and some are emitted by us where Qt has the event */
+  sigev ("grab-broken-event", 0);
+  sigev ("touch-event", 0);
+  sigev ("destroy-event", 0);
+  sigev ("property-notify-event", 0);
+  sigev ("selection-notify-event", 0);
+  sigev ("selection-request-event", 0);
+  g_signal_new ("direction-changed", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, direction_changed), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, G_TYPE_INT);
+  g_signal_new ("mnemonic-activate", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, mnemonic_activate),
+                g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_BOOLEAN);
+  g_signal_new ("keynav-failed", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_INT);
+  g_signal_new ("move-focus", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
+  g_signal_new ("child-notify", t, (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_NO_RECURSE | G_SIGNAL_DETAILED | G_SIGNAL_NO_HOOKS), 0,
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_PARAM);
+  g_signal_new ("composited-changed", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("accel-closures-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   /* keyboard help (F1, Ctrl+F1, Shift+F1 through binding sets) */
   g_signal_new ("show-help", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, g_signal_accumulator_true_handled,
                 nullptr, nullptr, G_TYPE_BOOLEAN, 1, gtk_widget_help_type_get_type ());
@@ -1426,6 +1598,7 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
 gboolean gtkqt_emit_event (GtkWidget *w, GdkEvent *ev, const char *signal_name)
 {
   gboolean handled = FALSE;
+  if (!w->priv || w->priv->destroyed) return FALSE;   /* GTK sends nothing to a destroyed widget */
   /* handlers may destroy the widget (as GTK, keep it alive meanwhile) */
   g_object_ref (w);
   GdkEvent *outer = gtkqt_current_event;
@@ -1597,6 +1770,14 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
   /* GTK unmaps a widget before it destroys it: nothing is allocated,
    * drawn or told about events while its children are torn down */
   if (w->priv->in_destruction) return false;
+  /* nor about input once it is destroyed (its Qt side may linger) */
+  if (w->priv->destroyed) {
+    switch (e->type ()) {
+    case QEvent::KeyPress: case QEvent::KeyRelease: case QEvent::MouseButtonPress: case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick: case QEvent::MouseMove: case QEvent::Wheel: return false;
+    default: break;
+    }
+  }
   if (watched != w->priv->obj.data ()) {
     /* a list's rows live in its scroll area's viewport, GTK's bin_window:
      * mouse events there reach the widget in viewport coordinates */
@@ -1792,6 +1973,18 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
     bool handled = gtkqt_emit_event (w, &ev, ev.key.type == GDK_KEY_PRESS ? "key-press-event" : "key-release-event");
     if (!handled && ev.key.type == GDK_KEY_PRESS && !w->priv->destroyed)
       handled = gtkqt_bindings_activate (w, ev.key.keyval, ev.key.state);
+    /* a window holding the keyboard grab gets the keys itself; GtkWindow
+     * passes what it leaves on to its focus widget (GIMP's search popup
+     * types into its entry) */
+    if (!handled && qw->isWindow () && QWidget::keyboardGrabber () == qw && !w->priv->destroyed) {
+      QWidget *f = qw->focusWidget ();
+      if (f && f != qw && f->window () == qw) {
+        QKeyEvent copy (ke->type (), ke->key (), ke->modifiers (), ke->nativeScanCode (), ke->nativeVirtualKey (),
+                        ke->nativeModifiers (), ke->text (), ke->isAutoRepeat (), ke->count ());
+        QApplication::sendEvent (f, &copy);
+        return true;
+      }
+    }
     return handled;
   }
   case QEvent::TabletPress:
@@ -2124,6 +2317,7 @@ void gtk_widget_set_name (GtkWidget *widget, const gchar *name)
 {
   if (QObject *o = gtkqt_obj (widget)) o->setObjectName (gtkqt_str (name));
   if (QWidget *qw = gtkqt_qw (widget); qw && qw->isVisible ()) gtkqt_rc_style_widget (widget, true);
+  if (g_object_get_qdata (G_OBJECT (widget), styled_quark ())) gtkqt_emit_style_updated (widget);
 }
 
 const gchar *gtk_widget_get_name (GtkWidget *widget)
@@ -2589,6 +2783,7 @@ void gtk_widget_add_css_class (GtkWidget *widget, const char *css_class)
     apply_css_class (qw, cls, true);
     if (qw->isVisible ()) gtkqt_rc_style_widget (widget, true);
   }
+  if (g_object_get_qdata (G_OBJECT (widget), styled_quark ())) gtkqt_emit_style_updated (widget);
 }
 
 void gtk_widget_remove_css_class (GtkWidget *widget, const char *css_class)
@@ -2599,6 +2794,7 @@ void gtk_widget_remove_css_class (GtkWidget *widget, const char *css_class)
     apply_css_class (qw, cls, false);
     if (qw->isVisible ()) gtkqt_rc_style_widget (widget, true);
   }
+  if (g_object_get_qdata (G_OBJECT (widget), styled_quark ())) gtkqt_emit_style_updated (widget);
 }
 
 gboolean gtk_widget_has_css_class (GtkWidget *widget, const char *css_class)
@@ -2735,6 +2931,13 @@ static GtkWidget *anchored_toplevel (GtkWidget *w)
 static void hierarchy_changed (GtkWidget *w, GtkWidget *previous)
 {
   g_object_ref (w);
+  if (!previous) style_updated_first (w);   /* now in a window: it has a style */
+  /* the theme's boxes depend on the ancestors: sizes are asked again */
+  if (QWidget *qw = qobject_cast<QWidget *> (w->priv ? w->priv->obj.data () : nullptr)) {
+    qw->updateGeometry ();
+    QEvent sizes ((QEvent::Type) GTKQT_EVENT_SIZES_CHANGED);   /* size groups measure again */
+    QCoreApplication::sendEvent (qw, &sizes);
+  }
   g_signal_emit_by_name (w, "hierarchy-changed", previous);
   for (GList *l = w->priv ? w->priv->children : nullptr; l; l = l->next) hierarchy_changed ((GtkWidget *) l->data, previous);
   g_object_unref (w);
@@ -3420,6 +3623,8 @@ static void style_value (GtkWidget *w, GParamSpec *ps, GValue *v)
     if (!strcmp (n, "default-border") || !strcmp (n, "inner-border")) b.left = b.right = b.top = b.bottom = 1;
     g_value_set_boxed (v, &b);
   }
+  /* the theme's "-Type-name: value" wins, as in GTK 3 */
+  gtkqt_css_style_property (w, ps, v);
 }
 
 extern "C" {

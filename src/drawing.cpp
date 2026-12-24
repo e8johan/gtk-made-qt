@@ -948,11 +948,14 @@ guint gdk_keyval_from_name (const gchar *keyval_name)
 void gdk_keyval_convert_case (guint symbol, guint *lower, guint *upper)
 {
   guint lo = symbol, up = symbol;
+  /* only letters change: keypad and function keys that stand for a
+   * character (KP_Enter, KP_1) stay themselves, as in GDK */
   if (gunichar c = gdk_keyval_to_unicode (symbol)) {
-    guint l = gdk_unicode_to_keyval (g_unichar_tolower (c)), u = gdk_unicode_to_keyval (g_unichar_toupper (c));
+    gunichar lc = g_unichar_tolower (c), uc = g_unichar_toupper (c);
+    guint l = gdk_unicode_to_keyval (lc), u = gdk_unicode_to_keyval (uc);
     /* keep only conversions that have key values of their own */
-    if (!(l & 0x01000000) || (symbol & 0x01000000)) lo = l;
-    if (!(u & 0x01000000) || (symbol & 0x01000000)) up = u;
+    if (lc != c && (!(l & 0x01000000) || (symbol & 0x01000000))) lo = l;
+    if (uc != c && (!(u & 0x01000000) || (symbol & 0x01000000))) up = u;
   }
   if (lower) *lower = lo;
   if (upper) *upper = up;

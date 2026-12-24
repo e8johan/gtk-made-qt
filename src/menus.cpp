@@ -1636,9 +1636,31 @@ static QObject *tool_item_create (GtkWidget *)
   return qw;
 }
 
+/* a tool button sized by the theme's "toolbutton button { padding ... }"
+ * (GIMP's toolbox) when it shows only its icon */
+class GtkQtToolButtonQ : public QToolButton {
+public:
+  explicit GtkQtToolButtonQ (GtkWidget *w) : widget (w) {}
+  QSize sizeHint () const override { QSize h = QToolButton::sizeHint (); return css_size (h); }
+  QSize minimumSizeHint () const override { QSize h = QToolButton::minimumSizeHint (); return css_size (h); }
+private:
+  QSize css_size (const QSize &qt) const
+  {
+    if (toolButtonStyle () != Qt::ToolButtonIconOnly || icon ().isNull ()) return qt;
+    const GtkQtCssBox &box = box_cache.get (widget, { "button" });
+    if (!box.set) return qt;
+    QSize c = iconSize ();
+    int w = qMax (box.min_width, c.width ()) + box.padding[1] + box.padding[3] + box.border[1] + box.border[3] + box.margin[1] + box.margin[3];
+    int h = qMax (box.min_height, c.height ()) + box.padding[0] + box.padding[2] + box.border[0] + box.border[2] + box.margin[0] + box.margin[2];
+    return QSize (w, h);
+  }
+  GtkWidget *widget;
+  mutable GtkQtCssBoxCache box_cache;
+};
+
 static QObject *tool_button_create (GtkWidget *w)
 {
-  auto *b = new QToolButton;
+  auto *b = new GtkQtToolButtonQ (w);
   b->setAutoRaise (true);
   gtkqt_connect (w, b, &QToolButton::clicked, [] (GtkWidget *tw, bool) {
     g_signal_emit_by_name (tw, "clicked");

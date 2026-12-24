@@ -619,10 +619,31 @@ public:
   QSize gtk_size (QSize qt) const
   {
     if (!text ().isEmpty () || !icon ().isNull () || !layout ()) return qt;
+    /* the theme's box ("GimpDock button { padding: 0 2px }") around the child */
+    auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
+    GtkQtCssBox css_box = gw ? box_cache.get (gw, {}) : GtkQtCssBox ();
+    /* (a rule with only a margin or a colour leaves GTK's own padding) */
+    if (css_box.set && css_box.padding[1] + css_box.padding[3] == 0 && css_box.min_width < 0) css_box.set = false;
+    if (css_box.set) {
+      const GtkQtCssBox &b = css_box;
+      QMargins m (b.padding[3] + b.border[3], b.padding[0] + b.border[0], b.padding[1] + b.border[1], b.padding[2] + b.border[2]);
+      if (layout ()->contentsMargins () != m) {
+        layout ()->setContentsMargins (m);
+        layout ()->activate ();   /* its minimum is the button's, hidden or not */
+      }
+    }
+    if (css_box.set) {
+      QSize c = layout ()->sizeHint ().shrunkBy (layout ()->contentsMargins ());
+      const GtkQtCssBox &b = css_box;
+      int w = qMax (b.min_width, c.width ()) + b.padding[1] + b.padding[3] + b.border[1] + b.border[3];
+      int h = qMax (b.min_height, c.height ()) + b.padding[0] + b.padding[2] + b.border[0] + b.border[2];
+      return QSize (w, qMax (h, qt.height ()));
+    }
     QSize l = layout ()->sizeHint ();   /* the child and the layout's 8px margins */
     int frame = style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, nullptr, this);
     return QSize (qMax (l.width (), 16 + 16) + 2 * qMin (frame, 1), qMax (qt.height (), l.height ()));
   }
+  mutable GtkQtCssBoxCache box_cache;
   QSize sizeHint () const override { return gtk_size (QPushButton::sizeHint ()); }
   QSize minimumSizeHint () const override { return gtk_size (QPushButton::minimumSizeHint ()); }
 };
@@ -2191,9 +2212,54 @@ public:
     return false;
   }
 };
+/* with an ellipsizing text cell GTK lets the combo shrink to an ellipsis,
+ * and the text is cut to fit */
+class GtkQtComboBox : public QComboBox {
+public:
+  explicit GtkQtComboBox (GtkWidget *w) : gw (w) { g_object_add_weak_pointer (G_OBJECT (gw), (gpointer *) &gw); }
+  ~GtkQtComboBox () override { if (gw) g_object_remove_weak_pointer (G_OBJECT (gw), (gpointer *) &gw); }
+  bool ellipsizes () const { return gw && gw->priv && !gw->priv->destroyed && !isEditable () && gtkqt_combo_ellipsizes (gw); }
+  QSize minimumSizeHint () const override
+  {
+    QSize h = QComboBox::minimumSizeHint ();
+    if (!ellipsizes ()) return h;
+    QStyleOptionComboBox opt;
+    initStyleOption (&opt);
+    QSize content (fontMetrics ().horizontalAdvance (QStringLiteral ("…")), fontMetrics ().height ());
+    if (!opt.currentIcon.isNull ()) content.rwidth () += iconSize ().width () + 4;
+    QSize m = style ()->sizeFromContents (QStyle::CT_ComboBox, &opt, content, this);
+    return QSize (qMin (h.width (), m.width ()), h.height ());
+  }
+protected:
+  void paintEvent (QPaintEvent *e) override
+  {
+    if (isEditable () || !gw || !gw->priv || gw->priv->destroyed) { QComboBox::paintEvent (e); return; }
+    QStyleOptionComboBox opt;
+    initStyleOption (&opt);
+    QRect field = style ()->subControlRect (QStyle::CC_ComboBox, &opt, QStyle::SC_ComboBoxEditField, this);
+    QPainter p (this);
+    QStyleOptionComboBox bare = opt;
+    bare.currentText.clear ();
+    bare.currentIcon = QIcon ();
+    style ()->drawComplexControl (QStyle::CC_ComboBox, &bare, &p, this);
+    if (!gtkqt_combo_paint_cells (gw, &p, field, isEnabled ()))
+      style ()->drawControl (QStyle::CE_ComboBoxLabel, &opt, &p, this);
+  }
+  void initStyleOption (QStyleOptionComboBox *opt) const override
+  {
+    QComboBox::initStyleOption (opt);
+    if (!ellipsizes ()) return;
+    QRect r = style ()->subControlRect (QStyle::CC_ComboBox, opt, QStyle::SC_ComboBoxEditField, this);
+    int room = r.width () - (opt->currentIcon.isNull () ? 0 : opt->iconSize.width () + 4);
+    if (room > 0) opt->currentText = fontMetrics ().elidedText (opt->currentText, Qt::ElideRight, room);
+  }
+private:
+  GtkWidget *gw;
+};
+
 static QObject *combo_create (GtkWidget *w)
 {
-  auto *c = new QComboBox;
+  auto *c = new GtkQtComboBox (w);
   c->view ()->window ()->installEventFilter (new GtkQtComboPopupWatch (w, c));
   if (g_object_get_data (G_OBJECT (w), "gtkqt-has-entry") || GTK_IS_COMBO (w)) c->setEditable (true);
   if (GTK_IS_COMBO_BOX (w))

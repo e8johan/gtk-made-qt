@@ -472,7 +472,9 @@ GtkWidget *gtk_scrolled_window_new (GtkAdjustment *hadjustment, GtkAdjustment *v
 void       gtk_scrolled_window_set_overlay_scrolling (GtkScrolledWindow *scrolled_window, gboolean overlay_scrolling);
 gboolean   gtk_scrolled_window_get_overlay_scrolling (GtkScrolledWindow *scrolled_window);
 void       gtk_scrolled_window_set_policy (GtkScrolledWindow *scrolled_window, GtkPolicyType hscrollbar_policy, GtkPolicyType vscrollbar_policy);
+void       gtk_scrolled_window_get_policy (GtkScrolledWindow *scrolled_window, GtkPolicyType *hscrollbar_policy, GtkPolicyType *vscrollbar_policy);
 void       gtk_scrolled_window_set_shadow_type (GtkScrolledWindow *scrolled_window, GtkShadowType type);
+GtkShadowType gtk_scrolled_window_get_shadow_type (GtkScrolledWindow *scrolled_window);
 void       gtk_scrolled_window_set_has_frame (GtkScrolledWindow *scrolled_window, gboolean has_frame);
 void       gtk_scrolled_window_add_with_viewport (GtkScrolledWindow *scrolled_window, GtkWidget *child);
 void       gtk_scrolled_window_set_child (GtkScrolledWindow *scrolled_window, GtkWidget *child);

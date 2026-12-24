@@ -4497,14 +4497,17 @@ bool binding_emit_signal (GObject *o, const BindingSignal &e)
 bool binding_emit (GObject *o, const BindingEntry &e)
 {
   bool ok = true;
-  for (const BindingSignal &s : e.signals) ok = binding_emit_signal (o, s) && ok;
+  const QList<BindingSignal> sigs = e.signals;
+  for (const BindingSignal &s : sigs) ok = binding_emit_signal (o, s) && ok;
   return ok;
 }
 
 /* -1: no entry for the key; 0: unbound; 1: handled */
 int binding_set_activate (GtkBindingSet *s, GObject *object, guint keyval, guint mods)
 {
-  for (const BindingEntry &e : bsd (s)->entries)
+  /* a copy: handlers may add bindings (new classes) while it is emitted */
+  const QList<BindingEntry> entries = bsd (s)->entries;
+  for (const BindingEntry &e : entries)
     if (e.keyval == keyval && e.mods == mods) return e.skip ? 0 : (binding_emit (object, e) ? 1 : -1);
   return -1;
 }

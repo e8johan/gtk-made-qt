@@ -35,6 +35,10 @@ DISPLAY=:46 ./prog-real & sleep 3; DISPLAY=:46 import -window root real.png; con
   `treeview`, `layout` - a GtkLayout such as GnomeCanvas, `window`); `click <tab text>` also switches notebook pages.
   `type` delivers all its keys at once; programs with timers between key
   presses (Galculator) need `type 1; wait 150; type 2 ...`.
+  `dump` prints each widget's Qt class, GTK type and geometry;
+  `GTKQT_DUMP_HINTS=1` adds its minimum and preferred sizes, and
+  `GTKQT_DUMP_ALL=1` includes hidden widgets (marked `[hidden]`), such as
+  the other pages of a notebook, whose minimum still counts.
 
 ctest runs `tests/` at all API levels plus every example (`ctest --test-dir build`).
 
