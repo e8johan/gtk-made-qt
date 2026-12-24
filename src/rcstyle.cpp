@@ -729,6 +729,16 @@ bool compound_matches (const Compound &c, GtkWidget *w)
   for (const QByteArray &cls : c.classes) {
     if (w->priv->css_classes.contains (QString::fromUtf8 (cls))) continue;
     if (cls == "view" && (GTK_IS_TEXT_VIEW (w) || GTK_IS_TREE_VIEW (w))) continue;   /* implicit */
+    /* GTK 3 gives every orientable widget (boxes, paneds, scroll bars) its
+     * orientation as a class: GIMP's theme colours ".vertical" boxes */
+    if (cls == "vertical" || cls == "horizontal") {
+      GParamSpec *ps = g_object_class_find_property (G_OBJECT_GET_CLASS (w), "orientation");
+      if (ps && G_IS_PARAM_SPEC_ENUM (ps)) {
+        gint o = 0;
+        g_object_get (w, "orientation", &o, nullptr);
+        if ((o == GTK_ORIENTATION_VERTICAL) == (cls == "vertical")) continue;
+      }
+    }
     return false;
   }
   for (const Compound &n : c.nots)
@@ -1094,9 +1104,21 @@ void css_parse (CssData &d, const QByteArray &input, const QString &dir, int dep
     QList<QPair<QByteArray, QByteArray>> box_decls;
     for (const auto &dl : decls)
       if (dl.first.startsWith ("padding") || dl.first.startsWith ("margin") || dl.first.startsWith ("border")
-          || dl.first == "min-width" || dl.first == "min-height")
+          || dl.first == "min-width" || dl.first == "min-height") {
         box_decls << dl;
-      else if (dl.first == "background-color" || dl.first == "background") {
+        /* the border's colour, for nodes we draw ourselves (check marks) */
+        if (dl.first == "border" || dl.first == "border-color") {
+          GdkRGBA c;
+          bool ok = parse_color (dl.second.trimmed (), &c, &d.colors);
+          if (!ok)
+            for (const QByteArray &part : dl.second.simplified ().split (' '))
+              if (parse_color (part, &c, &d.colors)) { ok = true; break; }
+          if (ok)
+            box_decls << qMakePair (QByteArray ("-gtkqt-border-color"),
+                                    QByteArray::number ((qulonglong) ((guint) (c.alpha * 255 + .5) << 24 | (guint) (c.red * 255 + .5) << 16
+                                                                      | (guint) (c.green * 255 + .5) << 8 | (guint) (c.blue * 255 + .5))));
+        }
+      } else if (dl.first == "background-color" || dl.first == "background") {
         /* the colour of a node Qt has no widget for (an entry's progress) */
         GdkRGBA c;
         if (parse_color (dl.second.trimmed (), &c, &d.colors))
@@ -1465,9 +1487,11 @@ bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, Gtk
     return a.order < b.order;
   });
   static const char *side[4] = { "top", "right", "bottom", "left" };
+  bool sizes = false;   /* a box property, not only colours */
   for (const Hit &h : hits)
     for (const auto &dl : h.r->decls) {
       const QByteArray &k = dl.first, &v = dl.second;
+      if (k != "background-color" && k != "-gtkqt-border-color") sizes = true;
       if (k == "padding") css_sides (v, out->padding);
       else if (k == "margin") css_sides (v, out->margin);
       else if (k == "border-width") css_sides (v, out->border);
@@ -1477,6 +1501,7 @@ bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, Gtk
         for (const QByteArray &x : v.simplified ().split (' '))
           if (int p = css_px (x); p >= 0 && !x.isEmpty () && (isdigit ((unsigned char) x[0]) || x[0] == '.')) { for (int &y : out->border) y = p; break; }
       } else if (k == "background-color") { out->bg = (guint) v.toULongLong (); out->bg_set = true; }
+      else if (k == "-gtkqt-border-color") { out->border_color = (guint) v.toULongLong (); out->border_color_set = true; }
       else if (k == "min-width") out->min_width = css_px (v);
       else if (k == "min-height") out->min_height = css_px (v);
       else
@@ -1495,7 +1520,7 @@ bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, Gtk
     out->margin[i] = qMax (0, out->margin[i]);
     out->border[i] = qMax (0, out->border[i]);
   }
-  out->set = true;
+  out->set = sizes;
   return true;
 }
 

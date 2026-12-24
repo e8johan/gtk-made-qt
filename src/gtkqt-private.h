@@ -307,6 +307,8 @@ struct GtkQtCssBox {
   int min_width = -1, min_height = -1;
   unsigned bg = 0;      /* background-color as 0xAARRGGBB, if bg_set */
   bool bg_set = false;
+  unsigned border_color = 0;   /* 0xAARRGGBB, if border_color_set */
+  bool border_color_set = false;
   bool set = false;
 };
 /* the box of a widget's node, looked up again when the style sheets change

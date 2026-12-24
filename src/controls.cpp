@@ -591,6 +591,65 @@ protected:
   void nextCheckState () override {}
 };
 
+/* A check or radio button whose theme colours its indicator ("checkbutton
+ * check { background-color; border }", GIMP's dark theme): the box or
+ * circle drawn in those colours, the mark in the text colour. Qt's style
+ * drew a box GIMP's palette made invisible. */
+template <class Base> class GtkQtCheckLike : public GtkQtToggle<Base> {
+  static constexpr bool radio = std::is_same<Base, QRadioButton>::value;
+  mutable GtkQtCssBoxCache cache;
+protected:
+  void paintEvent (QPaintEvent *e) override
+  {
+    auto *gw = (GtkWidget *) this->property ("_gtkqt_widget").template value<void *> ();
+    const GtkQtCssBox *b = gw ? &cache.get (gw, { QByteArray (radio ? "radio" : "check") }) : nullptr;
+    if (!b || (!b->bg_set && !b->border_color_set)) { Base::paintEvent (e); return; }
+    QStylePainter p (this);
+    QStyleOptionButton opt;
+    this->initStyleOption (&opt);
+    QStyle *st = this->style ();
+    QStyleOptionButton lo = opt;
+    lo.rect = st->subElementRect (radio ? QStyle::SE_RadioButtonContents : QStyle::SE_CheckBoxContents, &opt, this);
+    p.drawControl (radio ? QStyle::CE_RadioButtonLabel : QStyle::CE_CheckBoxLabel, lo);
+    if (opt.state & QStyle::State_HasFocus && this->testAttribute (Qt::WA_KeyboardFocusChange)) {
+      QStyleOptionFocusRect fr;
+      fr.initFrom (this);
+      fr.rect = st->subElementRect (radio ? QStyle::SE_RadioButtonFocusRect : QStyle::SE_CheckBoxFocusRect, &opt, this);
+      p.drawPrimitive (QStyle::PE_FrameFocusRect, fr);
+    }
+    QRect ind = st->subElementRect (radio ? QStyle::SE_RadioButtonIndicator : QStyle::SE_CheckBoxIndicator, &opt, this);
+    int sz = qMin (qMin (ind.width (), ind.height ()) + 2, qMax (b->min_width, b->min_height) > 0 ? qMax (b->min_width, b->min_height) : ind.width ());
+    QRectF r (ind.center ().x () - sz / 2.0 + 0.5, ind.center ().y () - sz / 2.0 + 0.5, sz - 1, sz - 1);
+    bool enabled = opt.state & QStyle::State_Enabled;
+    QColor bg = b->bg_set ? QColor::fromRgba (b->bg) : opt.palette.color (QPalette::Base);
+    if (!enabled) bg = opt.palette.color (QPalette::Window);
+    QColor bd = b->border_color_set ? QColor::fromRgba (b->border_color) : opt.palette.color (QPalette::Mid);
+    QColor fg = opt.palette.color (enabled ? QPalette::Active : QPalette::Disabled, QPalette::WindowText);
+    p.setRenderHint (QPainter::Antialiasing, radio);
+    p.setPen (b->border[0] > 0 || b->border_color_set ? QPen (bd, qMax (1, b->border[0])) : QPen (Qt::NoPen));
+    p.setBrush (bg);
+    if (radio) p.drawEllipse (r);
+    else p.drawRect (r);
+    p.setRenderHint (QPainter::Antialiasing, true);
+    if (radio) {
+      if (opt.state & QStyle::State_On) {
+        p.setPen (Qt::NoPen);
+        p.setBrush (fg);
+        double d = sz / 2.6;
+        p.drawEllipse (r.center (), d / 2, d / 2);
+      }
+    } else if (opt.state & QStyle::State_NoChange) {
+      p.setPen (QPen (fg, qMax (2.0, sz / 7.0), Qt::SolidLine, Qt::FlatCap));
+      p.drawLine (QPointF (r.left () + sz * 0.25, r.center ().y ()), QPointF (r.right () - sz * 0.25, r.center ().y ()));
+    } else if (opt.state & QStyle::State_On) {
+      p.setPen (QPen (fg, qMax (1.6, sz / 8.0), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      QPointF pts[3] = { QPointF (r.left () + sz * 0.22, r.top () + sz * 0.52), QPointF (r.left () + sz * 0.42, r.top () + sz * 0.72),
+                         QPointF (r.left () + sz * 0.78, r.top () + sz * 0.28) };
+      p.drawPolyline (pts, 3);
+    }
+  }
+};
+
 static void toggle_real_clicked (GtkButton *button)
 {
   auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (button));
@@ -789,7 +848,7 @@ static void gtk_toggle_button_class_init (GtkToggleButtonClass *klass)
 /* GtkCheckButton */
 static QObject *check_create (GtkWidget *w)
 {
-  auto *b = new GtkQtToggle<QCheckBox>;
+  auto *b = new GtkQtCheckLike<QCheckBox>;
   button_connect (w, b);
   toggle_connect (w, b);
   return b;
@@ -861,7 +920,7 @@ GSList *gtkqt_radio_members (GtkWidget *w)
 
 static QObject *radio_create (GtkWidget *w)
 {
-  auto *b = new GtkQtToggle<QRadioButton>;
+  auto *b = new GtkQtCheckLike<QRadioButton>;
   b->setAutoExclusive (false);
   button_connect (w, b);
   toggle_connect (w, b);

@@ -424,3 +424,10 @@ Things that cost time once; check here before debugging something similar.
   size) before its first size and place are worked out; GTK sizes a new
   window on its next frame, so we look once more after the code that
   showed it has filled it, unless it was resized or moved meanwhile.
+- GTK 3 gives orientable widgets an implicit .vertical/.horizontal class;
+  GIMP's theme colours ".vertical" boxes (the dialog backgrounds).
+- A colour-only CSS rule for a node must not mark its box as set: code
+  that sizes tabs and buttons from the box would drop GTK's padding.
+- Check and radio indicators follow the theme's check/radio node
+  (background, border colour, size) when it gives them colours: Qt's
+  style drew a box that GIMP's dark palette made invisible.
