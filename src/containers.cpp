@@ -40,6 +40,7 @@ struct WindowData {
   GtkApplication *application = nullptr;
   GtkWidget *titlebar = nullptr;
   GtkWindowGroup *group = nullptr;
+  GtkWindowType type = GTK_WINDOW_TOPLEVEL;   /* construct-only "type" */
 };
 
 static WindowData *window_data (GtkWindow *w)
@@ -74,7 +75,7 @@ static QObject *window_create (GtkWidget *w)
 {
   /* plain windows are canvases: programs draw on top-level windows too (XMMS) */
   QWidget *win = GTK_IS_DIALOG (w) ? new GtkQtDialogWidget : qobject_cast<QWidget *> (gtkqt_canvas_create (w));
-  if (!GTK_IS_DIALOG (w)) win->setWindowFlags (Qt::Window);
+  if (!GTK_IS_DIALOG (w)) win->setWindowFlags (window_data (GTK_WINDOW (w))->type == GTK_WINDOW_POPUP ? Qt::Popup : Qt::Window);
   auto *l = new QVBoxLayout (win);
   l->setContentsMargins (0, 0, 0, 0);
   l->setSpacing (0);
@@ -197,7 +198,14 @@ static void gtk_window_class_init (GtkWindowClass *klass)
               [] (GObject *o, const GValue *v) { gtk_window_set_position (GTK_WINDOW (o), (GtkWindowPosition) g_value_get_enum (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_enum ("type", nullptr, nullptr, gtk_window_type_get_type (), GTK_WINDOW_TOPLEVEL,
                                         (GParamFlags) (RW | G_PARAM_CONSTRUCT_ONLY)),
-              [] (GObject *, const GValue *) {}, nullptr);
+              [] (GObject *o, const GValue *v) {
+                /* set before the Qt side exists (construct-only): window_create reads it */
+                auto type = (GtkWindowType) g_value_get_enum (v);
+                window_data (GTK_WINDOW (o))->type = type;
+                if (QWidget *qw = qobject_cast<QWidget *> (GTK_WIDGET (o)->priv ? GTK_WIDGET (o)->priv->obj.data () : nullptr))
+                  if (type == GTK_WINDOW_POPUP && !GTK_IS_DIALOG (o)) qw->setWindowFlags (Qt::Popup);
+              },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, window_data (GTK_WINDOW (o))->type); });
   gtkqt_prop (klass, g_param_spec_object ("transient-for", nullptr, nullptr, GTK_TYPE_WINDOW, RW),
               [] (GObject *o, const GValue *v) { gtk_window_set_transient_for (GTK_WINDOW (o), (GtkWindow *) g_value_get_object (v)); },
               [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_window_get_transient_for (GTK_WINDOW (o))); });
@@ -250,6 +258,14 @@ Qt::WindowModality gtkqt_window_modality (GtkWindow *w)
 
 extern "C" {
 GtkWindowGroup *gtk_window_group_new (void) { return (GtkWindowGroup *) g_object_new (gtk_window_group_get_type (), nullptr); }
+/* one function for weak_ref and weak_unref (two lambdas are two functions) */
+static void window_group_window_gone (gpointer data, GObject *o)
+{
+  auto *grp = (GtkWindowGroup *) data;
+  grp->windows->removeAll ((GtkWindow *) o);
+  g_object_unref (grp);
+}
+
 void gtk_window_group_add_window (GtkWindowGroup *g, GtkWindow *w)
 {
   WindowData *d = window_data (w);
@@ -258,11 +274,7 @@ void gtk_window_group_add_window (GtkWindowGroup *g, GtkWindow *w)
   if (d->group) gtk_window_group_remove_window (d->group, w);
   d->group = g;
   g->windows->append (w);
-  g_object_weak_ref (G_OBJECT (w), [] (gpointer data, GObject *o) {
-    auto *grp = (GtkWindowGroup *) data;
-    grp->windows->removeAll ((GtkWindow *) o);
-    g_object_unref (grp);
-  }, g);
+  g_object_weak_ref (G_OBJECT (w), window_group_window_gone, g);
 }
 void gtk_window_group_remove_window (GtkWindowGroup *g, GtkWindow *w)
 {
@@ -270,11 +282,7 @@ void gtk_window_group_remove_window (GtkWindowGroup *g, GtkWindow *w)
   if (d->group != g) return;
   d->group = nullptr;
   g->windows->removeAll (w);
-  g_object_weak_unref (G_OBJECT (w), [] (gpointer data, GObject *o) {
-    auto *grp = (GtkWindowGroup *) data;
-    grp->windows->removeAll ((GtkWindow *) o);
-    g_object_unref (grp);
-  }, g);
+  g_object_weak_unref (G_OBJECT (w), window_group_window_gone, g);
   g_object_unref (g);
 }
 GList *gtk_window_group_list_windows (GtkWindowGroup *g)
@@ -384,10 +392,7 @@ extern "C" {
 
 GtkWidget *gtk_window_new (GtkWindowType type)
 {
-  GtkWidget *w = (GtkWidget *) g_object_new (GTK_TYPE_WINDOW, nullptr);
-  if (type == GTK_WINDOW_POPUP)
-    if (QWidget *qw = gtkqt_qw (w)) qw->setWindowFlags (Qt::Popup);
-  return w;
+  return (GtkWidget *) g_object_new (GTK_TYPE_WINDOW, "type", type, nullptr);
 }
 
 void gtk_window_set_title (GtkWindow *window, const gchar *title)
@@ -2759,18 +2764,24 @@ void gtk_stack_switcher_set_stack (GtkStackSwitcher *switcher, GtkStack *stack)
 /* ======================================================================
  * GtkScrolledWindow
  * ====================================================================== */
-struct ScrollData { Qt::ScrollBarPolicy h = Qt::ScrollBarAsNeeded, v = Qt::ScrollBarAsNeeded; bool frame = true;
+/* GTK's default shadow is GTK_SHADOW_NONE: no frame unless asked for */
+struct ScrollData { Qt::ScrollBarPolicy h = Qt::ScrollBarAsNeeded, v = Qt::ScrollBarAsNeeded; bool frame = false;
                     bool h_never = false, v_never = false;   /* GTK_POLICY_NEVER (not EXTERNAL) */
+                    bool h_external = false, v_external = false;
+                    GtkPolicyType hp = GTK_POLICY_AUTOMATIC, vp = GTK_POLICY_AUTOMATIC;
+                    GtkShadowType shadow = GTK_SHADOW_NONE;
                     GtkCornerType placement = GTK_CORNER_TOP_LEFT; };
 
 /* The area around a child that does not scroll itself. With
  * GTK_POLICY_NEVER in a direction, GTK's scrolled window asks for its
  * child's whole size in that direction (GIMP's preference pages are
  * never scrolled sideways and widen the dialog); and it leaves room for
- * the other scroll bar unless that one is never shown. */
+ * the other scroll bar unless that one is never shown. With
+ * GTK_POLICY_EXTERNAL its size in that direction does not depend on the
+ * child at all (GIMP's dialog headers hold the image name that way). */
 class GtkQtScrollArea : public QScrollArea {
 public:
-  bool h_never = false, v_never = false;
+  bool h_never = false, v_never = false, h_external = false, v_external = false;
   explicit GtkQtScrollArea (QWidget *parent) : QScrollArea (parent)
   {
     setFocusPolicy (Qt::NoFocus);   /* a GtkScrolledWindow never takes focus; its child may */
@@ -2779,19 +2790,22 @@ public:
   QSize grown (QSize s) const
   {
     QWidget *c = widget ();
+    int f = 2 * frameWidth ();
+    if (h_external) s.setWidth (f);
+    if (v_external) s.setHeight (f);
     if (!c || (!h_never && !v_never)) return s;
     QSize cm = c->minimumSizeHint ().expandedTo (c->minimumSize ()).expandedTo (QSize (0, 0));
-    int f = 2 * frameWidth ();
     int sb = style ()->pixelMetric (QStyle::PM_ScrollBarExtent, nullptr, this);
-    if (h_never) s.setWidth (qMax (s.width (), cm.width () + f + (verticalScrollBarPolicy () != Qt::ScrollBarAlwaysOff ? sb : 0)));
-    if (v_never) s.setHeight (qMax (s.height (), cm.height () + f + (horizontalScrollBarPolicy () != Qt::ScrollBarAlwaysOff ? sb : 0)));
+    /* the child's size, not Qt's own minimum for a scroll area */
+    if (h_never) s.setWidth (cm.width () + f + (verticalScrollBarPolicy () != Qt::ScrollBarAlwaysOff ? sb : 0));
+    if (v_never) s.setHeight (cm.height () + f + (horizontalScrollBarPolicy () != Qt::ScrollBarAlwaysOff ? sb : 0));
     return s;
   }
   QSize minimumSizeHint () const override { return grown (QScrollArea::minimumSizeHint ()); }
   QSize sizeHint () const override { return grown (QScrollArea::sizeHint ()); }
   bool eventFilter (QObject *o, QEvent *e) override
   {
-    if (o == widget () && e->type () == QEvent::LayoutRequest && (h_never || v_never)) updateGeometry ();
+    if (o == widget () && e->type () == QEvent::LayoutRequest && (h_never || v_never || h_external || v_external)) updateGeometry ();
     return QScrollArea::eventFilter (o, e);
   }
 };
@@ -2891,6 +2905,8 @@ static void scrolled_apply (GtkWidget *sw)
     if (auto *ga = dynamic_cast<GtkQtScrollArea *> (a)) {
       ga->h_never = d->h_never;
       ga->v_never = d->v_never;
+      ga->h_external = d->h_external;
+      ga->v_external = d->v_external;
       ga->updateGeometry ();
     } else if (auto *iv = qobject_cast<QAbstractItemView *> (a)) {
       scrolled_item_view_never (iv, d->h_never);
@@ -2988,13 +3004,13 @@ static void gtk_scrolled_window_class_init (GtkScrolledWindowClass *klass)
   gtkqt_set_place (GTK_CONTAINER_CLASS (klass), scrolled_place, scrolled_unplace);
   gtkqt_prop (klass, g_param_spec_enum ("hscrollbar-policy", nullptr, nullptr, gtk_policy_type_get_type (), GTK_POLICY_AUTOMATIC, RW),
               [] (GObject *o, const GValue *v) { auto *d = scroll_data (GTK_WIDGET (o));
-                gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (o), (GtkPolicyType) g_value_get_enum (v),
-                  d->v == Qt::ScrollBarAlwaysOn ? GTK_POLICY_ALWAYS : d->v == Qt::ScrollBarAlwaysOff ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC); }, nullptr);
+                gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (o), (GtkPolicyType) g_value_get_enum (v), d->vp); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, scroll_data (GTK_WIDGET (o))->hp); });
   gtkqt_prop (klass, g_param_spec_enum ("vscrollbar-policy", nullptr, nullptr, gtk_policy_type_get_type (), GTK_POLICY_AUTOMATIC, RW),
               [] (GObject *o, const GValue *v) { auto *d = scroll_data (GTK_WIDGET (o));
-                gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (o),
-                  d->h == Qt::ScrollBarAlwaysOn ? GTK_POLICY_ALWAYS : d->h == Qt::ScrollBarAlwaysOff ? GTK_POLICY_NEVER : GTK_POLICY_AUTOMATIC,
-                  (GtkPolicyType) g_value_get_enum (v)); }, nullptr);
+                gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (o), d->hp,
+                  (GtkPolicyType) g_value_get_enum (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_enum (v, scroll_data (GTK_WIDGET (o))->vp); });
   gtkqt_prop (klass, g_param_spec_enum ("shadow-type", nullptr, nullptr, gtk_shadow_type_get_type (), GTK_SHADOW_NONE, RW),
               [] (GObject *o, const GValue *v) { gtk_scrolled_window_set_shadow_type (GTK_SCROLLED_WINDOW (o), (GtkShadowType) g_value_get_enum (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_boolean ("has-frame", nullptr, nullptr, FALSE, RW),
@@ -3022,12 +3038,17 @@ void gtk_scrolled_window_set_policy (GtkScrolledWindow *sw, GtkPolicyType h, Gtk
   d->v = conv (v);
   d->h_never = h == GTK_POLICY_NEVER;
   d->v_never = v == GTK_POLICY_NEVER;
+  d->h_external = h == GTK_POLICY_EXTERNAL;
+  d->v_external = v == GTK_POLICY_EXTERNAL;
+  d->hp = h;
+  d->vp = v;
   scrolled_apply (GTK_WIDGET (sw));
 }
 
 void gtk_scrolled_window_set_shadow_type (GtkScrolledWindow *sw, GtkShadowType type)
 {
   scroll_data (GTK_WIDGET (sw))->frame = type != GTK_SHADOW_NONE;
+  scroll_data (GTK_WIDGET (sw))->shadow = type;
   scrolled_apply (GTK_WIDGET (sw));
 }
 
@@ -3676,3 +3697,13 @@ void gtk_size_group_remove_widget (GtkSizeGroup *g, GtkWidget *widget)
   g_object_set_data (G_OBJECT (widget), size_group_key (g), nullptr);
 }
 } /* extern "C" */
+
+extern "C" GtkWindowType gtk_window_get_window_type (GtkWindow *window) { return window_data (window)->type; }
+
+extern "C" void gtk_scrolled_window_get_policy (GtkScrolledWindow *sw, GtkPolicyType *h, GtkPolicyType *v)
+{
+  ScrollData *d = scroll_data (GTK_WIDGET (sw));
+  if (h) *h = d->hp;
+  if (v) *v = d->vp;
+}
+extern "C" GtkShadowType gtk_scrolled_window_get_shadow_type (GtkScrolledWindow *sw) { return scroll_data (GTK_WIDGET (sw))->shadow; }

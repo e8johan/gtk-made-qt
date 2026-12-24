@@ -1289,6 +1289,10 @@ static void gtk_widget_dispose (GObject *o)
     if (w->parent && GTK_IS_CONTAINER (w->parent))
       gtk_container_remove (GTK_CONTAINER (w->parent), w);
     g_signal_emit (w, widget_signals[SIG_DESTROY], 0);
+    /* GTK unmaps a destroyed widget, which ends its grab: events must not
+     * go on being routed to it (GimpPopup removes its grab only while it
+     * is the current one) */
+    gtk_grab_remove (w);
     gtkqt_controllers_release (w);
     for (GActionGroup *g : p->action_groups) g_object_unref (g);
     p->action_groups.clear ();
@@ -1383,6 +1387,11 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   klass->focus_in_event = [] (GtkWidget *, GdkEventFocus *) -> gboolean { return FALSE; };
   klass->focus_out_event = [] (GtkWidget *, GdkEventFocus *) -> gboolean { return FALSE; };
   klass->configure_event = [] (GtkWidget *, GdkEventConfigure *) -> gboolean { return FALSE; };
+  /* GtkWindow fills these in GTK 3; subclasses chain up (GimpPopup's map_event) */
+  klass->map_event = [] (GtkWidget *, GdkEventAny *) -> gboolean { return FALSE; };
+  klass->unmap_event = [] (GtkWidget *, GdkEventAny *) -> gboolean { return FALSE; };
+  klass->window_state_event = [] (GtkWidget *, GdkEventWindowState *) -> gboolean { return FALSE; };
+  klass->visibility_notify_event = [] (GtkWidget *, GdkEventVisibility *) -> gboolean { return FALSE; };
 
   GType t = G_TYPE_FROM_CLASS (klass);
   auto sig0 = [t] (const char *name, guint offset, GSignalFlags flags = G_SIGNAL_RUN_LAST) {
@@ -1440,6 +1449,24 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_EXPOSE] = sigev ("expose-event", G_STRUCT_OFFSET (GtkWidgetClass, expose_event));
   sigev ("client-event", 0);   /* X client messages: never delivered without X */
   sigev ("damage-event", 0);   /* GDK_DAMAGE: offscreen windows, which Qt does not report */
+  /* the rest of GTK 3's widget signals; programs connect to them (GimpPopup
+   * to grab-broken-event) and some are emitted by us where Qt has the event */
+  sigev ("grab-broken-event", 0);
+  sigev ("touch-event", 0);
+  sigev ("destroy-event", 0);
+  sigev ("property-notify-event", 0);
+  sigev ("selection-notify-event", 0);
+  sigev ("selection-request-event", 0);
+  g_signal_new ("direction-changed", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, direction_changed), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, G_TYPE_INT);
+  g_signal_new ("mnemonic-activate", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, mnemonic_activate),
+                g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_BOOLEAN);
+  g_signal_new ("keynav-failed", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_INT);
+  g_signal_new ("move-focus", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
+  g_signal_new ("child-notify", t, (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_NO_RECURSE | G_SIGNAL_DETAILED | G_SIGNAL_NO_HOOKS), 0,
+                nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_PARAM);
+  g_signal_new ("composited-changed", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("accel-closures-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   /* keyboard help (F1, Ctrl+F1, Shift+F1 through binding sets) */
   g_signal_new ("show-help", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, g_signal_accumulator_true_handled,
                 nullptr, nullptr, G_TYPE_BOOLEAN, 1, gtk_widget_help_type_get_type ());
@@ -1571,6 +1598,7 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
 gboolean gtkqt_emit_event (GtkWidget *w, GdkEvent *ev, const char *signal_name)
 {
   gboolean handled = FALSE;
+  if (!w->priv || w->priv->destroyed) return FALSE;   /* GTK sends nothing to a destroyed widget */
   /* handlers may destroy the widget (as GTK, keep it alive meanwhile) */
   g_object_ref (w);
   GdkEvent *outer = gtkqt_current_event;
@@ -1742,6 +1770,14 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
   /* GTK unmaps a widget before it destroys it: nothing is allocated,
    * drawn or told about events while its children are torn down */
   if (w->priv->in_destruction) return false;
+  /* nor about input once it is destroyed (its Qt side may linger) */
+  if (w->priv->destroyed) {
+    switch (e->type ()) {
+    case QEvent::KeyPress: case QEvent::KeyRelease: case QEvent::MouseButtonPress: case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick: case QEvent::MouseMove: case QEvent::Wheel: return false;
+    default: break;
+    }
+  }
   if (watched != w->priv->obj.data ()) {
     /* a list's rows live in its scroll area's viewport, GTK's bin_window:
      * mouse events there reach the widget in viewport coordinates */
@@ -1937,6 +1973,18 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
     bool handled = gtkqt_emit_event (w, &ev, ev.key.type == GDK_KEY_PRESS ? "key-press-event" : "key-release-event");
     if (!handled && ev.key.type == GDK_KEY_PRESS && !w->priv->destroyed)
       handled = gtkqt_bindings_activate (w, ev.key.keyval, ev.key.state);
+    /* a window holding the keyboard grab gets the keys itself; GtkWindow
+     * passes what it leaves on to its focus widget (GIMP's search popup
+     * types into its entry) */
+    if (!handled && qw->isWindow () && QWidget::keyboardGrabber () == qw && !w->priv->destroyed) {
+      QWidget *f = qw->focusWidget ();
+      if (f && f != qw && f->window () == qw) {
+        QKeyEvent copy (ke->type (), ke->key (), ke->modifiers (), ke->nativeScanCode (), ke->nativeVirtualKey (),
+                        ke->nativeModifiers (), ke->text (), ke->isAutoRepeat (), ke->count ());
+        QApplication::sendEvent (f, &copy);
+        return true;
+      }
+    }
     return handled;
   }
   case QEvent::TabletPress:

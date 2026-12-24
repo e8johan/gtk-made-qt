@@ -593,6 +593,9 @@ static void grab_notify (GtkWidget *old_grab, GtkWidget *new_grab)
   g_list_free_full (tops, g_object_unref);
 }
 
+/* one function for weak_ref and weak_unref (two lambdas are two functions) */
+static void grab_widget_gone (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }
+
 void gtk_grab_add (GtkWidget *widget)
 {
   GtkWidget *old_grab = grab_stack ().isEmpty () ? nullptr : grab_stack ().last ();
@@ -601,7 +604,7 @@ void gtk_grab_add (GtkWidget *widget)
   if (!filter) { filter = new GtkQtGrabFilter (qApp); qApp->installEventFilter (filter); }
   grab_stack ().removeAll (widget);
   grab_stack ().append (widget);
-  g_object_weak_ref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+  g_object_weak_ref (G_OBJECT (widget), grab_widget_gone, nullptr);
   grab_notify (old_grab, widget);
 }
 
@@ -609,7 +612,7 @@ void gtk_grab_remove (GtkWidget *widget)
 {
   GtkWidget *old_grab = grab_stack ().isEmpty () ? nullptr : grab_stack ().last ();
   if (!grab_stack ().removeAll (widget)) return;
-  g_object_weak_unref (G_OBJECT (widget), [] (gpointer, GObject *o) { grab_stack ().removeAll ((GtkWidget *) o); }, nullptr);
+  g_object_weak_unref (G_OBJECT (widget), grab_widget_gone, nullptr);
   grab_notify (old_grab, grab_stack ().isEmpty () ? nullptr : grab_stack ().last ());
 }
 
@@ -1112,6 +1115,27 @@ gint gdk_error_trap_pop (void) { return 0; }
 /* grabs: the window's QWidget gets the mouse (keyboard) until ungrabbed */
 static QPointer<QWidget> pointer_grab, keyboard_grab;
 static QCursor cursor_of (GdkCursor *cursor);
+/* a grab ends when its window goes away (GTK: hidden or destroyed), or
+ * later keys still go to a window the program has destroyed */
+class GtkQtGrabWatch : public QObject {
+public:
+  using QObject::QObject;
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    if (e->type () == QEvent::Hide || e->type () == QEvent::Destroy) {
+      auto *win = static_cast<QWidget *> (o);
+      if (keyboard_grab && (keyboard_grab == win || keyboard_grab->window () == win)) { keyboard_grab->releaseKeyboard (); keyboard_grab = nullptr; }
+      if (pointer_grab && (pointer_grab == win || pointer_grab->window () == win)) { pointer_grab->releaseMouse (); pointer_grab = nullptr; }
+    }
+    return false;
+  }
+};
+static void watch_grab (QWidget *qw)
+{
+  static GtkQtGrabWatch *watch = new GtkQtGrabWatch (qApp);
+  qw->window ()->removeEventFilter (watch);
+  qw->window ()->installEventFilter (watch);
+}
 static QWidget *window_qwidget (GdkWindow *w)
 {
   if (!w) return nullptr;
@@ -1124,6 +1148,7 @@ gint gdk_pointer_grab (GdkWindow *window, gboolean, gint, GdkWindow *, GdkCursor
   if (!qw || !qw->isVisible ()) return GDK_GRAB_NOT_VIEWABLE;
   if (pointer_grab && pointer_grab != qw) pointer_grab->releaseMouse ();
   pointer_grab = qw;
+  watch_grab (qw);
   if (cursor) qw->grabMouse (cursor_of (cursor)); else qw->grabMouse ();
   return GDK_GRAB_SUCCESS;
 }
@@ -1138,7 +1163,16 @@ gint gdk_keyboard_grab (GdkWindow *window, gboolean, guint32)
   if (!qw || !qw->isVisible ()) return GDK_GRAB_NOT_VIEWABLE;
   if (keyboard_grab && keyboard_grab != qw) keyboard_grab->releaseKeyboard ();
   keyboard_grab = qw;
+  watch_grab (qw);
   qw->grabKeyboard ();
+  /* GTK grabs from map-event, which we send as Qt shows the window, before
+   * the window system has mapped it: an X grab then fails (not viewable).
+   * Give the window the input focus and grab again once it is up. */
+  qw->window ()->activateWindow ();
+  QPointer<QWidget> g (qw);
+  QTimer::singleShot (100, qw, [g] {
+    if (g && keyboard_grab == g && g->isVisible ()) { g->window ()->activateWindow (); g->grabKeyboard (); }
+  });
   return GDK_GRAB_SUCCESS;
 }
 void gdk_keyboard_ungrab (guint32)

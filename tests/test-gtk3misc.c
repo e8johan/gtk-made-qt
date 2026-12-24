@@ -243,8 +243,31 @@ int main (int argc, char **argv)
   gtk_widget_get_preferred_size (ib, NULL, &ibr);
   CHECK (ibr.width > 0 && ibr.width <= 36);   /* GTK: 16px minimum, 8px padding a side, border */
 
+  /* ---------- GTK_POLICY_EXTERNAL / NEVER: as wide as nothing, as tall as the child ---------- */
+  GtkWidget *esw = gtk_scrolled_window_new (NULL, NULL);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (esw), GTK_POLICY_EXTERNAL, GTK_POLICY_NEVER);
+  GtkWidget *el = gtk_label_new ("Background-2 ([Untitled])");
+  gtk_container_add (GTK_CONTAINER (esw), el);
+  gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (kd))), esw, FALSE, FALSE, 0);
+  gtk_widget_show_all (kd);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  GtkRequisition esm, elm;
+  gtk_widget_get_preferred_size (esw, &esm, NULL);
+  gtk_widget_get_preferred_size (el, &elm, NULL);
+  CHECK (esm.width <= 4 && esm.height >= elm.height && esm.height <= elm.height + 4);
+  GtkPolicyType hp, vp;
+  gtk_scrolled_window_get_policy (GTK_SCROLLED_WINDOW (esw), &hp, &vp);
+  CHECK (hp == GTK_POLICY_EXTERNAL && vp == GTK_POLICY_NEVER);
+  CHECK (gtk_scrolled_window_get_shadow_type (GTK_SCROLLED_WINDOW (esw)) == GTK_SHADOW_NONE);
+
   gtk_widget_destroy (kd);
   CHECK (kd_alive == NULL);
+
+  /* ---------- only letters change case: keypad keys stay themselves ---------- */
+  CHECK (gdk_keyval_to_lower (GDK_KEY_KP_Enter) == GDK_KEY_KP_Enter);
+  CHECK (gdk_keyval_to_lower (GDK_KEY_KP_1) == GDK_KEY_KP_1);
+  CHECK (gdk_keyval_to_lower (GDK_KEY_KP_Space) == GDK_KEY_KP_Space);
+  CHECK (gdk_keyval_to_lower (GDK_KEY_A) == GDK_KEY_a && gdk_keyval_to_upper (GDK_KEY_odiaeresis) == GDK_KEY_Odiaeresis);
 
   CHECK (queries == 0);   /* only when a tooltip is due */
   gtk_widget_destroy (win);

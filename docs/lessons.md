@@ -376,3 +376,24 @@ Things that cost time once; check here before debugging something similar.
   GtkCellAreaBox does: cells packed at the end come from the right
   (GIMP's "Mode ... Normal" with the value right-aligned).
 
+- gdk_keyval_to_lower changes case and nothing else. Going through
+  Unicode turned KP_Enter into Return and KP_1 into "1", so a binding set
+  that binds Return and KP_Enter (GIMP's popups) got one entry with the
+  signal twice: "confirm" ran again on a destroyed popup.
+- A GtkWindow's "type" is a construct property (gtk_window_new passes it
+  through g_object_new); popups are Qt::Popup windows.
+- GTK emits map-event before the X window is mapped from the program's
+  point of view: a keyboard grab taken there (GimpPopup) must activate
+  the window and grab again once Qt has shown it. Keys reach the grabbing
+  window first; what it leaves goes on to its focus widget.
+- A grab ends with its window: hidden or destroyed windows release the
+  keyboard and pointer, and a destroyed widget leaves GTK's grab stack.
+  Nothing is emitted on a destroyed widget, whatever Qt still delivers.
+- g_object_weak_unref needs the same function as weak_ref: two identical
+  lambdas are two functions (GLib's "couldn't find weak ref" critical).
+- GtkScrolledWindow has no frame unless a shadow is set. With
+  GTK_POLICY_NEVER it is exactly as big as its child in that direction,
+  with GTK_POLICY_EXTERNAL the child does not count at all (GIMP's dialog
+  headers keep the image name in one).
+- GtkWidgetClass has default handlers returning FALSE for every event
+  slot; subclasses chain up to them (GimpPopup's map-event).

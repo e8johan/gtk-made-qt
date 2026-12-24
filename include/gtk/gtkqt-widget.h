@@ -542,6 +542,7 @@ GtkWidget *gtk_bin_get_child (GtkBin *bin);
 
 /* ---- GtkWindow ---- */
 GtkWidget *gtk_window_new (GtkWindowType type);  /* GTK 4: gtk_window_new (void); see gtkqt-compat.h */
+GtkWindowType gtk_window_get_window_type (GtkWindow *window);
 void       gtk_window_set_title (GtkWindow *window, const gchar *title);
 const gchar *gtk_window_get_title (GtkWindow *window);
 void       gtk_window_set_default_size (GtkWindow *window, gint width, gint height);
