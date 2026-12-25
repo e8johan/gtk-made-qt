@@ -1794,6 +1794,16 @@ void gtk_alignment_set_padding (GtkAlignment *alignment, guint top, guint bottom
   if (QWidget *qw = gtkqt_qw (GTK_WIDGET (alignment))) qw->layout ()->setContentsMargins (left, top, right, bottom);
 }
 
+void gtk_alignment_get_padding (GtkAlignment *alignment, guint *top, guint *bottom, guint *left, guint *right)
+{
+  QMargins m;
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (alignment)); qw && qw->layout ()) m = qw->layout ()->contentsMargins ();
+  if (top) *top = m.top ();
+  if (bottom) *bottom = m.bottom ();
+  if (left) *left = m.left ();
+  if (right) *right = m.right ();
+}
+
 GtkWidget *gtk_event_box_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_EVENT_BOX, nullptr); }
 /* an invisible window: the box draws no background of its own */
 void gtk_event_box_set_visible_window (GtkEventBox *box, gboolean visible)

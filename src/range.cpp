@@ -458,6 +458,17 @@ void gtk_range_set_slider_size_fixed (GtkRange *range, gboolean size_fixed)
 {
   g_object_set_data (G_OBJECT (range), "gtkqt-slider-fixed", GINT_TO_POINTER (size_fixed));
 }
+/* GTK 2: the slider's shortest length. Qt's style decides that
+ * (PM_ScrollBarSliderMin); the value is kept for the program */
+void gtk_range_set_min_slider_size (GtkRange *range, gboolean min_size)
+{
+  g_object_set_data (G_OBJECT (range), "gtkqt-min-slider", GINT_TO_POINTER (min_size));
+}
+gint gtk_range_get_min_slider_size (GtkRange *range)
+{
+  if (gint v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-min-slider"))) return v;
+  return QApplication::style ()->pixelMetric (QStyle::PM_ScrollBarSliderMin, nullptr, gtkqt_qw (GTK_WIDGET (range)));
+}
 gboolean gtk_range_get_slider_size_fixed (GtkRange *range) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-slider-fixed")); }
 
 static void slider_option (QAbstractSlider *sl, QStyleOptionSlider *opt)

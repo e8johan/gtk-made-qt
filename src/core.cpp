@@ -1266,12 +1266,17 @@ void gtkqt_apply_size_request (GtkWidget *w)
   }
 }
 
+/* gtk_widget_push_composite_child: widgets made meanwhile are a
+ * container's internal parts */
+static int composite_child_depth = 0;
+
 static void gtk_widget_init (GtkWidget *w)
 {
   w->priv = new _GtkWidgetPrivate;
   /* GTK 4 widgets are visible by default (toplevels are not). */
   w->priv->visible = gtkqt_api >= 4;
   w->flags = GTK_SENSITIVE | GTK_PARENT_SENSITIVE;
+  if (composite_child_depth) w->flags |= GTK_COMPOSITE_CHILD;
   w->style = gtkqt_default_style_ref ();
 }
 
@@ -2193,7 +2198,73 @@ gboolean gtk_widget_get_mapped (GtkWidget *widget)
 
 gboolean gtk_widget_get_realized (GtkWidget *widget) { return gtkqt_obj (widget) != nullptr; }
 void gtk_widget_realize (GtkWidget *widget) { gtkqt_obj (widget); ensure_realized (widget); }
-void gtk_widget_map (GtkWidget *widget) { gtk_widget_show (widget); }
+/* map / unmap: the widget on screen or off it, its visible flag unchanged */
+void gtk_widget_map (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  if (!widget->priv->visible) { gtk_widget_show (widget); return; }
+  QWidget *qw = gtkqt_qw (widget);
+  if (qw && !qw->isVisible () && (!qw->parentWidget () || qw->parentWidget ()->isVisible ())) qw->show ();
+}
+
+void gtk_widget_unmap (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  if (QWidget *qw = gtkqt_qw (widget); qw && qw->isVisible ()) qw->hide ();
+}
+
+void gtk_widget_push_composite_child (void) { composite_child_depth++; }
+void gtk_widget_pop_composite_child (void) { if (composite_child_depth) composite_child_depth--; }
+
+void gtk_widget_set_composite_name (GtkWidget *widget, const gchar *name)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget) && (widget->flags & GTK_COMPOSITE_CHILD));
+  g_object_set_data_full (G_OBJECT (widget), "gtk-composite-name", g_strdup (name), g_free);
+}
+
+gchar *gtk_widget_get_composite_name (GtkWidget *widget)
+{
+  g_return_val_if_fail (GTK_IS_WIDGET (widget), nullptr);
+  if (!(widget->flags & GTK_COMPOSITE_CHILD)) return nullptr;
+  if (const char *n = (const char *) g_object_get_data (G_OBJECT (widget), "gtk-composite-name")) return g_strdup (n);
+  if (widget->parent && GTK_IS_CONTAINER (widget->parent))
+    if (auto *k = GTK_CONTAINER_GET_CLASS (widget->parent); k->composite_name)
+      return k->composite_name (GTK_CONTAINER (widget->parent), widget);
+  return nullptr;
+}
+
+/* GTK 2.20: the requisition from the last size request */
+void gtk_widget_get_requisition (GtkWidget *widget, GtkRequisition *requisition)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  gtk_widget_size_request (widget, requisition);
+}
+
+GdkWindow *gtk_widget_get_root_window (GtkWidget *widget)
+{
+  (void) widget;
+  return gdk_get_default_root_window ();
+}
+
+/* the gtkrc / CSS styles looked up again for the widget and its children */
+void gtk_widget_reset_rc_styles (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  gtkqt_rc_style_widget (widget, true);
+}
+
+/* there is one colormap (the system's): kept for gtk_widget_get_colormap's callers */
+void gtk_widget_set_colormap (GtkWidget *widget, GdkColormap *colormap)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  g_object_set_data (G_OBJECT (widget), "gtk-colormap", colormap);
+}
+
+void gtk_widget_style_attach (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  widget->style = gtk_style_attach (widget->style, widget->window);
+}
 
 void gtk_widget_set_sensitive (GtkWidget *widget, gboolean sensitive)
 {
@@ -3187,6 +3258,44 @@ void gtk_container_forall (GtkContainer *container, GtkCallback callback, gpoint
 }
 
 void gtk_container_set_focus_child (GtkContainer *, GtkWidget *child) { if (child) gtk_widget_grab_focus (child); }
+
+/* the order Tab moves the focus in among the container's widgets */
+static void focus_chain_free (gpointer p) { g_list_free ((GList *) p); }
+void gtk_container_set_focus_chain (GtkContainer *container, GList *focusable_widgets)
+{
+  g_return_if_fail (GTK_IS_CONTAINER (container));
+  GList *chain = g_list_copy (focusable_widgets);
+  g_object_set_data_full (G_OBJECT (container), "gtk-container-focus-chain", chain, focus_chain_free);
+  QWidget *prev = nullptr;
+  for (GList *l = chain; l; l = l->next) {
+    QWidget *q = GTK_IS_WIDGET (l->data) ? gtkqt_qw ((GtkWidget *) l->data) : nullptr;
+    if (!q) continue;
+    if (prev && prev->window () == q->window ()) QWidget::setTabOrder (prev, q);
+    prev = q;
+  }
+}
+
+gboolean gtk_container_get_focus_chain (GtkContainer *container, GList **focusable_widgets)
+{
+  g_return_val_if_fail (GTK_IS_CONTAINER (container), FALSE);
+  auto *chain = (GList *) g_object_get_data (G_OBJECT (container), "gtk-container-focus-chain");
+  if (focusable_widgets) *focusable_widgets = g_list_copy (chain);
+  return chain != nullptr;
+}
+
+void gtk_container_unset_focus_chain (GtkContainer *container)
+{
+  g_return_if_fail (GTK_IS_CONTAINER (container));
+  g_object_set_data (G_OBJECT (container), "gtk-container-focus-chain", nullptr);
+}
+
+/* GTK 2 containers pass an expose on to their windowless children; each
+ * of ours is a Qt widget that Qt paints by itself, so there is nothing to
+ * pass on */
+void gtk_container_propagate_expose (GtkContainer *container, GtkWidget *child, GdkEventExpose *event)
+{
+  g_return_if_fail (GTK_IS_CONTAINER (container) && GTK_IS_WIDGET (child) && event);
+}
 
 /* ---------- child properties ----------
  * Those a container class installs (gtk_container_class_install_child_property)

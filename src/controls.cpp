@@ -535,7 +535,15 @@ void gtk_misc_set_alignment (GtkMisc *misc, gfloat xalign, gfloat yalign)
 
 void gtk_misc_set_padding (GtkMisc *misc, gint xpad, gint ypad)
 {
+  g_object_set_data (G_OBJECT (misc), "gtkqt-xpad", GINT_TO_POINTER (xpad));
+  g_object_set_data (G_OBJECT (misc), "gtkqt-ypad", GINT_TO_POINTER (ypad));
   if (QWidget *qw = gtkqt_qw (misc)) qw->setContentsMargins (xpad, ypad, xpad, ypad);
+}
+
+void gtk_misc_get_padding (GtkMisc *misc, gint *xpad, gint *ypad)
+{
+  if (xpad) *xpad = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (misc), "gtkqt-xpad"));
+  if (ypad) *ypad = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (misc), "gtkqt-ypad"));
 }
 
 } /* extern "C" */
@@ -1150,8 +1158,14 @@ GtkPositionType gtk_button_get_image_position (GtkButton *button)
   return (GtkPositionType) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "gtkqt-image-position"));
 }
 
+GtkReliefStyle gtk_button_get_relief (GtkButton *button)
+{
+  return (GtkReliefStyle) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "gtkqt-relief"));
+}
+
 void gtk_button_set_relief (GtkButton *button, GtkReliefStyle relief)
 {
+  g_object_set_data (G_OBJECT (button), "gtkqt-relief", GINT_TO_POINTER (relief));
   if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (button))) b->setFlat (relief == GTK_RELIEF_NONE);
   else if (auto *tb = gtkqt_q<QToolButton> (GTK_WIDGET (button))) tb->setAutoRaise (relief == GTK_RELIEF_NONE);
 }
@@ -2026,7 +2040,21 @@ void gtk_entry_set_icon_from_stock (GtkEntry *entry, GtkEntryIconPosition icon_p
   gtk_entry_set_icon_from_icon_name (entry, icon_pos, stock_id);
 }
 
+static void entry_set_icon (GtkEntry *entry, GtkEntryIconPosition icon_pos, const QIcon &icon, bool remove);
 void gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition icon_pos, const gchar *icon_name)
+{
+  entry_set_icon (entry, icon_pos, icon_name ? gtkqt_icon (icon_name) : QIcon (), !icon_name);
+}
+
+void gtk_entry_set_icon_from_pixbuf (GtkEntry *entry, GtkEntryIconPosition icon_pos, GdkPixbuf *pixbuf)
+{
+  entry_set_icon (entry, icon_pos, pixbuf ? QIcon (QPixmap::fromImage (gtkqt_pixbuf_image (pixbuf))) : QIcon (), !pixbuf);
+}
+
+/* GTK 2: the window the text is drawn in; ours is the entry's own */
+GdkWindow *gtk_entry_get_text_window (GtkEntry *entry) { return gtk_widget_get_window (GTK_WIDGET (entry)); }
+
+static void entry_set_icon (GtkEntry *entry, GtkEntryIconPosition icon_pos, const QIcon &icon, bool remove)
 {
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
   if (!l) return;
@@ -2037,8 +2065,8 @@ void gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition ic
     delete old;
     g_object_set_data (G_OBJECT (entry), key, nullptr);
   }
-  if (!icon_name) return;
-  QAction *a = l->addAction (gtkqt_icon (icon_name), icon_pos == GTK_ENTRY_ICON_PRIMARY ? QLineEdit::LeadingPosition : QLineEdit::TrailingPosition);
+  if (remove) return;
+  QAction *a = l->addAction (icon, icon_pos == GTK_ENTRY_ICON_PRIMARY ? QLineEdit::LeadingPosition : QLineEdit::TrailingPosition);
   g_object_set_data (G_OBJECT (entry), key, a);
   gtkqt_connect ((GtkWidget *) entry, a, &QAction::triggered, [icon_pos] (GtkWidget *e, bool) {
     GdkEvent ev = {};

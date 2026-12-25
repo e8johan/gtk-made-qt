@@ -999,6 +999,7 @@ typedef enum {
 #endif
 #define GDK_TYPE_KEYMAP (gdk_keymap_get_type ())
 #define GDK_KEYMAP(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_KEYMAP, GdkKeymap))
+#define GDK_IS_KEYMAP(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_KEYMAP))
 GType           gdk_keymap_get_type (void) G_GNUC_CONST;
 GdkKeymap      *gdk_keymap_get_default (void);
 GdkKeymap      *gdk_keymap_get_for_display (GdkDisplay *display);

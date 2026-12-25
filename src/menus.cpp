@@ -701,6 +701,49 @@ void gtk_menu_shell_insert (GtkMenuShell *menu_shell, GtkWidget *child, gint pos
 }
 
 void gtk_menu_shell_append (GtkMenuShell *menu_shell, GtkWidget *child) { gtk_menu_shell_insert (menu_shell, child, -1); }
+
+/* moves a menu's item to position (-1: the end) */
+void gtk_menu_reorder_child (GtkMenu *menu, GtkWidget *child, gint position)
+{
+  g_return_if_fail (GTK_IS_MENU (menu) && GTK_IS_WIDGET (child) && child->parent == GTK_WIDGET (menu));
+  GtkWidgetPrivate *p = GTK_WIDGET (menu)->priv;
+  p->children = g_list_remove (p->children, child);
+  p->children = g_list_insert (p->children, child, position);
+  gtkqt_sync_public_children (GTK_WIDGET (menu));
+  auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu));
+  auto *a = gtkqt_q<QAction> (child);
+  if (!m || !a) return;
+  m->removeAction (a);
+  GList *next = g_list_find (p->children, child)->next;
+  QAction *before = nullptr;
+  for (; next && !before; next = next->next) before = gtkqt_q<QAction> ((GtkWidget *) next->data);
+  if (before && m->actions ().contains (before)) m->insertAction (before, a);
+  else m->addAction (a);
+}
+
+/* pops the menu (or the menu bar's open menu) down; "deactivate" follows */
+void gtk_menu_shell_deactivate (GtkMenuShell *menu_shell)
+{
+  g_return_if_fail (GTK_IS_MENU_SHELL (menu_shell));
+  if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu_shell))) {
+    if (m->isVisible ()) m->hide ();
+    return;
+  }
+  if (auto *bar = gtkqt_q<QMenuBar> (GTK_WIDGET (menu_shell))) {
+    if (QAction *a = bar->activeAction (); a && a->menu ()) a->menu ()->hide ();
+  }
+  g_signal_emit_by_name (menu_shell, "deactivate");
+}
+
+/* Qt's menus take the keyboard while they are up; the setting is kept */
+void gtk_menu_shell_set_take_focus (GtkMenuShell *menu_shell, gboolean take_focus)
+{
+  g_object_set_data (G_OBJECT (menu_shell), "gtkqt-no-take-focus", GINT_TO_POINTER (!take_focus));
+}
+gboolean gtk_menu_shell_get_take_focus (GtkMenuShell *menu_shell)
+{
+  return !g_object_get_data (G_OBJECT (menu_shell), "gtkqt-no-take-focus");
+}
 void gtk_menu_shell_prepend (GtkMenuShell *menu_shell, GtkWidget *child) { gtk_menu_shell_insert (menu_shell, child, 0); }
 void gtk_menu_append (GtkMenu *menu, GtkWidget *child) { gtk_menu_shell_append (GTK_MENU_SHELL (menu), child); }
 void gtk_menu_prepend (GtkMenu *menu, GtkWidget *child) { gtk_menu_shell_prepend (GTK_MENU_SHELL (menu), child); }

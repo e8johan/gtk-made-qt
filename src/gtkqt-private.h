@@ -287,6 +287,7 @@ void       gtkqt_accel_path_attach (GtkWidget *item, const gchar *path, GtkAccel
 /* input devices (devices.cpp): the core pointer events come from; tablet
  * events turned into GDK events for widgets that ask for them */
 GdkDevice *gtkqt_core_pointer (void);
+extern "C" gboolean gtkqt_accel_path_group_locked (const gchar *path);   /* a locked accel group follows the path */
 class QTabletEvent;
 bool       gtkqt_tablet_event (GtkWidget *widget, QWidget *qw, QTabletEvent *event, GdkWindow *window);
 void       gtkqt_devices_init (void);

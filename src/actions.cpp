@@ -2113,6 +2113,12 @@ void gtk_accel_group_connect_by_path (GtkAccelGroup *group, const gchar *accel_p
   GtkAccelKey key = { 0, (GdkModifierType) 0, 0 };
   gtk_accel_map_lookup_entry (accel_path, &key);
   gtk_accel_group_connect (group, key.accel_key, key.accel_mods, GTK_ACCEL_VISIBLE, closure);
+  auto *paths = (QSet<QByteArray> *) g_object_get_data (G_OBJECT (group), "gtkqt-accel-paths");
+  if (!paths) {
+    paths = new QSet<QByteArray>;
+    g_object_set_data_full (G_OBJECT (group), "gtkqt-accel-paths", paths, [] (gpointer p) { delete (QSet<QByteArray> *) p; });
+  }
+  paths->insert (QByteArray (accel_path));
   if (path_followers ().contains (closure)) return;
   QByteArray detail = QByteArray ("changed::") + accel_path;
   g_closure_ref (closure);

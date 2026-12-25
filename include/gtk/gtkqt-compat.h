@@ -109,8 +109,15 @@ void       (gtk_idle_remove) (guint id);
 #define gtk_idle_remove(id)                         g_source_remove (id)
 #define gtk_toggle_button_set_state                 gtk_toggle_button_set_active
 #define gtk_menu_item_right_justify(item)           gtk_menu_item_set_right_justified ((item), TRUE)
+#endif
+
+/* GTK 1/2 spellings that are not deprecated there (GTK_DISABLE_DEPRECATED
+ * builds use them too): GtkObject where GTK 3 has GtkAdjustment / GObject */
+#if GTKQT_API_VERSION <= 2
 /* GTK 2 returned GtkObject* here; a gpointer is assignable to either. */
 #define gtk_adjustment_new(v, l, u, s, p, ps)       ((gpointer) gtk_adjustment_new ((v), (l), (u), (s), (p), (ps)))
+#define gtk_bindings_activate_event(o, e)           gtk_bindings_activate_event (G_OBJECT (o), (e))
+#define gtk_binding_set_activate(b, k, m, o)        gtk_binding_set_activate ((b), (k), (m), G_OBJECT (o))
 #endif
 
 #endif /* GTKQT_COMPILATION */

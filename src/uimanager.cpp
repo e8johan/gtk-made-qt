@@ -4,6 +4,7 @@
  * in actions.cpp).
  * Licensed under the LGPL 2.1 or later; see COPYING.
  */
+#include <QSet>
 #include "gtkqt-private.h"
 
 #include <QtWidgets>
@@ -82,6 +83,55 @@ void gtkqt_accel_group_add_action (GtkAccelGroup *group, QAction *action)
 }
 
 extern "C" {
+
+/* a locked group's accelerators may not be changed (the accel map refuses
+ * changes to the paths it follows) */
+static QSet<GtkAccelGroup *> &locked_groups () { static QSet<GtkAccelGroup *> s; return s; }
+static int &lock_count (GtkAccelGroup *g)
+{
+  auto *n = (int *) g_object_get_data (G_OBJECT (g), "gtkqt-lock-count");
+  if (!n) {
+    n = g_new0 (int, 1);
+    g_object_set_data_full (G_OBJECT (g), "gtkqt-lock-count", n, [] (gpointer p) { g_free (p); });
+  }
+  return *n;
+}
+static void forget_locked (gpointer, GObject *g) { locked_groups ().remove ((GtkAccelGroup *) g); }
+
+void gtk_accel_group_lock (GtkAccelGroup *accel_group)
+{
+  g_return_if_fail (accel_group);
+  if (lock_count (accel_group)++ == 0) {
+    locked_groups ().insert (accel_group);
+    g_object_weak_ref (G_OBJECT (accel_group), forget_locked, nullptr);
+  }
+}
+
+void gtk_accel_group_unlock (GtkAccelGroup *accel_group)
+{
+  g_return_if_fail (accel_group);
+  int &n = lock_count (accel_group);
+  if (n == 0) return;
+  if (--n == 0) {
+    locked_groups ().remove (accel_group);
+    g_object_weak_unref (G_OBJECT (accel_group), forget_locked, nullptr);
+  }
+}
+
+gboolean gtk_accel_group_get_is_locked (GtkAccelGroup *accel_group)
+{
+  return accel_group && lock_count (accel_group) > 0;
+}
+
+/* is a group that follows path (gtk_accel_group_connect_by_path) locked? */
+gboolean gtkqt_accel_path_group_locked (const gchar *path)
+{
+  for (GtkAccelGroup *g : locked_groups ()) {
+    auto *paths = (QSet<QByteArray> *) g_object_get_data (G_OBJECT (g), "gtkqt-accel-paths");
+    if (paths && paths->contains (QByteArray (path))) return TRUE;
+  }
+  return FALSE;
+}
 
 GtkAccelGroup *gtk_accel_group_new (void) { return (GtkAccelGroup *) g_object_new (gtk_accel_group_get_type (), nullptr); }
 

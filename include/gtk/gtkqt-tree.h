@@ -307,7 +307,13 @@ typedef struct _GtkCellRendererClass {
                                           gint *natural_width);
   void (*get_aligned_area) (GtkCellRenderer *cell, GtkWidget *widget, GtkCellRendererState flags, const GdkRectangle *cell_area,
                             GdkRectangle *aligned_area);
-  void (*get_size) (GtkCellRenderer *cell, GtkWidget *widget, const GdkRectangle *cell_area, gint *x_offset, gint *y_offset,
+/* GTK 2's class functions take rectangles they may not change, without const */
+#if defined (GTKQT_API_VERSION) && GTKQT_API_VERSION <= 2
+#define GTKQT_CELL_RECT GdkRectangle
+#else
+#define GTKQT_CELL_RECT const GdkRectangle
+#endif
+  void (*get_size) (GtkCellRenderer *cell, GtkWidget *widget, GTKQT_CELL_RECT *cell_area, gint *x_offset, gint *y_offset,
                     gint *width, gint *height);
 #if defined (GTKQT_API_VERSION) && GTKQT_API_VERSION <= 2
   void (*render) (GtkCellRenderer *cell, GdkDrawable *window, GtkWidget *widget, GdkRectangle *background_area,
@@ -317,9 +323,9 @@ typedef struct _GtkCellRendererClass {
                   const GdkRectangle *cell_area, GtkCellRendererState flags);
 #endif
   gboolean (*activate) (GtkCellRenderer *cell, GdkEvent *event, GtkWidget *widget, const gchar *path,
-                        const GdkRectangle *background_area, const GdkRectangle *cell_area, GtkCellRendererState flags);
+                        GTKQT_CELL_RECT *background_area, GTKQT_CELL_RECT *cell_area, GtkCellRendererState flags);
   GtkCellEditable *(*start_editing) (GtkCellRenderer *cell, GdkEvent *event, GtkWidget *widget, const gchar *path,
-                                     const GdkRectangle *background_area, const GdkRectangle *cell_area,
+                                     GTKQT_CELL_RECT *background_area, GTKQT_CELL_RECT *cell_area,
                                      GtkCellRendererState flags);
   void (*editing_canceled) (GtkCellRenderer *cell);
   void (*editing_started) (GtkCellRenderer *cell, GtkCellEditable *editable, const gchar *path);
@@ -413,6 +419,27 @@ void             gtk_cell_renderer_text_set_fixed_height_from_font (GtkCellRende
 /* GtkCellLayout (combo boxes with a model) */
 typedef struct _GtkCellLayout GtkCellLayout;
 #define GTK_CELL_LAYOUT(o) ((GtkCellLayout *) (o))
+
+/* GtkCellView: one row of a model drawn by cell renderers */
+typedef struct _GtkCellView { GtkWidget parent_instance; gpointer priv; } GtkCellView;
+typedef struct _GtkCellViewClass { GtkWidgetClass parent_class; } GtkCellViewClass;
+#define GTK_TYPE_CELL_VIEW      (gtk_cell_view_get_type ())
+#define GTK_CELL_VIEW(o)        (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_CELL_VIEW, GtkCellView))
+#define GTK_IS_CELL_VIEW(o)     (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_CELL_VIEW))
+GType         gtk_cell_view_get_type (void) G_GNUC_CONST;
+GtkWidget    *gtk_cell_view_new (void);
+GtkWidget    *gtk_cell_view_new_with_text (const gchar *text);
+GtkWidget    *gtk_cell_view_new_with_markup (const gchar *markup);
+GtkWidget    *gtk_cell_view_new_with_pixbuf (GdkPixbuf *pixbuf);
+void          gtk_cell_view_set_model (GtkCellView *cell_view, GtkTreeModel *model);
+GtkTreeModel *gtk_cell_view_get_model (GtkCellView *cell_view);
+void          gtk_cell_view_set_displayed_row (GtkCellView *cell_view, GtkTreePath *path);
+GtkTreePath  *gtk_cell_view_get_displayed_row (GtkCellView *cell_view);
+gboolean      gtk_cell_view_get_size_of_row (GtkCellView *cell_view, GtkTreePath *path, GtkRequisition *requisition);
+void          gtk_cell_view_get_preferred_size (GtkCellView *cell_view, GtkRequisition *requisition);
+void          gtk_cell_view_set_background_color (GtkCellView *cell_view, const GdkColor *color);
+void          gtk_cell_view_set_background_rgba (GtkCellView *cell_view, const GdkRGBA *rgba);
+GList        *gtk_cell_view_get_cell_renderers (GtkCellView *cell_view);
 void gtk_cell_layout_pack_start (GtkCellLayout *cell_layout, GtkCellRenderer *cell, gboolean expand);
 void gtk_cell_layout_pack_end (GtkCellLayout *cell_layout, GtkCellRenderer *cell, gboolean expand);
 void gtk_cell_layout_add_attribute (GtkCellLayout *cell_layout, GtkCellRenderer *cell, const gchar *attribute, gint column);

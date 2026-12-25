@@ -168,6 +168,88 @@ int main (int argc, char **argv)
   gtk_button_clicked (GTK_BUTTON (link));   /* the hook runs from the clicked class closure */
   CHECK (hooked_uri && !strcmp (hooked_uri, "http://example.org/"));
 
+  /* a cell view shows one row of its model */
+  GtkListStore *store = gtk_list_store_new (1, G_TYPE_STRING);
+  GtkTreeIter it;
+  gtk_list_store_insert_with_values (store, &it, -1, 0, "short", -1);
+  gtk_list_store_insert_with_values (store, &it, -1, 0, "a much longer row of text", -1);
+  GtkWidget *cv = gtk_cell_view_new ();
+  CHECK (GTK_IS_CELL_VIEW (cv));
+  GtkCellRenderer *text = gtk_cell_renderer_text_new ();
+  gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (cv), text, TRUE);
+  gtk_cell_layout_add_attribute (GTK_CELL_LAYOUT (cv), text, "text", 0);
+  gtk_cell_view_set_model (GTK_CELL_VIEW (cv), GTK_TREE_MODEL (store));
+  GtkTreePath *p0 = gtk_tree_path_new_from_string ("0"), *p1 = gtk_tree_path_new_from_string ("1");
+  GtkRequisition r0, r1;
+  CHECK (gtk_cell_view_get_size_of_row (GTK_CELL_VIEW (cv), p0, &r0));
+  CHECK (gtk_cell_view_get_size_of_row (GTK_CELL_VIEW (cv), p1, &r1));
+  CHECK (r1.width > r0.width && r0.height > 0);
+  gtk_cell_view_set_displayed_row (GTK_CELL_VIEW (cv), p1);
+  GtkTreePath *shown = gtk_cell_view_get_displayed_row (GTK_CELL_VIEW (cv));
+  CHECK (shown && gtk_tree_path_compare (shown, p1) == 0);
+  gtk_tree_path_free (shown);
+  gtk_tree_path_free (p0);
+  gtk_tree_path_free (p1);
+  gtk_container_add (GTK_CONTAINER (box), cv);
+  g_object_unref (store);
+
+  /* icon sources make up an icon set */
+  GdkPixbuf *pb = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
+  gdk_pixbuf_fill (pb, 0xff0000ff);
+  GtkIconSource *src = gtk_icon_source_new ();
+  gtk_icon_source_set_pixbuf (src, pb);
+  gtk_icon_source_set_size (src, GTK_ICON_SIZE_MENU);
+  gtk_icon_source_set_size_wildcarded (src, FALSE);
+  CHECK (gtk_icon_source_get_pixbuf (src) == pb);
+  GtkIconSet *set = gtk_icon_set_new ();
+  gtk_icon_set_add_source (set, src);
+  gtk_icon_source_free (src);
+  GtkIconSize *sizes = NULL;
+  gint n_sizes = 0;
+  gtk_icon_set_get_sizes (set, &sizes, &n_sizes);
+  CHECK (n_sizes == 1 && sizes[0] == GTK_ICON_SIZE_MENU);
+  g_free (sizes);
+  GdkPixbuf *drawn = gtk_icon_set_render_icon (set, NULL, GTK_TEXT_DIR_NONE, GTK_STATE_NORMAL, GTK_ICON_SIZE_MENU, NULL, NULL);
+  CHECK (drawn && gdk_pixbuf_get_width (drawn) == 16);
+  g_object_unref (drawn);
+  GtkIconFactory *factory = gtk_icon_factory_new ();
+  gtk_icon_factory_add (factory, "my-red", set);
+  gtk_icon_factory_add_default (factory);
+  gtk_icon_set_unref (set);
+  GdkPixbuf *byname = gtk_widget_render_icon (entry, "my-red", GTK_ICON_SIZE_MENU, NULL);
+  CHECK (byname != NULL);
+  g_object_unref (byname);
+  g_object_unref (pb);
+
+  /* -geometry strings */
+  GtkWidget *gw = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  CHECK (gtk_window_parse_geometry (GTK_WINDOW (gw), "300x200+10+20"));
+  gint dw = 0, dh = 0;
+  gtk_window_get_default_size (GTK_WINDOW (gw), &dw, &dh);
+  CHECK (dw == 300 && dh == 200);
+  CHECK (!gtk_window_parse_geometry (GTK_WINDOW (gw), "junk"));
+  gtk_widget_destroy (gw);
+
+  /* a locked group's paths keep their keys */
+  GtkAccelGroup *ag = gtk_accel_group_new ();
+  gtk_accel_map_add_entry ("<Test>/Locked", GDK_KEY_l, GDK_CONTROL_MASK);
+  gtk_accel_group_connect_by_path (ag, "<Test>/Locked", g_cclosure_new (G_CALLBACK (gtk_true), NULL, NULL));
+  gtk_accel_group_lock (ag);
+  CHECK (gtk_accel_group_get_is_locked (ag));
+  CHECK (!gtk_accel_map_change_entry ("<Test>/Locked", GDK_KEY_m, GDK_CONTROL_MASK, TRUE));
+  gtk_accel_group_unlock (ag);
+  CHECK (gtk_accel_map_change_entry ("<Test>/Locked", GDK_KEY_m, GDK_CONTROL_MASK, TRUE));
+  g_object_unref (ag);
+
+  /* a menu's items reordered */
+  GtkWidget *m2 = gtk_menu_new ();
+  GtkWidget *ia = gtk_menu_item_new_with_label ("A"), *ib = gtk_menu_item_new_with_label ("B");
+  gtk_menu_shell_append (GTK_MENU_SHELL (m2), ia);
+  gtk_menu_shell_append (GTK_MENU_SHELL (m2), ib);
+  gtk_menu_reorder_child (GTK_MENU (m2), ib, 0);
+  CHECK (GTK_MENU_SHELL (m2)->children->data == ib);
+  gtk_widget_destroy (m2);
+
   gtk_widget_destroy (win);
   printf ("ok\n");
   return 0;
