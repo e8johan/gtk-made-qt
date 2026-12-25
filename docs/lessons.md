@@ -486,3 +486,38 @@ as ambiguous: it fires neither. A proxy menu item now keeps its shortcut
 for the open menu only (Qt::WidgetShortcut) when its action's closure owns
 the key; the window answers through the closure. tests/test-gtk2actions.c
 presses the key and counts one activation.
+
+## GTK 2 programs size and place children themselves
+
+GIMP 2.10 is full of GTK 2 containers and subclasses that compute their own
+requisition (GimpFrame over GtkFrame, GtkWrapBox) and chain up to their
+parent's class hooks without checking for NULL (size_request, style_set,
+expose_event). What made them work:
+- A program class's size_request over one of our Qt widgets is that
+  widget's minimum size (QGroupBox cannot have its sizeHint overridden),
+  asked again on QEvent::LayoutRequest and gtk_widget_queue_resize;
+  gtk_widget_size_request returns it, as nested frames ask.
+- GtkWidgetClass has defaults for everything subclasses chain up to.
+- gtk_widget_set_parent called from a container's own pack function (not
+  through add) adopts the child; going through gtk_container_add again
+  added every other brush view twice and staggered the grid.
+- No-window widgets (box, frame, button, label, GtkBin ...) are flagged
+  as in GTK, so allocations from program containers are read in the
+  parent window's coordinates.
+- "style-set" comes before the first size request (GTK 2 styles a widget
+  when it joins a toplevel): GimpSpinScale reads its "compact" style
+  property there, from an rc "GimpSpinScale::compact = 1".
+- Boxes give spare room only to children packed to expand; the old guess
+  "a child holding something expanding wants space" centred GIMP's tool
+  options.
+- gtk_entry_set_width_chars is the width an entry asks for (Qt's hint is
+  17 characters), not only its minimum.
+- An action never relabels a button whose child the program packed itself
+  (GtkButton's activatable code in 2.24: "don't touch custom child").
+- A program's own gtkrc theme (GIMP's themes/Dark/gtkrc) is read; only a
+  desktop theme's gtk-2.0/gtkrc stays out.
+
+GIMP 2.10 also defines GTK 3 functions (gtk_box_new ...) in its own
+libraries for GTK 2: the shared library is linked -Bsymbolic-functions so
+our internal calls stay ours, and the program's calls may resolve to
+either copy.
