@@ -31,6 +31,7 @@ set(GTKQT_SOURCES
     src/pixbuf.cpp
     src/layout.cpp
     src/listbox.cpp
+    src/clipboard4.cpp
     src/recent.cpp
     src/recentchooser.cpp
     src/textlayout.cpp

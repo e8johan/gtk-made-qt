@@ -1113,6 +1113,106 @@ GdkPixmap  *gdk_offscreen_window_get_pixmap (GdkWindow *window);
 GdkRegion  *gdk_pango_layout_get_clip_region (PangoLayout *layout, gint x_origin, gint y_origin,
                                               const gint *index_ranges, gint n_ranges);
 
+/* GTK 4 clipboard: GdkClipboard (on QClipboard), GdkContentProvider and
+ * GdkContentFormats; contents are text, URIs (GFile, GdkFileList is a
+ * GSList of GFile), or bytes under any MIME type */
+typedef struct _GdkContentFormats GdkContentFormats;
+typedef struct _GdkContentFormatsBuilder GdkContentFormatsBuilder;
+typedef struct _GdkContentProvider GdkContentProvider;
+typedef struct _GdkContentProviderClass GdkContentProviderClass;
+struct _GdkContentProvider { GObject parent; };
+struct _GdkContentProviderClass {
+  GObjectClass parent_class;
+  void (*content_changed) (GdkContentProvider *provider);
+  void (*attach_clipboard) (GdkContentProvider *provider, gpointer clipboard);
+  void (*detach_clipboard) (GdkContentProvider *provider, gpointer clipboard);
+  GdkContentFormats *(*ref_formats) (GdkContentProvider *provider);
+  GdkContentFormats *(*ref_storable_formats) (GdkContentProvider *provider);
+  void (*write_mime_type_async) (GdkContentProvider *provider, const char *mime_type, GOutputStream *stream,
+                                 int io_priority, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+  gboolean (*write_mime_type_finish) (GdkContentProvider *provider, GAsyncResult *result, GError **error);
+  gboolean (*get_value) (GdkContentProvider *provider, GValue *value, GError **error);
+  gpointer padding[8];
+};
+typedef struct _GdkClipboard GdkClipboard;
+#define GDK_TYPE_CLIPBOARD          (gdk_clipboard_get_type ())
+#define GDK_CLIPBOARD(o)            (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_CLIPBOARD, GdkClipboard))
+#define GDK_IS_CLIPBOARD(o)         (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_CLIPBOARD))
+#define GDK_TYPE_CONTENT_PROVIDER   (gdk_content_provider_get_type ())
+#define GDK_CONTENT_PROVIDER(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_CONTENT_PROVIDER, GdkContentProvider))
+#define GDK_IS_CONTENT_PROVIDER(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_CONTENT_PROVIDER))
+#define GDK_CONTENT_PROVIDER_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GDK_TYPE_CONTENT_PROVIDER, GdkContentProviderClass))
+#define GDK_TYPE_CONTENT_FORMATS    (gdk_content_formats_get_type ())
+#define GDK_TYPE_FILE_LIST          (gdk_file_list_get_type ())
+typedef struct _GdkFileList GdkFileList;
+GType               gdk_clipboard_get_type (void) G_GNUC_CONST;
+GType               gdk_content_provider_get_type (void) G_GNUC_CONST;
+GType               gdk_content_formats_get_type (void) G_GNUC_CONST;
+GType               gdk_file_list_get_type (void) G_GNUC_CONST;
+GdkContentFormats  *gdk_content_formats_new (const char **mime_types, guint n_mime_types);
+GdkContentFormats  *gdk_content_formats_new_for_gtype (GType type);
+GdkContentFormats  *gdk_content_formats_ref (GdkContentFormats *formats);
+void                gdk_content_formats_unref (GdkContentFormats *formats);
+const char * const *gdk_content_formats_get_mime_types (GdkContentFormats *formats, gsize *n_mime_types);
+const GType        *gdk_content_formats_get_gtypes (GdkContentFormats *formats, gsize *n_gtypes);
+gboolean            gdk_content_formats_contain_mime_type (GdkContentFormats *formats, const char *mime_type);
+gboolean            gdk_content_formats_contain_gtype (GdkContentFormats *formats, GType type);
+gboolean            gdk_content_formats_match (GdkContentFormats *first, GdkContentFormats *second);
+const char         *gdk_content_formats_match_mime_type (GdkContentFormats *first, GdkContentFormats *second);
+GdkContentFormats  *gdk_content_formats_union (GdkContentFormats *first, GdkContentFormats *second);
+char               *gdk_content_formats_to_string (GdkContentFormats *formats);
+gboolean            gdk_content_formats_is_empty (GdkContentFormats *formats);
+GdkContentFormatsBuilder *gdk_content_formats_builder_new (void);
+void                gdk_content_formats_builder_add_mime_type (GdkContentFormatsBuilder *builder, const char *mime_type);
+void                gdk_content_formats_builder_add_gtype (GdkContentFormatsBuilder *builder, GType type);
+void                gdk_content_formats_builder_add_formats (GdkContentFormatsBuilder *builder, GdkContentFormats *formats);
+GdkContentFormats  *gdk_content_formats_builder_free_to_formats (GdkContentFormatsBuilder *builder);
+GdkContentFormats  *gdk_content_formats_builder_to_formats (GdkContentFormatsBuilder *builder);
+void                gdk_content_formats_builder_unref (GdkContentFormatsBuilder *builder);
+GdkContentProvider *gdk_content_provider_new_for_value (const GValue *value);
+GdkContentProvider *gdk_content_provider_new_typed (GType type, ...);
+GdkContentProvider *gdk_content_provider_new_for_bytes (const char *mime_type, GBytes *bytes);
+GdkContentProvider *gdk_content_provider_new_union (GdkContentProvider **providers, gsize n_providers);
+GdkContentFormats  *gdk_content_provider_ref_formats (GdkContentProvider *provider);
+GdkContentFormats  *gdk_content_provider_ref_storable_formats (GdkContentProvider *provider);
+void                gdk_content_provider_content_changed (GdkContentProvider *provider);
+gboolean            gdk_content_provider_get_value (GdkContentProvider *provider, GValue *value, GError **error);
+void                gdk_content_provider_write_mime_type_async (GdkContentProvider *provider, const char *mime_type,
+                                                                GOutputStream *stream, int io_priority, GCancellable *cancellable,
+                                                                GAsyncReadyCallback callback, gpointer user_data);
+gboolean            gdk_content_provider_write_mime_type_finish (GdkContentProvider *provider, GAsyncResult *result, GError **error);
+GdkFileList        *gdk_file_list_new_from_list (GSList *files);
+GdkFileList        *gdk_file_list_new_from_array (GFile **files, gsize n_files);
+GSList             *gdk_file_list_get_files (GdkFileList *file_list);
+GdkClipboard       *gdk_display_get_clipboard (GdkDisplay *display);
+GdkClipboard       *gdk_display_get_primary_clipboard (GdkDisplay *display);
+GdkClipboard       *gtkqt_widget_get_clipboard4 (GtkWidget *widget);
+GdkClipboard       *gtkqt_widget_get_primary_clipboard4 (GtkWidget *widget);
+#if GTKQT_API_VERSION >= 4
+#define gtk_widget_get_clipboard(w)          gtkqt_widget_get_clipboard4 (GTK_WIDGET (w))
+#define gtk_widget_get_primary_clipboard(w)  gtkqt_widget_get_primary_clipboard4 (GTK_WIDGET (w))
+#endif
+GdkDisplay         *gdk_clipboard_get_display (GdkClipboard *clipboard);
+GdkContentFormats  *gdk_clipboard_get_formats (GdkClipboard *clipboard);
+gboolean            gdk_clipboard_is_local (GdkClipboard *clipboard);
+GdkContentProvider *gdk_clipboard_get_content (GdkClipboard *clipboard);
+gboolean            gdk_clipboard_set_content (GdkClipboard *clipboard, GdkContentProvider *provider);
+void                gdk_clipboard_set (GdkClipboard *clipboard, GType type, ...);
+void                gdk_clipboard_set_value (GdkClipboard *clipboard, const GValue *value);
+void                gdk_clipboard_set_text (GdkClipboard *clipboard, const char *text);
+void                gdk_clipboard_store_async (GdkClipboard *clipboard, int io_priority, GCancellable *cancellable,
+                                               GAsyncReadyCallback callback, gpointer user_data);
+gboolean            gdk_clipboard_store_finish (GdkClipboard *clipboard, GAsyncResult *result, GError **error);
+void                gdk_clipboard_read_async (GdkClipboard *clipboard, const char **mime_types, int io_priority,
+                                              GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+GInputStream       *gdk_clipboard_read_finish (GdkClipboard *clipboard, GAsyncResult *result, const char **out_mime_type, GError **error);
+void                gdk_clipboard_read_value_async (GdkClipboard *clipboard, GType type, int io_priority,
+                                                    GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+const GValue       *gdk_clipboard_read_value_finish (GdkClipboard *clipboard, GAsyncResult *result, GError **error);
+void                gdk_clipboard_read_text_async (GdkClipboard *clipboard, GCancellable *cancellable,
+                                                   GAsyncReadyCallback callback, gpointer user_data);
+char               *gdk_clipboard_read_text_finish (GdkClipboard *clipboard, GAsyncResult *result, GError **error);
+
 G_END_DECLS
 
 #endif

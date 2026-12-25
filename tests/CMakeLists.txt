@@ -10,6 +10,11 @@ gtkqt_add_program(test-gtk2 ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk2.c 2)
 add_test(NAME gtk2 COMMAND test-gtk2)
 set_tests_properties(gtk2 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# GTK 4 API (clipboard, drag sources, list views)
+gtkqt_add_program(test-gtk4 ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk4.c 4)
+add_test(NAME gtk4 COMMAND test-gtk4)
+set_tests_properties(gtk4 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
 # GTK 1.2 API (type system, custom widgets, CList, XPM, fonts)
 gtkqt_add_program(test-gtk1 ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk1.c 1)
 # GTK 1 code must compile with the errors GCC 14 and clang 16 turned on

@@ -1,0 +1,198 @@
+/* GTK 4 API: the clipboard (GdkClipboard, GdkContentProvider) */
+#include <gtk/gtk.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #expr); return 1; } } while (0)
+
+static GMainLoop *loop;
+static char *got_text;
+static int changed;
+
+static void text_ready (GObject *src, GAsyncResult *res, gpointer data)
+{
+  GError *e = NULL;
+  g_free (got_text);
+  got_text = gdk_clipboard_read_text_finish (GDK_CLIPBOARD (src), res, &e);
+  if (e) { g_print ("read_text: %s\n", e->message); g_error_free (e); }
+  g_main_loop_quit (loop);
+}
+
+static GValue got_value = G_VALUE_INIT;
+static void value_ready (GObject *src, GAsyncResult *res, gpointer data)
+{
+  const GValue *v = gdk_clipboard_read_value_finish (GDK_CLIPBOARD (src), res, NULL);
+  if (G_IS_VALUE (&got_value)) g_value_unset (&got_value);
+  if (v) { g_value_init (&got_value, G_VALUE_TYPE (v)); g_value_copy (v, &got_value); }
+  g_main_loop_quit (loop);
+}
+
+static char *got_mime_bytes;
+static const char *got_mime;
+static void stream_ready (GObject *src, GAsyncResult *res, gpointer data)
+{
+  GInputStream *in = gdk_clipboard_read_finish (GDK_CLIPBOARD (src), res, &got_mime, NULL);
+  g_free (got_mime_bytes);
+  got_mime_bytes = NULL;
+  if (in) {
+    char buf[256] = { 0 };
+    gsize n = 0;
+    g_input_stream_read_all (in, buf, sizeof buf - 1, &n, NULL, NULL);
+    got_mime_bytes = g_strndup (buf, n);
+    g_object_unref (in);
+  }
+  g_main_loop_quit (loop);
+}
+
+static char *read_text (GdkClipboard *c)
+{
+  gdk_clipboard_read_text_async (c, NULL, text_ready, NULL);
+  g_main_loop_run (loop);
+  return got_text;
+}
+
+static void on_changed (GdkClipboard *c, gpointer d) { changed++; }
+
+/* a program's own provider: text written on request, counted */
+typedef struct { GdkContentProvider parent; int writes; } MyProvider;
+typedef struct { GdkContentProviderClass parent_class; } MyProviderClass;
+G_DEFINE_TYPE (MyProvider, my_provider, GDK_TYPE_CONTENT_PROVIDER)
+static void my_provider_init (MyProvider *p) {}
+static GdkContentFormats *my_ref_formats (GdkContentProvider *p)
+{
+  const char *m[] = { "text/plain;charset=utf-8", "application/x-mine" };
+  return gdk_content_formats_new (m, 2);
+}
+static void my_write_async (GdkContentProvider *p, const char *mime, GOutputStream *stream, int prio,
+                            GCancellable *c, GAsyncReadyCallback cb, gpointer data)
+{
+  GTask *t = g_task_new (p, c, cb, data);
+  ((MyProvider *) p)->writes++;
+  const char *s = strcmp (mime, "application/x-mine") == 0 ? "mine!" : "lazy text";
+  g_output_stream_write_all (stream, s, strlen (s), NULL, NULL, NULL);
+  g_task_return_boolean (t, TRUE);
+  g_object_unref (t);
+}
+static gboolean my_write_finish (GdkContentProvider *p, GAsyncResult *r, GError **e) { return g_task_propagate_boolean (G_TASK (r), e); }
+static void my_provider_class_init (MyProviderClass *k)
+{
+  GdkContentProviderClass *pk = (GdkContentProviderClass *) k;
+  pk->ref_formats = my_ref_formats;
+  pk->write_mime_type_async = my_write_async;
+  pk->write_mime_type_finish = my_write_finish;
+}
+
+int main (void)
+{
+  gtk_init ();
+  loop = g_main_loop_new (NULL, FALSE);
+
+  /* ---- content formats ---- */
+  {
+    const char *m[] = { "text/plain", "image/png" };
+    GdkContentFormats *f = gdk_content_formats_new (m, 2);
+    CHECK (gdk_content_formats_contain_mime_type (f, "image/png") && !gdk_content_formats_contain_mime_type (f, "x/y"));
+    GdkContentFormatsBuilder *b = gdk_content_formats_builder_new ();
+    gdk_content_formats_builder_add_gtype (b, G_TYPE_STRING);
+    gdk_content_formats_builder_add_mime_type (b, "image/png");
+    GdkContentFormats *g = gdk_content_formats_builder_free_to_formats (b);
+    CHECK (gdk_content_formats_contain_gtype (g, G_TYPE_STRING));
+    CHECK (gdk_content_formats_match (f, g));
+    CHECK (strcmp (gdk_content_formats_match_mime_type (f, g), "image/png") == 0);
+    char *str = gdk_content_formats_to_string (g);
+    CHECK (strcmp (str, "gchararray image/png") == 0);
+    g_free (str);
+    gdk_content_formats_unref (f);
+    gdk_content_formats_unref (g);
+  }
+
+  GtkWidget *win = gtk_window_new ();
+  GdkClipboard *clip = gtk_widget_get_clipboard (win);
+  CHECK (GDK_IS_CLIPBOARD (clip));
+  CHECK (clip == gdk_display_get_clipboard (gdk_display_get_default ()));
+  CHECK (gdk_clipboard_get_display (clip) == gdk_display_get_default ());
+  g_signal_connect (clip, "changed", G_CALLBACK (on_changed), NULL);
+
+  /* ---- text in, text out; we own it ---- */
+  gdk_clipboard_set_text (clip, "hello clipboard");
+  CHECK (changed >= 1);
+  CHECK (gdk_clipboard_is_local (clip));
+  CHECK (GDK_IS_CONTENT_PROVIDER (gdk_clipboard_get_content (clip)));
+  CHECK (gdk_content_formats_contain_gtype (gdk_clipboard_get_formats (clip), G_TYPE_STRING));
+  CHECK (strcmp (read_text (clip), "hello clipboard") == 0);
+  gdk_clipboard_read_value_async (clip, G_TYPE_STRING, G_PRIORITY_DEFAULT, NULL, value_ready, NULL);
+  g_main_loop_run (loop);
+  CHECK (G_VALUE_HOLDS_STRING (&got_value) && strcmp (g_value_get_string (&got_value), "hello clipboard") == 0);
+  /* the async result comes from the main loop, never synchronously */
+  g_free (got_text); got_text = NULL;
+  gdk_clipboard_read_text_async (clip, NULL, text_ready, NULL);
+  CHECK (got_text == NULL);
+  g_main_loop_run (loop);
+  CHECK (got_text != NULL);
+
+  /* ---- a program's provider: written only when read ---- */
+  MyProvider *mp = g_object_new (my_provider_get_type (), NULL);
+  gdk_clipboard_set_content (clip, GDK_CONTENT_PROVIDER (mp));
+  CHECK (mp->writes == 0);
+  CHECK (strcmp (read_text (clip), "lazy text") == 0);
+  CHECK (mp->writes == 1);
+  /* a paste through Qt (another widget, another program) asks the provider too */
+  char *qt_text = gtk_clipboard_wait_for_text (gtk_clipboard_get (GDK_SELECTION_CLIPBOARD));
+  CHECK (qt_text && strcmp (qt_text, "lazy text") == 0 && mp->writes == 2);
+  g_free (qt_text);
+  const char *want[] = { "application/x-other", "application/x-mine", NULL };
+  gdk_clipboard_read_async (clip, want, G_PRIORITY_DEFAULT, NULL, stream_ready, NULL);
+  g_main_loop_run (loop);
+  CHECK (got_mime && strcmp (got_mime, "application/x-mine") == 0);
+  CHECK (got_mime_bytes && strcmp (got_mime_bytes, "mine!") == 0);
+  g_object_unref (mp);
+
+  /* ---- bytes and union providers ---- */
+  GBytes *bytes = g_bytes_new_static ("from bytes", 10);
+  GdkContentProvider *ps[2] = { gdk_content_provider_new_for_bytes ("text/html", g_bytes_new_static ("<b>x</b>", 8)),
+                                gdk_content_provider_new_for_bytes ("text/plain;charset=utf-8", bytes) };
+  GdkContentProvider *u = gdk_content_provider_new_union (g_memdup2 (ps, sizeof ps), 2);
+  gdk_clipboard_set_content (clip, u);
+  CHECK (strcmp (read_text (clip), "from bytes") == 0);
+  const char *html[] = { "text/html", NULL };
+  gdk_clipboard_read_async (clip, html, G_PRIORITY_DEFAULT, NULL, stream_ready, NULL);
+  g_main_loop_run (loop);
+  CHECK (got_mime_bytes && strcmp (got_mime_bytes, "<b>x</b>") == 0);
+  g_object_unref (u);
+  g_bytes_unref (bytes);
+
+  /* ---- files ---- */
+  GFile *file = g_file_new_for_path ("/tmp/some file.txt");
+  gdk_clipboard_set (clip, G_TYPE_FILE, file);
+  gdk_clipboard_read_value_async (clip, G_TYPE_FILE, G_PRIORITY_DEFAULT, NULL, value_ready, NULL);
+  g_main_loop_run (loop);
+  CHECK (G_VALUE_HOLDS (&got_value, G_TYPE_FILE) && g_file_equal (g_value_get_object (&got_value), file));
+  const char *uris[] = { "text/uri-list", NULL };
+  gdk_clipboard_read_async (clip, uris, G_PRIORITY_DEFAULT, NULL, stream_ready, NULL);
+  g_main_loop_run (loop);
+  CHECK (got_mime_bytes && strstr (got_mime_bytes, "file:///tmp/some%20file.txt"));
+  gchar **qt_uris = gtk_clipboard_wait_for_uris (gtk_clipboard_get (GDK_SELECTION_CLIPBOARD));
+  CHECK (qt_uris && qt_uris[0] && strcmp (qt_uris[0], "file:///tmp/some%20file.txt") == 0 && !qt_uris[1]);
+  g_strfreev (qt_uris);
+  g_object_unref (file);
+
+  /* ---- someone else takes the clipboard: no longer ours ---- */
+  int before = changed;
+  /* the GTK 3 clipboard sets QClipboard directly, as another program would */
+  gtk_clipboard_set_text (gtk_clipboard_get (GDK_SELECTION_CLIPBOARD), "from another program", -1);
+  CHECK (!gdk_clipboard_is_local (clip) && gdk_clipboard_get_content (clip) == NULL);
+  CHECK (changed > before);
+  CHECK (strcmp (read_text (clip), "from another program") == 0);
+
+  /* ---- clearing ---- */
+  gdk_clipboard_set_content (clip, NULL);
+  gdk_clipboard_read_text_async (clip, NULL, text_ready, NULL);
+  g_main_loop_run (loop);
+  CHECK (got_text == NULL);
+
+  if (G_IS_VALUE (&got_value)) g_value_unset (&got_value);
+  g_free (got_mime_bytes);
+  gtk_window_destroy (GTK_WINDOW (win));
+  printf ("gtk4 tests passed\n");
+  return 0;
+}
