@@ -105,6 +105,23 @@ void           gtk_file_filter_add_pattern (GtkFileFilter *filter, const gchar *
 void           gtk_file_filter_add_suffix (GtkFileFilter *filter, const gchar *suffix);
 void           gtk_file_filter_add_mime_type (GtkFileFilter *filter, const gchar *mime_type);
 void           gtk_file_filter_add_pixbuf_formats (GtkFileFilter *filter);
+#if GTKQT_API_VERSION < 4
+typedef enum {
+  GTK_FILE_FILTER_FILENAME     = 1 << 0,
+  GTK_FILE_FILTER_URI          = 1 << 1,
+  GTK_FILE_FILTER_DISPLAY_NAME = 1 << 2,
+  GTK_FILE_FILTER_MIME_TYPE    = 1 << 3
+} GtkFileFilterFlags;
+typedef struct {
+  GtkFileFilterFlags contains;
+  const gchar *filename;
+  const gchar *uri;
+  const gchar *display_name;
+  const gchar *mime_type;
+} GtkFileFilterInfo;
+gboolean           gtk_file_filter_filter (GtkFileFilter *filter, const GtkFileFilterInfo *filter_info);
+GtkFileFilterFlags gtk_file_filter_get_needed (GtkFileFilter *filter);
+#endif
 
 /* GtkFileChooser: implemented by GtkFileChooserDialog and GtkFileChooserNative */
 typedef struct _GtkFileChooser GtkFileChooser;

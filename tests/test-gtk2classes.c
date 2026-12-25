@@ -112,6 +112,24 @@ int main (int argc, char **argv)
   gtk_init (&argc, &argv);
   if (test_state_colours ()) return 1;
 
+  /* file filters match globs as fnmatch does, GIMP's case-folded ones
+   * with "[..]" too */
+  {
+    GtkFileFilter *f = gtk_file_filter_new ();
+    gtk_file_filter_add_pattern (f, "*.[xX][cC][fF][..][gG][zZ]");
+    gtk_file_filter_add_pattern (f, "photo-?.[!t]*");
+    GtkFileFilterInfo info = { GTK_FILE_FILTER_DISPLAY_NAME, NULL, NULL, "Pic.XCF.gz", NULL };
+    CHECK (gtk_file_filter_filter (f, &info));
+    info.display_name = "pic.xcfxgz";
+    CHECK (!gtk_file_filter_filter (f, &info));
+    info.display_name = "photo-1.png";
+    CHECK (gtk_file_filter_filter (f, &info));
+    info.display_name = "photo-1.txt";
+    CHECK (!gtk_file_filter_filter (f, &info));
+    g_object_ref_sink (f);
+    g_object_unref (f);
+  }
+
   /* a notebook without tabs is as wide as its pages, not as its tab
    * labels (GIMP 2.10's Preferences: 30 pages under one hidden bar) */
   {

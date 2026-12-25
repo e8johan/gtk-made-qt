@@ -39,6 +39,16 @@ static void file_dialog_take_actions (GtkWidget *w, gpointer)
   GtkDialog *d = GTK_DIALOG (w);
   auto *fd = gtkqt_q<QFileDialog> (w);
   auto *box = fd ? fd->findChild<QDialogButtonBox *> (QStringLiteral ("buttonBox")) : nullptr;
+  /* GTK's save dialog starts in the name field, the name selected up to
+   * its extension: typing replaces it */
+  if (fd && fd->acceptMode () == QFileDialog::AcceptSave)
+    QTimer::singleShot (0, fd, [fd] {
+      auto *e = fd->findChild<QLineEdit *> (QStringLiteral ("fileNameEdit"));
+      if (!e) return;
+      e->setFocus (Qt::OtherFocusReason);
+      int dot = e->text ().lastIndexOf ('.');
+      e->setSelection (0, dot > 0 ? dot : e->text ().size ());
+    });
   if (!box || !d->action_area) return;
   for (GList *l = d->action_area->priv->children; l; l = l->next) {
     auto *child = (GtkWidget *) l->data;
@@ -700,16 +710,41 @@ static void file_dialog_connect (GtkWidget *w, QFileDialog *fd)
 
 /* GTK's filter rules on the dialog's file list: globs, and mime types by
  * content type with inheritance (Qt's name filters only know globs) */
+/* a glob as GTK reads it (fnmatch): * ? [set] [!set]; ours, since Qt's
+ * conversion leaves "[..]" (GIMP's "*.[xX][cC][fF][..][gG][zZ]"), which
+ * PCRE takes for a collating element */
+static QRegularExpression glob_regex (const QString &glob)
+{
+  QString re;
+  for (int i = 0; i < glob.size (); i++) {
+    QChar c = glob[i];
+    if (c == '*') re += QStringLiteral (".*");
+    else if (c == '?') re += '.';
+    else if (c == '[') {
+      int j = i + 1;
+      if (j < glob.size () && (glob[j] == '!' || glob[j] == '^')) j++;
+      if (j < glob.size () && glob[j] == ']') j++;
+      while (j < glob.size () && glob[j] != ']') j++;
+      if (j >= glob.size ()) { re += QStringLiteral ("\\["); continue; }
+      QString set = glob.mid (i + 1, j - i - 1);
+      bool neg = set.startsWith ('!') || set.startsWith ('^');
+      if (neg) set.remove (0, 1);
+      QString body;
+      for (QChar s : set) body += s == '-' ? QStringLiteral ("-") : (s.isLetterOrNumber () ? QString (s) : QStringLiteral ("\\") + s);
+      re += '[' + QString (neg ? "^" : "") + body + ']';
+      i = j;
+    } else re += QRegularExpression::escape (QString (c));
+  }
+  return QRegularExpression (QRegularExpression::anchoredPattern (re));
+}
+
 static bool filter_matches (GtkFileFilter *f, const QFileInfo &fi)
 {
   static QHash<QString, QRegularExpression> compiled;   /* programs give hundreds (GIMP) */
   for (guint i = 0; i < f->patterns->len; i++) {
     QString pat = gtkqt_str ((const char *) f->patterns->pdata[i]);
     auto it = compiled.find (pat);
-    if (it == compiled.end ()) {
-      QRegularExpression re (QRegularExpression::wildcardToRegularExpression (pat, QRegularExpression::UnanchoredWildcardConversion));
-      it = compiled.insert (pat, QRegularExpression (QRegularExpression::anchoredPattern (re.pattern ())));
-    }
+    if (it == compiled.end ()) it = compiled.insert (pat, glob_regex (pat));
     if (it->match (fi.fileName ()).hasMatch ()) return true;
   }
   if (!f->mime_types->len) return false;
@@ -720,6 +755,35 @@ static bool filter_matches (GtkFileFilter *f, const QFileInfo &fi)
     if (m.endsWith ("/*") ? t.name ().startsWith (m.chopped (1)) : t.inherits (m)) return true;
   }
   return false;
+}
+
+/* GTK 2/3: whether a file passes, from what the caller knows of it */
+extern "C" gboolean gtk_file_filter_filter (GtkFileFilter *f, const GtkFileFilterInfo *info)
+{
+  if (!f || !info) return FALSE;
+  const gchar *name = (info->contains & GTK_FILE_FILTER_DISPLAY_NAME) && info->display_name ? info->display_name
+                      : (info->contains & GTK_FILE_FILTER_FILENAME) && info->filename ? info->filename : nullptr;
+  if (name) {
+    QString base = QFileInfo (QString::fromUtf8 (name)).fileName ();
+    for (guint i = 0; i < f->patterns->len; i++)
+      if (glob_regex (gtkqt_str ((const char *) f->patterns->pdata[i])).match (base).hasMatch ()) return TRUE;
+  }
+  if ((info->contains & GTK_FILE_FILTER_MIME_TYPE) && info->mime_type) {
+    static QMimeDatabase db;
+    QMimeType t = db.mimeTypeForName (QString::fromUtf8 (info->mime_type));
+    for (guint i = 0; i < f->mime_types->len; i++) {
+      QString m = gtkqt_str ((const char *) f->mime_types->pdata[i]);
+      if (m.endsWith ("/*") ? QString::fromUtf8 (info->mime_type).startsWith (m.chopped (1)) : (t.isValid () ? t.inherits (m) : m == info->mime_type))
+        return TRUE;
+    }
+  }
+  return FALSE;
+}
+extern "C" GtkFileFilterFlags gtk_file_filter_get_needed (GtkFileFilter *f)
+{
+  int n = GTK_FILE_FILTER_DISPLAY_NAME;
+  if (f && f->mime_types->len) n |= GTK_FILE_FILTER_MIME_TYPE;
+  return (GtkFileFilterFlags) n;
 }
 
 namespace {
