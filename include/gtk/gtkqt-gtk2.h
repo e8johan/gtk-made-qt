@@ -27,7 +27,97 @@ struct _GtkStyle {
   gint attach_count;
   gpointer priv;
 };
-typedef struct { GObjectClass parent_class; } GtkStyleClass;
+/* GtkRcStyle (GTK 2): a set of style settings, as a gtkrc style or a
+ * widget's modifier style (gtk_widget_modify_style) */
+typedef enum { GTK_RC_FG = 1 << 0, GTK_RC_BG = 1 << 1, GTK_RC_TEXT = 1 << 2, GTK_RC_BASE = 1 << 3 } GtkRcFlags;
+typedef struct _GtkRcStyle GtkRcStyle;
+typedef struct _GtkRcStyleClass GtkRcStyleClass;
+struct _GtkRcStyle {
+  GObject parent_instance;
+  gchar *name;
+  gchar *bg_pixmap_name[5];
+  PangoFontDescription *font_desc;
+  GtkRcFlags color_flags[5];
+  GdkColor fg[5];
+  GdkColor bg[5];
+  GdkColor text[5];
+  GdkColor base[5];
+  gint xthickness;
+  gint ythickness;
+  /*< private >*/
+  GArray *rc_properties;
+  GSList *rc_style_lists;
+  GSList *icon_factories;
+  guint engine_specified : 1;
+};
+struct _GtkRcStyleClass {
+  GObjectClass parent_class;
+  GtkRcStyle *(*create_rc_style) (GtkRcStyle *rc_style);
+  guint       (*parse)           (GtkRcStyle *rc_style, struct _GtkSettings *settings, GScanner *scanner);
+  void        (*merge)           (GtkRcStyle *dest, GtkRcStyle *src);
+  GtkStyle   *(*create_style)    (GtkRcStyle *rc_style);
+  void (*_gtk_reserved1) (void);
+  void (*_gtk_reserved2) (void);
+  void (*_gtk_reserved3) (void);
+  void (*_gtk_reserved4) (void);
+};
+#define GTK_TYPE_RC_STYLE            (gtk_rc_style_get_type ())
+#define GTK_RC_STYLE(o)              (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RC_STYLE, GtkRcStyle))
+#define GTK_RC_STYLE_CLASS(k)        (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_RC_STYLE, GtkRcStyleClass))
+#define GTK_IS_RC_STYLE(o)           (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RC_STYLE))
+#define GTK_RC_STYLE_GET_CLASS(o)    (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_RC_STYLE, GtkRcStyleClass))
+GType       gtk_rc_style_get_type (void) G_GNUC_CONST;
+GtkRcStyle *gtk_rc_style_new (void);
+GtkRcStyle *gtk_rc_style_copy (GtkRcStyle *orig);
+void        gtk_rc_style_ref (GtkRcStyle *rc_style);
+void        gtk_rc_style_unref (GtkRcStyle *rc_style);
+void        gtk_widget_modify_style (GtkWidget *widget, GtkRcStyle *style);
+GtkRcStyle *gtk_widget_get_modifier_style (GtkWidget *widget);
+
+/* GtkStyleClass: GTK 2.24's, so programs set its drawing functions */
+typedef struct _GtkStyleClass {
+  GObjectClass parent_class;
+  void(*realize) (GtkStyle *style);
+  void(*unrealize) (GtkStyle *style);
+  void(*copy) (GtkStyle *style, GtkStyle *src);
+  GtkStyle *(*clone) (GtkStyle *style);
+  void(*init_from_rc) (GtkStyle *style, GtkRcStyle *rc_style);
+  void(*set_background) (GtkStyle *style, GdkWindow *window, GtkStateType state_type);
+  GdkPixbuf *(*render_icon) (GtkStyle *style, const struct _GtkIconSource *source, GtkTextDirection direction, GtkStateType state, GtkIconSize size, GtkWidget *widget, const gchar *detail);
+  void(*draw_hline) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x1, gint x2, gint y);
+  void(*draw_vline) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint y1_, gint y2_, gint x);
+  void(*draw_shadow) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_polygon) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, GdkPoint *point, gint npoints, gboolean fill);
+  void(*draw_arrow) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, GtkArrowType arrow_type, gboolean fill, gint x, gint y, gint width, gint height);
+  void(*draw_diamond) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_string) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, const gchar *string);
+  void(*draw_box) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_flat_box) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_check) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_option) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_tab) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_shadow_gap) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkPositionType gap_side, gint gap_x, gint gap_width);
+  void(*draw_box_gap) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkPositionType gap_side, gint gap_x, gint gap_width);
+  void(*draw_extension) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkPositionType gap_side);
+  void(*draw_focus) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_slider) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkOrientation orientation);
+  void(*draw_handle) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkOrientation orientation);
+  void(*draw_expander) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, GtkExpanderStyle expander_style);
+  void(*draw_layout) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, gboolean use_text, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, PangoLayout *layout);
+  void(*draw_resize_grip) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, GdkWindowEdge edge, gint x, gint y, gint width, gint height);
+  void(*draw_spinner) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, guint step, gint x, gint y, gint width, gint height);
+  void(*_gtk_reserved1) (void);
+  void(*_gtk_reserved2) (void);
+  void(*_gtk_reserved3) (void);
+  void(*_gtk_reserved4) (void);
+  void(*_gtk_reserved5) (void);
+  void(*_gtk_reserved6) (void);
+  void(*_gtk_reserved7) (void);
+  void(*_gtk_reserved8) (void);
+  void(*_gtk_reserved9) (void);
+  void(*_gtk_reserved10) (void);
+  void(*_gtk_reserved11) (void);
+} GtkStyleClass;
 #define GTK_TYPE_STYLE      (gtk_style_get_type ())
 #define GTK_STYLE(o)        (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_STYLE, GtkStyle))
 #define GTK_IS_STYLE(o)     (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_STYLE))

@@ -1081,8 +1081,14 @@ void gtkqt_style_rc_font (GtkWidget *w, const PangoFontDescription *font_desc)
 
 extern "C" {
 
+static GtkRcStyle *modifier_style (GtkWidget *w, bool create);
+
 void gtk_widget_modify_font (GtkWidget *widget, PangoFontDescription *font_desc)
 {
+  if (GtkRcStyle *rc = modifier_style (widget, font_desc != nullptr)) {
+    if (rc->font_desc) pango_font_description_free (rc->font_desc);
+    rc->font_desc = font_desc ? pango_font_description_copy (font_desc) : nullptr;
+  }
   mark_program_style (widget, 20, font_desc);
   style_font (widget, font_desc);
   if (!font_desc) gtkqt_rc_program_reset (widget);
@@ -1091,6 +1097,12 @@ void gtk_widget_modify_font (GtkWidget *widget, PangoFontDescription *font_desc)
 static void modify_color (GtkWidget *w, int kind, GtkStateType state, const GdkColor *c)
 {
   if (state < GTK_STATE_NORMAL || state > GTK_STATE_INSENSITIVE) return;
+  static const GtkRcFlags flag[] = { GTK_RC_FG, GTK_RC_BG, GTK_RC_TEXT, GTK_RC_BASE };
+  if (GtkRcStyle *rc = modifier_style (w, c != nullptr)) {
+    GdkColor *slot = kind == 0 ? rc->fg : kind == 1 ? rc->bg : kind == 2 ? rc->text : rc->base;
+    if (c) { slot[state] = *c; rc->color_flags[state] = (GtkRcFlags) (rc->color_flags[state] | flag[kind]); }
+    else rc->color_flags[state] = (GtkRcFlags) (rc->color_flags[state] & ~flag[kind]);
+  }
   mark_program_style (w, kind * 5 + state, c);
   style_color (w, kind, state, c);
   if (!c) gtkqt_rc_program_reset (w);
@@ -1099,6 +1111,131 @@ void gtk_widget_modify_fg (GtkWidget *w, GtkStateType state, const GdkColor *c) 
 void gtk_widget_modify_bg (GtkWidget *w, GtkStateType state, const GdkColor *c) { modify_color (w, 1, state, c); }
 void gtk_widget_modify_text (GtkWidget *w, GtkStateType state, const GdkColor *c) { modify_color (w, 2, state, c); }
 void gtk_widget_modify_base (GtkWidget *w, GtkStateType state, const GdkColor *c) { modify_color (w, 3, state, c); }
+
+/* ---------- GtkRcStyle ----------
+ * A set of style settings. Here only as a widget's modifier style: the
+ * settings gtk_widget_modify_* made, which gtk_widget_modify_style changes
+ * in one go. Our gtkrc parser keeps its own records (rcstyle.cpp). */
+G_DEFINE_TYPE (GtkRcStyle, gtk_rc_style, G_TYPE_OBJECT)
+
+static void gtk_rc_style_init (GtkRcStyle *rc)
+{
+  rc->xthickness = rc->ythickness = -1;
+}
+
+static void rc_style_finalize (GObject *o)
+{
+  GtkRcStyle *rc = GTK_RC_STYLE (o);
+  g_free (rc->name);
+  for (gchar *&n : rc->bg_pixmap_name) g_free (n);
+  if (rc->font_desc) pango_font_description_free (rc->font_desc);
+  if (rc->rc_properties) g_array_free (rc->rc_properties, TRUE);
+  g_slist_free_full (rc->icon_factories, g_object_unref);
+  G_OBJECT_CLASS (gtk_rc_style_parent_class)->finalize (o);
+}
+
+static GtkRcStyle *rc_style_real_create (GtkRcStyle *rc) { return (GtkRcStyle *) g_object_new (G_OBJECT_TYPE (rc), nullptr); }
+
+/* GTK's merge: dest takes what src sets and dest does not */
+static void rc_style_real_merge (GtkRcStyle *dest, GtkRcStyle *src)
+{
+  for (int i = 0; i < 5; i++) {
+    if (!dest->bg_pixmap_name[i] && src->bg_pixmap_name[i]) dest->bg_pixmap_name[i] = g_strdup (src->bg_pixmap_name[i]);
+    guint f = src->color_flags[i];
+    if (!(dest->color_flags[i] & GTK_RC_FG) && (f & GTK_RC_FG)) dest->fg[i] = src->fg[i];
+    if (!(dest->color_flags[i] & GTK_RC_BG) && (f & GTK_RC_BG)) dest->bg[i] = src->bg[i];
+    if (!(dest->color_flags[i] & GTK_RC_TEXT) && (f & GTK_RC_TEXT)) dest->text[i] = src->text[i];
+    if (!(dest->color_flags[i] & GTK_RC_BASE) && (f & GTK_RC_BASE)) dest->base[i] = src->base[i];
+    dest->color_flags[i] = (GtkRcFlags) (dest->color_flags[i] | f);
+  }
+  if (dest->xthickness < 0 && src->xthickness >= 0) dest->xthickness = src->xthickness;
+  if (dest->ythickness < 0 && src->ythickness >= 0) dest->ythickness = src->ythickness;
+  if (src->font_desc) {
+    if (!dest->font_desc) dest->font_desc = pango_font_description_copy (src->font_desc);
+    else pango_font_description_merge (dest->font_desc, src->font_desc, FALSE);
+  }
+}
+
+static void gtk_rc_style_class_init (GtkRcStyleClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = rc_style_finalize;
+  klass->create_rc_style = rc_style_real_create;
+  klass->merge = rc_style_real_merge;
+}
+
+GtkRcStyle *gtk_rc_style_new (void) { return (GtkRcStyle *) g_object_new (GTK_TYPE_RC_STYLE, nullptr); }
+
+GtkRcStyle *gtk_rc_style_copy (GtkRcStyle *orig)
+{
+  g_return_val_if_fail (GTK_IS_RC_STYLE (orig), nullptr);
+  GtkRcStyle *style = GTK_RC_STYLE_GET_CLASS (orig)->create_rc_style (orig);
+  GTK_RC_STYLE_GET_CLASS (style)->merge (style, orig);
+  style->name = g_strdup (orig->name);
+  return style;
+}
+
+void gtk_rc_style_ref (GtkRcStyle *rc_style) { g_object_ref (rc_style); }
+void gtk_rc_style_unref (GtkRcStyle *rc_style) { g_object_unref (rc_style); }
+
+/* the widget's modifier style; gtk_widget_modify_* write into it too */
+static GtkRcStyle *modifier_style (GtkWidget *w, bool create)
+{
+  auto *rc = (GtkRcStyle *) g_object_get_data (G_OBJECT (w), "gtk-rc-style");
+  if (!rc && create) {
+    rc = gtk_rc_style_new ();
+    g_object_set_data_full (G_OBJECT (w), "gtk-rc-style", rc, g_object_unref);
+  }
+  return rc;
+}
+
+GtkRcStyle *gtk_widget_get_modifier_style (GtkWidget *widget)
+{
+  g_return_val_if_fail (GTK_IS_WIDGET (widget), nullptr);
+  return modifier_style (widget, true);
+}
+
+static const GtkRcFlags rc_flag_of_kind[] = { GTK_RC_FG, GTK_RC_BG, GTK_RC_TEXT, GTK_RC_BASE };
+
+/* puts the modifier style on the widget: what it sets, the program set;
+ * what it no longer sets goes back to the theme */
+static void apply_modifier_style (GtkWidget *w, GtkRcStyle *rc)
+{
+  bool unset = false;
+  for (int kind = 0; kind < 4; kind++)
+    for (int st = 0; st < 5; st++) {
+      bool set = rc->color_flags[st] & rc_flag_of_kind[kind];
+      bool was = program_style_bits (w) & (1u << (kind * 5 + st));
+      if (!set && !was) continue;
+      const GdkColor *c = nullptr;
+      if (set) c = kind == 0 ? &rc->fg[st] : kind == 1 ? &rc->bg[st] : kind == 2 ? &rc->text[st] : &rc->base[st];
+      else unset = true;
+      mark_program_style (w, kind * 5 + st, set);
+      style_color (w, kind, (GtkStateType) st, c);
+    }
+  bool had_font = program_style_bits (w) & (1u << 20);
+  if (rc->font_desc || had_font) {
+    mark_program_style (w, 20, rc->font_desc);
+    style_font (w, rc->font_desc);
+    if (!rc->font_desc) unset = true;
+  }
+  GtkStyle *s = w->style;
+  if (s && rc->xthickness >= 0) s->xthickness = rc->xthickness;
+  if (s && rc->ythickness >= 0) s->ythickness = rc->ythickness;
+  if (unset) gtkqt_rc_program_reset (w);
+}
+
+void gtk_widget_modify_style (GtkWidget *widget, GtkRcStyle *style)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget) && GTK_IS_RC_STYLE (style));
+  GtkRcStyle *rc = modifier_style (widget, false);
+  if (style != rc) {
+    /* GTK keeps a copy: later changes to the caller's style do nothing */
+    GtkRcStyle *copy = gtk_rc_style_copy (style);
+    g_object_set_data_full (G_OBJECT (widget), "gtk-rc-style", copy, g_object_unref);
+    rc = copy;
+  }
+  apply_modifier_style (widget, rc);
+}
 
 GtkStateType gtk_widget_get_state (GtkWidget *widget)
 {

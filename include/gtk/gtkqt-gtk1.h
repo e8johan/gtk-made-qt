@@ -330,8 +330,7 @@ GdkWindow *gdk_window_get_toplevel (GdkWindow *window);
 gboolean   gdk_window_is_visible (GdkWindow *window);
 gboolean   gdk_window_is_viewable (GdkWindow *window);
 /* window-manager requests (GDK 2) */
-typedef enum { GDK_WINDOW_EDGE_NORTH_WEST, GDK_WINDOW_EDGE_NORTH, GDK_WINDOW_EDGE_NORTH_EAST, GDK_WINDOW_EDGE_WEST,
-               GDK_WINDOW_EDGE_EAST, GDK_WINDOW_EDGE_SOUTH_WEST, GDK_WINDOW_EDGE_SOUTH, GDK_WINDOW_EDGE_SOUTH_EAST } GdkWindowEdge;
+/* GdkWindowEdge: gtkqt-enums.h */
 void       gdk_window_iconify (GdkWindow *window);
 void       gdk_window_deiconify (GdkWindow *window);
 GdkWindowState gdk_window_get_state (GdkWindow *window);

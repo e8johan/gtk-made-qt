@@ -143,7 +143,8 @@ void       gtk_image_menu_item_set_always_show_image (GtkImageMenuItem *image_me
 gboolean   gtk_image_menu_item_get_always_show_image (GtkImageMenuItem *image_menu_item);
 
 /* GtkOptionMenu (GTK 1/2): a button that pops up a GtkMenu */
-GTKQT_SIMPLE_TYPE (GtkOptionMenu, GtkButton)
+typedef struct _GtkOptionMenu { GtkButton button; GtkWidget *menu; GtkWidget *menu_item; guint16 width; guint16 height; } GtkOptionMenu;
+typedef struct _GtkOptionMenuClass { GtkButtonClass parent_class; void (*changed) (GtkOptionMenu *option_menu); } GtkOptionMenuClass;
 #define GTK_TYPE_OPTION_MENU (gtk_option_menu_get_type ())
 #define GTK_OPTION_MENU(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_OPTION_MENU, GtkOptionMenu))
 #define GTK_IS_OPTION_MENU(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_OPTION_MENU))

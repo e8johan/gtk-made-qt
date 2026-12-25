@@ -930,6 +930,11 @@ static void gtk_radio_button_init (GtkRadioButton *) {}
 static void gtk_radio_button_class_init (GtkRadioButtonClass *klass) { gtkqt_set_create (GTK_WIDGET_CLASS (klass), radio_create); }
 
 /* GtkLinkButton */
+/* GTK 2.x: one program-wide function opens every link button's URI */
+static GtkLinkButtonUriFunc link_uri_hook;
+static gpointer link_uri_hook_data;
+static GDestroyNotify link_uri_hook_destroy;
+
 static QObject *link_create (GtkWidget *w)
 {
   auto *b = new QPushButton;
@@ -941,15 +946,22 @@ static QObject *link_create (GtkWidget *w)
   QFont f = b->font ();
   f.setUnderline (true);
   b->setFont (f);
-  gtkqt_connect (w, b, &QAbstractButton::clicked, [] (GtkWidget *bw, bool) {
-    g_signal_emit_by_name (bw, "clicked");
-    gboolean handled = FALSE;
-    g_signal_emit_by_name (bw, "activate-link", &handled);
-    if (!handled)
-      QDesktopServices::openUrl (QUrl (gtkqt_str ((const char *) g_object_get_data (G_OBJECT (bw), "gtkqt-uri"))));
-    gtk_link_button_set_visited (GTK_LINK_BUTTON (bw), TRUE);
-  });
+  gtkqt_connect (w, b, &QAbstractButton::clicked, [] (GtkWidget *bw, bool) { g_signal_emit_by_name (bw, "clicked"); });
   return b;
+}
+
+/* GTK opens the link from the "clicked" class closure, so gtk_button_clicked
+ * and handlers that stop the emission behave as there */
+static void link_clicked (GtkButton *button)
+{
+  const char *uri = (const char *) g_object_get_data (G_OBJECT (button), "gtkqt-uri");
+  if (link_uri_hook) link_uri_hook (GTK_LINK_BUTTON (button), uri, link_uri_hook_data);
+  else {
+    gboolean handled = FALSE;
+    g_signal_emit_by_name (button, "activate-link", &handled);
+    if (!handled) QDesktopServices::openUrl (QUrl (gtkqt_str (uri)));
+  }
+  gtk_link_button_set_visited (GTK_LINK_BUTTON (button), TRUE);
 }
 
 G_DEFINE_TYPE (GtkLinkButton, gtk_link_button, GTK_TYPE_BUTTON)
@@ -957,6 +969,7 @@ static void gtk_link_button_init (GtkLinkButton *) {}
 static void gtk_link_button_class_init (GtkLinkButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), link_create);
+  GTK_BUTTON_CLASS (klass)->clicked = link_clicked;
   g_signal_new ("activate-link", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled,
                 nullptr, nullptr, G_TYPE_BOOLEAN, 0);
   gtkqt_prop (klass, g_param_spec_string ("uri", nullptr, nullptr, nullptr, RW),
@@ -1418,6 +1431,16 @@ void gtk_radio_button_set_group (GtkRadioButton *radio_button, GSList *group)
 void gtk_radio_button_join_group (GtkRadioButton *radio_button, GtkRadioButton *group_source)
 {
   radio_join (GTK_WIDGET (radio_button), group_source ? radio_group_of (GTK_WIDGET (group_source)) : nullptr);
+}
+
+GtkLinkButtonUriFunc gtk_link_button_set_uri_hook (GtkLinkButtonUriFunc func, gpointer data, GDestroyNotify destroy)
+{
+  GtkLinkButtonUriFunc old = link_uri_hook;
+  if (link_uri_hook_destroy) link_uri_hook_destroy (link_uri_hook_data);
+  link_uri_hook = func;
+  link_uri_hook_data = data;
+  link_uri_hook_destroy = destroy;
+  return old;
 }
 
 void gtk_link_button_set_uri (GtkLinkButton *link_button, const gchar *uri)
@@ -3475,7 +3498,8 @@ static void gtk_scale_button_class_init (GtkScaleButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), scale_button_create);
   GType t = G_TYPE_FROM_CLASS (klass);
-  g_signal_new ("value-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_DOUBLE);
+  g_signal_new ("value-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkScaleButtonClass, value_changed), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, G_TYPE_DOUBLE);
   g_signal_new ("popup", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("popdown", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_double ("value", nullptr, nullptr, -G_MAXDOUBLE, G_MAXDOUBLE, 0, RW),

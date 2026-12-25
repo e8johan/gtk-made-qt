@@ -133,3 +133,10 @@ add_test(NAME vfuncs COMMAND test-vfuncs)
 gtkqt_add_program(test-gtk2actions ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk2actions.c 2)
 add_test(NAME gtk2actions COMMAND test-gtk2actions)
 set_tests_properties(gtk2actions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+# GTK 2 class hooks programs fill in: a container class's own child
+# properties and child-notify, the modifier style (GtkRcStyle), scale button
+# value_changed, show_all through the class, option menu fields, link hook
+gtkqt_add_program(test-gtk2classes ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk2classes.c 2)
+add_test(NAME gtk2classes COMMAND test-gtk2classes)
+set_tests_properties(gtk2classes PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

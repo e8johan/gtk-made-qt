@@ -1471,16 +1471,29 @@ void gtk_option_menu_set_menu (GtkOptionMenu *option_menu, GtkWidget *menu)
   auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (option_menu));
   auto *m = gtkqt_q<QMenu> (menu);
   if (!b || !m) return;
+  if (option_menu->menu == menu) return;
+  if (option_menu->menu) gtk_option_menu_remove_menu (option_menu);
   g_object_ref_sink (menu);
+  /* the public fields GTK 2 programs read (GTK_OPTION_MENU (w)->menu) */
+  option_menu->menu = menu;
   g_object_set_data_full (G_OBJECT (option_menu), "gtkqt-menu", menu, [] (gpointer p) {
     gtk_widget_destroy ((GtkWidget *) p);
     g_object_unref (p);
   });
+  g_signal_connect_object (menu, "destroy", G_CALLBACK (+[] (GtkWidget *menu, GtkOptionMenu *om) {
+    if (om->menu != menu) return;
+    om->menu = nullptr;
+    om->menu_item = nullptr;
+    if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (om))) b->setMenu (nullptr);
+    g_object_steal_data (G_OBJECT (om), "gtkqt-menu");
+    g_object_unref (menu);
+  }), option_menu, (GConnectFlags) 0);
   b->setMenu (m);
   GtkWidget *om = GTK_WIDGET (option_menu);
   auto update = [om, b, m] (QAction *chosen) {
     if (chosen) option_menu_show (om, chosen->text ());
     b->setProperty ("_gtkqt_history", m->actions ().indexOf (chosen));
+    GTK_OPTION_MENU (om)->menu_item = chosen ? gtkqt_from_qobject (chosen) : nullptr;
   };
   QList<QAction *> acts = m->actions ();
   for (QAction *a : acts) if (a->isVisible () && !a->isSeparator ()) { update (a); break; }
@@ -1490,7 +1503,23 @@ void gtk_option_menu_set_menu (GtkOptionMenu *option_menu, GtkWidget *menu)
   });
 }
 
-GtkWidget *gtk_option_menu_get_menu (GtkOptionMenu *option_menu) { return (GtkWidget *) g_object_get_data (G_OBJECT (option_menu), "gtkqt-menu"); }
+GtkWidget *gtk_option_menu_get_menu (GtkOptionMenu *option_menu) { return option_menu->menu; }
+
+void gtk_option_menu_remove_menu (GtkOptionMenu *option_menu)
+{
+  GtkWidget *menu = option_menu->menu;
+  if (!menu) return;
+  if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (option_menu))) {
+    b->setMenu (nullptr);
+    if (auto *m = gtkqt_q<QMenu> (menu)) QObject::disconnect (m, &QMenu::triggered, b, nullptr);
+  }
+  g_signal_handlers_disconnect_by_data (menu, option_menu);
+  option_menu->menu = nullptr;
+  option_menu->menu_item = nullptr;
+  /* GTK unrefs (does not destroy) the menu it took */
+  g_object_steal_data (G_OBJECT (option_menu), "gtkqt-menu");
+  g_object_unref (menu);
+}
 
 void gtk_option_menu_set_history (GtkOptionMenu *option_menu, guint index_)
 {

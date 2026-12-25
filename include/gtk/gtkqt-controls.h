@@ -159,7 +159,17 @@ void       gtk_radio_button_set_group (GtkRadioButton *radio_button, GSList *gro
 void       gtk_radio_button_join_group (GtkRadioButton *radio_button, GtkRadioButton *group_source);
 
 /* GtkScaleButton / GtkVolumeButton: an icon button that pops up a slider */
-GTKQT_SIMPLE_TYPE (GtkScaleButton, GtkButton)
+typedef struct _GtkScaleButton { GtkButton parent; GtkWidget *plus_button; GtkWidget *minus_button; gpointer priv; } GtkScaleButton;
+typedef struct _GtkScaleButtonClass {
+  GtkButtonClass parent_class;
+  void (*value_changed) (GtkScaleButton *button, gdouble value);
+  void (*_gtk_reserved1) (void);
+  void (*_gtk_reserved2) (void);
+  void (*_gtk_reserved3) (void);
+  void (*_gtk_reserved4) (void);
+} GtkScaleButtonClass;
+#define GTK_SCALE_BUTTON_CLASS(k) (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_SCALE_BUTTON, GtkScaleButtonClass))
+#define GTK_SCALE_BUTTON_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_SCALE_BUTTON, GtkScaleButtonClass))
 GTKQT_SIMPLE_TYPE (GtkVolumeButton, GtkScaleButton)
 #define GTK_TYPE_SCALE_BUTTON (gtk_scale_button_get_type ())
 #define GTK_SCALE_BUTTON(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SCALE_BUTTON, GtkScaleButton))
@@ -189,6 +199,8 @@ GtkWidget *gtk_link_button_new (const gchar *uri);
 GtkWidget *gtk_link_button_new_with_label (const gchar *uri, const gchar *label);
 void       gtk_link_button_set_uri (GtkLinkButton *link_button, const gchar *uri);
 const gchar *gtk_link_button_get_uri (GtkLinkButton *link_button);
+typedef void (*GtkLinkButtonUriFunc) (GtkLinkButton *button, const gchar *link_, gpointer user_data);
+GtkLinkButtonUriFunc gtk_link_button_set_uri_hook (GtkLinkButtonUriFunc func, gpointer data, GDestroyNotify destroy);
 void       gtk_link_button_set_visited (GtkLinkButton *link_button, gboolean visited);
 gboolean   gtk_link_button_get_visited (GtkLinkButton *link_button);
 

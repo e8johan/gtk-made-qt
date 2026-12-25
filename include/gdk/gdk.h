@@ -379,6 +379,16 @@ typedef struct {
   gboolean implicit;
   GdkWindow *grab_window;
 } GdkEventGrabBroken;
+/* GDK_PROPERTY_NOTIFY (X window properties: never delivered without X) */
+typedef enum { GDK_PROPERTY_NEW_VALUE, GDK_PROPERTY_DELETE } GdkPropertyState;
+typedef struct {
+  GdkEventType type;
+  GdkWindow *window;
+  gint8 send_event;
+  GdkAtom atom;
+  guint32 time;
+  guint state;
+} GdkEventProperty;
 typedef struct {
   GdkEventType type;
   GdkWindow *window;
@@ -426,6 +436,7 @@ typedef union _GdkEvent {
   GdkEventTouch touch;
   GdkEventTouchpadPinch touchpad_pinch;
   GdkEventGrabBroken grab_broken;
+  GdkEventProperty property;
   GdkEventPadButton pad_button;
   GdkEventPadAxis pad_axis;
   GdkEventPadGroupMode pad_group_mode;

@@ -1429,19 +1429,19 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_DELETE] = sigev ("delete-event", G_STRUCT_OFFSET (GtkWidgetClass, delete_event));
   widget_signals[SIG_KEY_PRESS] = sigev ("key-press-event", G_STRUCT_OFFSET (GtkWidgetClass, key_press_event));
   /* may an accelerator of the widget fire? (GTK: when it is sensitive and shown) */
-  g_signal_new_class_handler ("can-activate-accel", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
-                              G_CALLBACK (+[] (GtkWidget *w, guint) -> gboolean {
-                                return gtk_widget_is_sensitive (w) && gtk_widget_get_visible (w);
-                              }),
-                              g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_UINT);
+  klass->can_activate_accel = [] (GtkWidget *w, guint) -> gboolean {
+    return gtk_widget_is_sensitive (w) && gtk_widget_get_visible (w);
+  };
+  g_signal_new ("can-activate-accel", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, can_activate_accel),
+                g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_UINT);
   widget_signals[SIG_KEY_RELEASE] = sigev ("key-release-event", G_STRUCT_OFFSET (GtkWidgetClass, key_release_event));
   widget_signals[SIG_ENTER] = sigev ("enter-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, enter_notify_event));
   widget_signals[SIG_LEAVE] = sigev ("leave-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, leave_notify_event));
   widget_signals[SIG_CONFIGURE] = sigev ("configure-event", G_STRUCT_OFFSET (GtkWidgetClass, configure_event));
   sigev ("window-state-event", G_STRUCT_OFFSET (GtkWidgetClass, window_state_event));
   sigev ("map-event", G_STRUCT_OFFSET (GtkWidgetClass, map_event));
-  sigev ("proximity-in-event", 0);
-  sigev ("proximity-out-event", 0);
+  sigev ("proximity-in-event", G_STRUCT_OFFSET (GtkWidgetClass, proximity_in_event));
+  sigev ("proximity-out-event", G_STRUCT_OFFSET (GtkWidgetClass, proximity_out_event));
   /* GTK 2: handlers may change the requisition; Qt lays out by size hints */
   g_signal_new ("size-request", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_POINTER);
   sigev ("unmap-event", G_STRUCT_OFFSET (GtkWidgetClass, unmap_event));
@@ -1454,31 +1454,31 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   widget_signals[SIG_FOCUS_IN] = sigev ("focus-in-event", G_STRUCT_OFFSET (GtkWidgetClass, focus_in_event));
   widget_signals[SIG_FOCUS_OUT] = sigev ("focus-out-event", G_STRUCT_OFFSET (GtkWidgetClass, focus_out_event));
   widget_signals[SIG_EXPOSE] = sigev ("expose-event", G_STRUCT_OFFSET (GtkWidgetClass, expose_event));
-  sigev ("client-event", 0);   /* X client messages: never delivered without X */
-  sigev ("damage-event", 0);   /* GDK_DAMAGE: offscreen windows, which Qt does not report */
+  sigev ("client-event", G_STRUCT_OFFSET (GtkWidgetClass, client_event));   /* X client messages: never delivered without X */
+  sigev ("damage-event", G_STRUCT_OFFSET (GtkWidgetClass, damage_event));   /* GDK_DAMAGE: offscreen windows, which Qt does not report */
   /* the rest of GTK 3's widget signals; programs connect to them (GimpPopup
    * to grab-broken-event) and some are emitted by us where Qt has the event */
-  sigev ("grab-broken-event", 0);
+  sigev ("grab-broken-event", G_STRUCT_OFFSET (GtkWidgetClass, grab_broken_event));
   sigev ("touch-event", 0);
   sigev ("destroy-event", 0);
-  sigev ("property-notify-event", 0);
-  sigev ("selection-notify-event", 0);
-  sigev ("selection-request-event", 0);
+  sigev ("property-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, property_notify_event));
+  sigev ("selection-notify-event", G_STRUCT_OFFSET (GtkWidgetClass, selection_notify_event));
+  sigev ("selection-request-event", G_STRUCT_OFFSET (GtkWidgetClass, selection_request_event));
   g_signal_new ("direction-changed", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, direction_changed), nullptr, nullptr, nullptr,
                 G_TYPE_NONE, 1, G_TYPE_INT);
   g_signal_new ("mnemonic-activate", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, mnemonic_activate),
                 g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_BOOLEAN);
-  g_signal_new ("keynav-failed", t, G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_INT);
+  g_signal_new ("keynav-failed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, keynav_failed), g_signal_accumulator_true_handled, nullptr, nullptr, G_TYPE_BOOLEAN, 1, G_TYPE_INT);
   g_signal_new ("move-focus", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_INT);
-  g_signal_new ("child-notify", t, (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_NO_RECURSE | G_SIGNAL_DETAILED | G_SIGNAL_NO_HOOKS), 0,
+  g_signal_new ("child-notify", t, (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_NO_RECURSE | G_SIGNAL_DETAILED | G_SIGNAL_NO_HOOKS), G_STRUCT_OFFSET (GtkWidgetClass, child_notify),
                 nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_PARAM);
-  g_signal_new ("composited-changed", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("composited-changed", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), G_STRUCT_OFFSET (GtkWidgetClass, composited_changed), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("accel-closures-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   /* keyboard help (F1, Ctrl+F1, Shift+F1 through binding sets) */
-  g_signal_new ("show-help", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, g_signal_accumulator_true_handled,
+  g_signal_new ("show-help", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), G_STRUCT_OFFSET (GtkWidgetClass, show_help), g_signal_accumulator_true_handled,
                 nullptr, nullptr, G_TYPE_BOOLEAN, 1, gtk_widget_help_type_get_type ());
   /* FALSE when another widget's grab shadows this one, TRUE when it ends */
-  g_signal_new ("grab-notify", t, G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
+  g_signal_new ("grab-notify", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkWidgetClass, grab_notify), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
   /* answer to gtk_selection_convert (GtkSelectionData *, guint time) */
   g_signal_new ("selection-received", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkWidgetClass, selection_received), nullptr, nullptr, nullptr, G_TYPE_NONE, 2,
                 G_TYPE_POINTER, G_TYPE_UINT);
@@ -2122,9 +2122,8 @@ void gtk_widget_hide (GtkWidget *widget)
 static void show_all_cb (GtkWidget *w, gpointer) { gtk_widget_show_all (w); }
 static void hide_all_cb (GtkWidget *w, gpointer) { gtk_widget_hide_all (w); }
 
-void gtk_widget_show_all (GtkWidget *widget)
+static void widget_real_show_all (GtkWidget *widget)
 {
-  g_return_if_fail (GTK_IS_WIDGET (widget));
   if (widget->priv->no_show_all) return;
   if (GTK_IS_CONTAINER (widget))
     gtk_container_forall (GTK_CONTAINER (widget), show_all_cb, nullptr);
@@ -2133,11 +2132,29 @@ void gtk_widget_show_all (GtkWidget *widget)
   gtk_widget_show (widget);
 }
 
-void gtk_widget_hide_all (GtkWidget *widget)
+static void widget_real_hide_all (GtkWidget *widget)
 {
   if (GTK_IS_CONTAINER (widget))
     gtk_container_forall (GTK_CONTAINER (widget), hide_all_cb, nullptr);
   gtk_widget_hide (widget);
+}
+
+/* GTK 2 lets a class change what show_all / hide_all do (GTK 3 has only
+ * show_all); no_show_all still stops both */
+void gtk_widget_show_all (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  if (widget->priv->no_show_all) return;
+  GtkWidgetClass *k = GTK_WIDGET_GET_CLASS (widget);
+  (k->show_all ? k->show_all : widget_real_show_all) (widget);
+}
+
+void gtk_widget_hide_all (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  if (widget->priv->no_show_all) return;
+  GtkWidgetClass *k = GTK_WIDGET_GET_CLASS (widget);
+  (k->hide_all ? k->hide_all : widget_real_hide_all) (widget);
 }
 
 gboolean gtk_widget_hide_on_delete (GtkWidget *widget)
@@ -3171,11 +3188,87 @@ void gtk_container_forall (GtkContainer *container, GtkCallback callback, gpoint
 
 void gtk_container_set_focus_child (GtkContainer *, GtkWidget *child) { if (child) gtk_widget_grab_focus (child); }
 
-static void child_set_valist (GtkContainer *container, GtkWidget *child, const gchar *name, va_list ap)
+/* ---------- child properties ----------
+ * Those a container class installs (gtk_container_class_install_child_property)
+ * live in GTK's pool keyed by the class and go through its
+ * set_child_property / get_child_property; our own containers' common ones
+ * (boxes, tables, grids, notebooks, paneds) are kept on the child. */
+static GParamSpecPool *child_pool ()
 {
-  /* The common GTK 2/3 child properties of boxes, tables, grids, notebooks and paneds. */
+  static GParamSpecPool *pool = g_param_spec_pool_new (TRUE);
+  return pool;
+}
+static GParamSpec *child_pspec (GtkContainer *container, const gchar *name)
+{
+  return name ? g_param_spec_pool_lookup (child_pool (), name, G_OBJECT_TYPE (container), TRUE) : nullptr;
+}
+
+/* child-notify, held back while the child's notifications are frozen */
+struct ChildNotifyQueue { int freeze = 0; QList<GParamSpec *> pending; };
+static ChildNotifyQueue *child_queue (GtkWidget *w, bool create)
+{
+  auto *q = static_cast<ChildNotifyQueue *> (g_object_get_data (G_OBJECT (w), "gtkqt-child-notify"));
+  if (!q && create) {
+    q = new ChildNotifyQueue;
+    g_object_set_data_full (G_OBJECT (w), "gtkqt-child-notify", q, [] (gpointer d) { delete static_cast<ChildNotifyQueue *> (d); });
+  }
+  return q;
+}
+static void child_notify_pspec (GtkWidget *child, GParamSpec *pspec)
+{
+  if (ChildNotifyQueue *q = child_queue (child, false); q && q->freeze > 0) {
+    if (!q->pending.contains (pspec)) q->pending << pspec;
+    return;
+  }
+  static guint sig = g_signal_lookup ("child-notify", GTK_TYPE_WIDGET);
+  g_signal_emit (child, sig, g_quark_from_string (pspec->name), pspec);
+}
+
+static void program_child_set (GtkContainer *container, GtkWidget *child, GParamSpec *pspec, const GValue *value)
+{
+  auto *klass = static_cast<GtkContainerClass *> (g_type_class_peek (pspec->owner_type));
+  if (!(pspec->flags & G_PARAM_WRITABLE) || !klass || !klass->set_child_property) {
+    g_warning ("child property '%s' of container class '%s' is not writable", pspec->name, G_OBJECT_TYPE_NAME (container));
+    return;
+  }
+  GValue tmp = G_VALUE_INIT;
+  g_value_init (&tmp, G_PARAM_SPEC_VALUE_TYPE (pspec));
+  if (!g_value_transform (value, &tmp)) {
+    g_warning ("unable to set child property '%s' of type '%s' from value of type '%s'", pspec->name,
+               g_type_name (pspec->value_type), G_VALUE_TYPE_NAME (value));
+  } else {
+    g_param_value_validate (pspec, &tmp);
+    klass->set_child_property (container, child, pspec->param_id, &tmp, pspec);
+    child_notify_pspec (child, pspec);
+  }
+  g_value_unset (&tmp);
+}
+static void program_child_get (GtkContainer *container, GtkWidget *child, GParamSpec *pspec, GValue *value)
+{
+  auto *klass = static_cast<GtkContainerClass *> (g_type_class_peek (pspec->owner_type));
+  if (klass && klass->get_child_property) klass->get_child_property (container, child, pspec->param_id, value, pspec);
+}
+
+typedef QList<QPair<GParamSpec *, GValue>> ChildDeferred;
+
+static void child_set_valist (GtkContainer *container, GtkWidget *child, const gchar *name, va_list ap, ChildDeferred *defer = nullptr)
+{
   GtkWidgetPrivate *p = child->priv;
   while (name) {
+    if (GParamSpec *pspec = child_pspec (container, name)) {
+      GValue v = G_VALUE_INIT;
+      gchar *err = nullptr;
+      G_VALUE_COLLECT_INIT (&v, G_PARAM_SPEC_VALUE_TYPE (pspec), ap, 0, &err);
+      if (err) {
+        g_warning ("gtk_container_child_set: %s", err);
+        g_free (err);
+        return;
+      }
+      if (defer) defer->append (qMakePair (pspec, v));
+      else { program_child_set (container, child, pspec, &v); g_value_unset (&v); }
+      name = va_arg (ap, const gchar *);
+      continue;
+    }
     QByteArray n = QByteArray (name).replace ('_', '-');
     if (n == "expand") p->pack_expand = va_arg (ap, gboolean);
     else if (n == "fill") p->pack_fill = va_arg (ap, gboolean);
@@ -3207,6 +3300,17 @@ void gtk_container_child_get_valist (GtkContainer *container, GtkWidget *child, 
 {
   GtkWidgetPrivate *p = child->priv;
   while (name) {
+    if (GParamSpec *pspec = child_pspec (container, name)) {
+      GValue v = G_VALUE_INIT;
+      g_value_init (&v, G_PARAM_SPEC_VALUE_TYPE (pspec));
+      program_child_get (container, child, pspec, &v);
+      gchar *err = nullptr;
+      G_VALUE_LCOPY (&v, ap, 0, &err);
+      g_value_unset (&v);
+      if (err) { g_warning ("gtk_container_child_get: %s", err); g_free (err); return; }
+      name = va_arg (ap, const gchar *);
+      continue;
+    }
     QByteArray n = QByteArray (name).replace ('_', '-');
     gpointer out = va_arg (ap, gpointer);
     if (n == "expand") *(gboolean *) out = p->pack_expand;
@@ -3231,22 +3335,156 @@ void gtk_container_child_get_valist (GtkContainer *container, GtkWidget *child, 
   }
 }
 
+/* our containers place a child by its packing, so those come first; a
+ * class's own child properties need the child added */
 void gtk_container_add_with_properties (GtkContainer *container, GtkWidget *widget, const gchar *first_prop_name, ...)
 {
-  va_list ap;
+  va_list ap, again;
   va_start (ap, first_prop_name);
-  child_set_valist (container, widget, first_prop_name, ap);
+  va_copy (again, ap);
+  ChildDeferred later, ignore;
+  gtk_widget_freeze_child_notify (widget);
+  child_set_valist (container, widget, first_prop_name, ap, &later);
   va_end (ap);
   gtk_container_add (container, widget);
+  /* a box's add packs with its defaults: ours once more, then the class's */
+  child_set_valist (container, widget, first_prop_name, again, &ignore);
+  va_end (again);
+  for (auto &pv : ignore) g_value_unset (&pv.second);
+  for (auto &pv : later) { program_child_set (container, widget, pv.first, &pv.second); g_value_unset (&pv.second); }
+  gtkqt_box_relayout (GTK_WIDGET (container));
+  gtk_widget_thaw_child_notify (widget);
 }
 
 void gtk_container_child_set (GtkContainer *container, GtkWidget *child, const gchar *first_prop_name, ...)
 {
   va_list ap;
   va_start (ap, first_prop_name);
+  gtk_widget_freeze_child_notify (child);
   child_set_valist (container, child, first_prop_name, ap);
+  gtk_widget_thaw_child_notify (child);
   va_end (ap);
   gtkqt_box_relayout (GTK_WIDGET (container));
+}
+
+void gtk_container_child_set_valist (GtkContainer *container, GtkWidget *child, const gchar *first_prop_name, va_list ap)
+{
+  va_list copy;
+  va_copy (copy, ap);
+  child_set_valist (container, child, first_prop_name, copy);
+  va_end (copy);
+  gtkqt_box_relayout (GTK_WIDGET (container));
+}
+
+static void child_set_one (GtkContainer *c, GtkWidget *w, const gchar *name, ...)
+{
+  va_list ap;
+  va_start (ap, name);
+  child_set_valist (c, w, name, ap);
+  va_end (ap);
+}
+static void child_get_one (GtkContainer *c, GtkWidget *w, const gchar *name, ...)
+{
+  va_list ap;
+  va_start (ap, name);
+  gtk_container_child_get_valist (c, w, name, ap);
+  va_end (ap);
+}
+
+void gtk_container_child_set_property (GtkContainer *container, GtkWidget *child, const gchar *property_name, const GValue *value)
+{
+  g_return_if_fail (GTK_IS_CONTAINER (container) && GTK_IS_WIDGET (child) && property_name && G_IS_VALUE (value));
+  if (GParamSpec *pspec = child_pspec (container, property_name)) {
+    program_child_set (container, child, pspec, value);
+    return;
+  }
+  /* ours, by the value's type */
+  switch (G_TYPE_FUNDAMENTAL (G_VALUE_TYPE (value))) {
+  case G_TYPE_BOOLEAN: child_set_one (container, child, property_name, g_value_get_boolean (value), nullptr); break;
+  case G_TYPE_INT: child_set_one (container, child, property_name, g_value_get_int (value), nullptr); break;
+  case G_TYPE_UINT: child_set_one (container, child, property_name, g_value_get_uint (value), nullptr); break;
+  case G_TYPE_ENUM: child_set_one (container, child, property_name, g_value_get_enum (value), nullptr); break;
+  case G_TYPE_STRING: child_set_one (container, child, property_name, g_value_get_string (value), nullptr); break;
+  default: g_warning ("gtk_container_child_set_property: unsupported child property '%s'", property_name); return;
+  }
+  gtkqt_box_relayout (GTK_WIDGET (container));
+}
+
+void gtk_container_child_get_property (GtkContainer *container, GtkWidget *child, const gchar *property_name, GValue *value)
+{
+  g_return_if_fail (GTK_IS_CONTAINER (container) && GTK_IS_WIDGET (child) && property_name && G_IS_VALUE (value));
+  if (GParamSpec *pspec = child_pspec (container, property_name)) {
+    if (G_VALUE_TYPE (value) == G_PARAM_SPEC_VALUE_TYPE (pspec)) { g_value_reset (value); program_child_get (container, child, pspec, value); return; }
+    GValue tmp = G_VALUE_INIT;
+    g_value_init (&tmp, G_PARAM_SPEC_VALUE_TYPE (pspec));
+    program_child_get (container, child, pspec, &tmp);
+    g_value_transform (&tmp, value);
+    g_value_unset (&tmp);
+    return;
+  }
+  switch (G_TYPE_FUNDAMENTAL (G_VALUE_TYPE (value))) {
+  case G_TYPE_BOOLEAN: { gboolean b = FALSE; child_get_one (container, child, property_name, &b, nullptr); g_value_set_boolean (value, b); break; }
+  case G_TYPE_INT: { gint i = 0; child_get_one (container, child, property_name, &i, nullptr); g_value_set_int (value, i); break; }
+  case G_TYPE_UINT: { guint u = 0; child_get_one (container, child, property_name, &u, nullptr); g_value_set_uint (value, u); break; }
+  case G_TYPE_ENUM: { gint e = 0; child_get_one (container, child, property_name, &e, nullptr); g_value_set_enum (value, e); break; }
+  case G_TYPE_STRING: { gchar *str = nullptr; child_get_one (container, child, property_name, &str, nullptr); g_value_take_string (value, str); break; }
+  default: g_warning ("gtk_container_child_get_property: unsupported child property '%s'", property_name);
+  }
+}
+
+void gtk_container_class_install_child_property (GtkContainerClass *cclass, guint property_id, GParamSpec *pspec)
+{
+  g_return_if_fail (G_IS_PARAM_SPEC (pspec) && property_id > 0);
+  GType owner = G_OBJECT_CLASS_TYPE (cclass);
+  if (g_param_spec_pool_lookup (child_pool (), pspec->name, owner, FALSE)) {
+    g_warning ("class '%s' already contains a child property named '%s'", g_type_name (owner), pspec->name);
+    return;
+  }
+  g_param_spec_ref_sink (pspec);
+  pspec->param_id = property_id;
+  g_param_spec_pool_insert (child_pool (), pspec, owner);
+}
+
+GParamSpec *gtk_container_class_find_child_property (GObjectClass *cclass, const gchar *property_name)
+{
+  return g_param_spec_pool_lookup (child_pool (), property_name, G_OBJECT_CLASS_TYPE (cclass), TRUE);
+}
+
+GParamSpec **gtk_container_class_list_child_properties (GObjectClass *cclass, guint *n_properties)
+{
+  guint n = 0;
+  GParamSpec **list = g_param_spec_pool_list (child_pool (), G_OBJECT_CLASS_TYPE (cclass), &n);
+  if (n_properties) *n_properties = n;
+  return list;
+}
+
+void gtk_widget_child_notify (GtkWidget *widget, const gchar *child_property)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget) && child_property);
+  if (!widget->parent || !GTK_IS_CONTAINER (widget->parent)) return;
+  if (GParamSpec *pspec = child_pspec (GTK_CONTAINER (widget->parent), child_property)) child_notify_pspec (widget, pspec);
+}
+void gtk_container_child_notify (GtkContainer *container, GtkWidget *child, const gchar *child_property)
+{
+  (void) container;
+  gtk_widget_child_notify (child, child_property);
+}
+void gtk_widget_freeze_child_notify (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  child_queue (widget, true)->freeze++;
+}
+void gtk_widget_thaw_child_notify (GtkWidget *widget)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget));
+  ChildNotifyQueue *q = child_queue (widget, false);
+  if (!q || q->freeze == 0) return;
+  if (--q->freeze > 0) return;
+  QList<GParamSpec *> pending;
+  pending.swap (q->pending);
+  g_object_ref (widget);
+  for (GParamSpec *pspec : pending) child_notify_pspec (widget, pspec);
+  g_object_unref (widget);
 }
 
 void gtk_container_resize_children (GtkContainer *) {}

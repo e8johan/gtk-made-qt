@@ -169,6 +169,26 @@ struct _GtkWidgetClass {
   void     (*state_changed)        (GtkWidget *widget, GtkStateType previous_state);
   void     (*parent_set)           (GtkWidget *widget, GtkWidget *previous_parent);
   guint    activate_signal;      /* emitted by gtk_widget_activate */
+  /* GTK 2/3 class closures of the remaining signals */
+  gboolean (*grab_broken_event)    (GtkWidget *widget, GdkEventGrabBroken *event);
+  void     (*grab_notify)          (GtkWidget *widget, gboolean was_grabbed);
+  void     (*child_notify)         (GtkWidget *widget, GParamSpec *pspec);
+  gboolean (*can_activate_accel)   (GtkWidget *widget, guint signal_id);
+  gboolean (*keynav_failed)        (GtkWidget *widget, GtkDirectionType direction);
+  void     (*composited_changed)   (GtkWidget *widget);
+  gboolean (*show_help)            (GtkWidget *widget, GtkWidgetHelpType help_type);
+  gboolean (*property_notify_event) (GtkWidget *widget, GdkEventProperty *event);
+  gboolean (*proximity_in_event)   (GtkWidget *widget, GdkEventProximity *event);
+  gboolean (*proximity_out_event)  (GtkWidget *widget, GdkEventProximity *event);
+  gboolean (*client_event)         (GtkWidget *widget, GdkEventClient *event);
+  gboolean (*no_expose_event)      (GtkWidget *widget, GdkEventAny *event);
+  gboolean (*damage_event)         (GtkWidget *widget, GdkEventExpose *event);
+  gboolean (*selection_request_event) (GtkWidget *widget, GdkEventSelection *event);
+  gboolean (*selection_notify_event) (GtkWidget *widget, GdkEventSelection *event);
+  void     (*show_all)             (GtkWidget *widget);
+  void     (*hide_all)             (GtkWidget *widget);
+  AtkObject *(*get_accessible)     (GtkWidget *widget);
+  void     (*dispatch_child_properties_changed) (GtkWidget *widget, guint n_pspecs, GParamSpec **pspecs);
   gpointer gtk3_reserved[5];
 
   /*< private >*/
@@ -181,6 +201,7 @@ struct _GtkWidgetClass {
 #define GTK_IS_CONTAINER(obj)         (G_TYPE_CHECK_INSTANCE_TYPE ((obj), GTK_TYPE_CONTAINER))
 #define GTK_CONTAINER_CLASS(klass)    (G_TYPE_CHECK_CLASS_CAST ((klass), GTK_TYPE_CONTAINER, GtkContainerClass))
 #define GTK_CONTAINER_GET_CLASS(obj)  (G_TYPE_INSTANCE_GET_CLASS ((obj), GTK_TYPE_CONTAINER, GtkContainerClass))
+#define GTK_IS_CONTAINER_CLASS(klass) (G_TYPE_CHECK_CLASS_TYPE ((klass), GTK_TYPE_CONTAINER))
 
 struct _GtkContainer {
   GtkWidget widget;
@@ -195,6 +216,10 @@ struct _GtkContainerClass {
   void (*check_resize) (GtkContainer *container);
   void (*set_focus_child) (GtkContainer *container, GtkWidget *child);
   GType (*child_type) (GtkContainer *container);
+  /* child properties installed with gtk_container_class_install_child_property */
+  gchar *(*composite_name) (GtkContainer *container, GtkWidget *child);
+  void (*set_child_property) (GtkContainer *container, GtkWidget *child, guint property_id, const GValue *value, GParamSpec *pspec);
+  void (*get_child_property) (GtkContainer *container, GtkWidget *child, guint property_id, GValue *value, GParamSpec *pspec);
   gpointer gtk3_reserved[4];
   /*< private >*/
   gpointer gtkqt_place;      /* void (*)(GtkContainer *, GtkWidget *child): put child's QWidget in place */
@@ -538,6 +563,16 @@ void     gtk_container_set_focus_child (GtkContainer *container, GtkWidget *chil
 void     gtk_container_add_with_properties (GtkContainer *container, GtkWidget *widget, const gchar *first_prop_name, ...);
 void     gtk_container_child_set (GtkContainer *container, GtkWidget *child, const gchar *first_prop_name, ...);
 void     gtk_container_child_get (GtkContainer *container, GtkWidget *child, const gchar *first_prop_name, ...);
+void     gtk_container_child_set_valist (GtkContainer *container, GtkWidget *child, const gchar *first_property_name, va_list var_args);
+void     gtk_container_child_set_property (GtkContainer *container, GtkWidget *child, const gchar *property_name, const GValue *value);
+void     gtk_container_child_get_property (GtkContainer *container, GtkWidget *child, const gchar *property_name, GValue *value);
+void     gtk_container_class_install_child_property (GtkContainerClass *cclass, guint property_id, GParamSpec *pspec);
+GParamSpec *gtk_container_class_find_child_property (GObjectClass *cclass, const gchar *property_name);
+GParamSpec **gtk_container_class_list_child_properties (GObjectClass *cclass, guint *n_properties);
+void     gtk_container_child_notify (GtkContainer *container, GtkWidget *child, const gchar *child_property);
+void     gtk_widget_child_notify (GtkWidget *widget, const gchar *child_property);
+void     gtk_widget_freeze_child_notify (GtkWidget *widget);
+void     gtk_widget_thaw_child_notify (GtkWidget *widget);
 void     gtk_container_child_get_valist (GtkContainer *container, GtkWidget *child, const gchar *first_property_name, va_list var_args);
 GtkWidget *gtk_container_get_focus_child (GtkContainer *container);
 void     gtk_container_class_handle_border_width (GtkContainerClass *klass);

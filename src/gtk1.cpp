@@ -496,7 +496,6 @@ void gtk_menu_set_active (GtkMenu *menu, guint index)
   g_object_set_data (G_OBJECT (menu), "gtkqt-menu-active", g_list_nth_data (l, index));
   g_list_free (l);
 }
-void gtk_option_menu_remove_menu (GtkOptionMenu *option_menu) { (void) option_menu; }
 void gtk_button_box_set_spacing (GtkButtonBox *widget, gint spacing) { gtk_box_set_spacing (GTK_BOX (widget), spacing); }
 void gtk_button_box_set_child_size (GtkButtonBox *, gint, gint) {}
 void gtk_button_box_set_child_ipadding (GtkButtonBox *, gint, gint) {}
