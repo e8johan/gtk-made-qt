@@ -546,6 +546,7 @@ void       gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *f
 
 /* ---------- misc GTK 2 calls ---------- */
 void           gtk_button_box_set_child_secondary (GtkButtonBox *widget, GtkWidget *child, gboolean is_secondary);
+gboolean       gtk_button_box_get_child_secondary (GtkButtonBox *widget, GtkWidget *child);
 GtkAdjustment *gtk_scrolled_window_get_hadjustment (GtkScrolledWindow *scrolled_window);
 GtkAdjustment *gtk_scrolled_window_get_vadjustment (GtkScrolledWindow *scrolled_window);
 void           gtk_scrolled_window_set_hadjustment (GtkScrolledWindow *scrolled_window, GtkAdjustment *hadjustment);

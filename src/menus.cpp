@@ -1827,6 +1827,9 @@ static QObject *tool_item_create (GtkWidget *)
   auto *qw = new QWidget;
   auto *l = new QHBoxLayout (qw);
   l->setContentsMargins (0, 0, 0, 0);
+  /* only an item set to expand takes a toolbar's spare room, whatever
+   * its child would like */
+  qw->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
   return qw;
 }
 
@@ -2280,7 +2283,7 @@ void gtk_tool_item_set_tooltip_text (GtkToolItem *tool_item, const gchar *text)
 void gtk_tool_item_set_expand (GtkToolItem *tool_item, gboolean expand)
 {
   if (QWidget *qw = gtkqt_qw (GTK_WIDGET (tool_item)))
-    qw->setSizePolicy (expand ? QSizePolicy::Expanding : QSizePolicy::Preferred, qw->sizePolicy ().verticalPolicy ());
+    qw->setSizePolicy (expand ? QSizePolicy::Expanding : QSizePolicy::Maximum, qw->sizePolicy ().verticalPolicy ());
 }
 
 void gtk_tool_item_set_is_important (GtkToolItem *item, gboolean important)

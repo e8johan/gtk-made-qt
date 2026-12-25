@@ -1125,23 +1125,27 @@ static GQuark styled_quark (void)
   static GQuark q = g_quark_from_static_string ("gtkqt-styled");
   return q;
 }
+/* GTK 3 "style-updated"; GTK 1/2 "style-set", when the widget gets its
+ * (rc) style: programs read their style properties there (GimpSpinScale's
+ * "compact" from GIMP's themerc) */
 void gtkqt_emit_style_updated (GtkWidget *w)
 {
-  if (gtkqt_api != 3 || !w || !w->priv || w->priv->destroyed) return;
+  if (gtkqt_api >= 4 || !w || !w->priv || w->priv->destroyed) return;
   g_object_set_qdata (G_OBJECT (w), styled_quark (), GINT_TO_POINTER (1));
   g_object_ref (w);
-  g_signal_emit_by_name (w, "style-updated");
+  if (gtkqt_api == 3) g_signal_emit_by_name (w, "style-updated");
+  else g_signal_emit_by_name (w, "style-set", nullptr);
   g_object_unref (w);
 }
 static void style_updated_first (GtkWidget *w)
 {
-  if (gtkqt_api == 3 && w && !g_object_get_qdata (G_OBJECT (w), styled_quark ())) gtkqt_emit_style_updated (w);
+  if (gtkqt_api <= 3 && w && w->priv && !g_object_get_qdata (G_OBJECT (w), styled_quark ())) gtkqt_emit_style_updated (w);
 }
 /* after a provider or theme change: every widget that has a style, once,
  * from the main loop (several providers are often added in a row) */
 void gtkqt_style_updated_all (void)
 {
-  if (gtkqt_api != 3 || !QCoreApplication::instance ()) return;
+  if (gtkqt_api >= 4 || !QCoreApplication::instance ()) return;
   static bool queued = false;
   if (queued) return;
   queued = true;
@@ -1287,6 +1291,7 @@ static GtkRequisition program_requisition (GtkWidget *w)
   static thread_local QSet<GtkWidget *> busy;
   if (!busy.contains (w)) {
     busy.insert (w);
+    style_updated_first (w);   /* GTK 2 styles a widget before it asks for its size */
     GTK_WIDGET_GET_CLASS (w)->size_request (w, &r);
     busy.remove (w);
   }
@@ -1426,6 +1431,30 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   GObjectClass *oc = G_OBJECT_CLASS (klass);
   klass->expose_event = widget_real_expose;
   klass->size_request = widget_real_size_request;
+  /* what GTK 2 subclasses chain up to without checking (GimpRuler's
+   * style_set): nothing to do, or not handled */
+  klass->style_set = [] (GtkWidget *, GtkStyle *) {};
+  klass->state_changed = [] (GtkWidget *, GtkStateType) {};
+  klass->parent_set = [] (GtkWidget *, GtkWidget *) {};
+  klass->grab_notify = [] (GtkWidget *, gboolean) {};
+  klass->child_notify = [] (GtkWidget *, GParamSpec *) {};
+  klass->composited_changed = [] (GtkWidget *) {};
+  klass->delete_event = [] (GtkWidget *, GdkEventAny *) -> gboolean { return FALSE; };
+  klass->grab_broken_event = [] (GtkWidget *, GdkEventGrabBroken *) -> gboolean { return FALSE; };
+  klass->popup_menu = [] (GtkWidget *) -> gboolean { return FALSE; };
+  klass->keynav_failed = [] (GtkWidget *, GtkDirectionType) -> gboolean { return FALSE; };
+  klass->property_notify_event = [] (GtkWidget *, GdkEventProperty *) -> gboolean { return FALSE; };
+  klass->proximity_in_event = [] (GtkWidget *, GdkEventProximity *) -> gboolean { return FALSE; };
+  klass->proximity_out_event = [] (GtkWidget *, GdkEventProximity *) -> gboolean { return FALSE; };
+  klass->selection_clear_event = [] (GtkWidget *, GdkEventSelection *) -> gboolean { return FALSE; };
+  klass->selection_request_event = [] (GtkWidget *, GdkEventSelection *) -> gboolean { return FALSE; };
+  klass->selection_notify_event = [] (GtkWidget *, GdkEventSelection *) -> gboolean { return FALSE; };
+  klass->no_expose_event = [] (GtkWidget *, GdkEventAny *) -> gboolean { return FALSE; };
+  klass->client_event = [] (GtkWidget *, GdkEventClient *) -> gboolean { return FALSE; };
+  klass->drag_begin = [] (GtkWidget *, GdkDragContext *) {};
+  klass->drag_end = [] (GtkWidget *, GdkDragContext *) {};
+  klass->drag_data_delete = [] (GtkWidget *, GdkDragContext *) {};
+  klass->drag_leave = [] (GtkWidget *, GdkDragContext *, guint) {};
   oc->constructed = gtk_widget_constructed;
   oc->dispose = gtk_widget_dispose;
   oc->finalize = gtk_widget_finalize;

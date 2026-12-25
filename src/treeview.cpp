@@ -1686,7 +1686,18 @@ public:
   QSize sizeHint (const QStyleOptionViewItem &opt, const QModelIndex &i) const override
   {
     QList<Cell> *cells = custom_cells (i);
-    if (!cells) return QStyledItemDelegate::sizeHint (opt, i);
+    if (!cells) {
+      /* Qt draws built-in renderers: a row is still their text and padding
+       * high (a text renderer's ypad is 2), as in GTK */
+      QSize s = QStyledItemDelegate::sizeHint (opt, i);
+      auto *a = dynamic_cast<const GtkQtItemModel *> (i.model ());
+      if (QList<Cell> *pc = a ? a->prepared (i) : nullptr) {
+        int pad = -1;
+        for (const Cell &c : *pc) if (c.renderer->visible) pad = qMax (pad, (int) c.renderer->ypad);
+        if (pad >= 0) s.setHeight (qMax (s.height (), opt.fontMetrics.height () + 2 * pad));
+      }
+      return s;
+    }
     GtkWidget *w = view_widget (opt);
     int wd = 0, h = 0;
     for (const Cell &c : *cells) {

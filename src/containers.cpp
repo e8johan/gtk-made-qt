@@ -851,6 +851,15 @@ static bool child_wants_space (GtkWidget *child, Qt::Orientation o)
   return false;
 }
 
+/* the room a box leaves over: taken by its stretch, but not "expanding",
+ * so the box does not ask its Qt parent (a toolbar) for more room than its
+ * children want, as a GTK box does not */
+static void box_filler (QBoxLayout *l)
+{
+  l->addItem (new QSpacerItem (0, 0, QSizePolicy::Preferred, QSizePolicy::Preferred));
+  l->setStretch (l->count () - 1, 1);
+}
+
 static void box_rebuild (GtkWidget *box)
 {
   QBoxLayout *l = box_layout (box);
@@ -874,9 +883,29 @@ static void box_rebuild (GtkWidget *box)
     int widest = 0;
     for (GtkWidget *c : all)
       if (QWidget *cw = gtkqt_qw (c)) if (!cw->isHidden ()) widest = qMax (widest, d->orientation == Qt::Horizontal ? cw->sizeHint ().width () : cw->sizeHint ().height ());
-    bool first = true;
-    auto stretch = [&] { l->addStretch (1); };
+    auto stretch = [&] { box_filler (l); };
     int style = d->button_box_style;
+    /* secondary children (a dialog's Help) sit together at the other end */
+    QList<GtkWidget *> sec;
+    for (GtkWidget *c : all) if (g_object_get_data (G_OBJECT (c), "gtkqt-secondary-child")) sec << c;
+    for (GtkWidget *c : sec) all.removeOne (c);
+    auto add_group = [&] (const QList<GtkWidget *> &g) {
+      bool f = true;
+      for (GtkWidget *c : g) {
+        QWidget *cw = gtkqt_qw (c);
+        if (!cw) continue;
+        if (!f && d->spacing) l->addSpacing (d->spacing);
+        f = false;
+        if (d->orientation == Qt::Horizontal) cw->setMinimumWidth (widest); else cw->setMinimumHeight (widest);
+        l->addWidget (cw, 0);
+      }
+    };
+    if (!sec.isEmpty ()) {
+      if (style == GTK_BUTTONBOX_START) { add_group (all); stretch (); add_group (sec); }
+      else { add_group (sec); stretch (); add_group (all); if (style == GTK_BUTTONBOX_CENTER || style == GTK_BUTTONBOX_SPREAD) stretch (); }
+      return;
+    }
+    bool first = true;
     if (style == GTK_BUTTONBOX_END || style == GTK_BUTTONBOX_CENTER || style == GTK_BUTTONBOX_SPREAD) stretch ();
     for (GtkWidget *c : all) {
       QWidget *cw = gtkqt_qw (c);
@@ -916,7 +945,7 @@ static void box_rebuild (GtkWidget *box)
     for (GtkWidget *c : end) add (c);
     return;
   }
-  if (!any_expand) l->addStretch (1);
+  if (!any_expand) box_filler (l);
   for (GtkWidget *c : end) add (c);
   if (d->button_box_style == GTK_BUTTONBOX_END && !any_expand) {
     /* move the stretch to the front */
@@ -1847,7 +1876,23 @@ public:
     if (laid_out && now != remembered) { remembered = now; setSizes (now); }
     return r;
   }
+  /* a position set before the paned has its real size is GTK's pixels for
+   * the first child, not a share of a size hint: applied at the first
+   * real size (GIMP's docks from its sessionrc) */
+  void resizeEvent (QResizeEvent *e) override { QSplitter::resizeEvent (e); apply_pending (); }
+  void showEvent (QShowEvent *e) override { QSplitter::showEvent (e); apply_pending (); }
+  void apply_pending ()
+  {
+    if (pending_pos < 0 || !isVisible () || count () < 2) return;
+    int total = (orientation () == Qt::Horizontal ? width () : height ()) - handleWidth ();
+    if (total <= 0) return;
+    int pos = qBound (0, pending_pos, total);
+    pending_pos = -1;
+    setSizes ({ pos, qMax (1, total - pos) });
+    remembered = sizes ();
+  }
   QList<int> remembered;
+  int pending_pos = -1;
 };
 
 static QObject *paned_create (GtkWidget *w)
@@ -1941,6 +1986,7 @@ void gtk_paned_set_position (GtkPaned *paned, gint position)
   int total = s->orientation () == Qt::Horizontal ? qMax (s->width (), s->sizeHint ().width ())
                                                   : qMax (s->height (), s->sizeHint ().height ());
   s->setSizes ({ position, qMax (1, total - position) });
+  if (auto *gs = dynamic_cast<GtkQtSplitter *> (s)) gs->pending_pos = s->isVisible () && s->height () > 0 && s->width () > 0 ? -1 : position;
   g_object_set_data (G_OBJECT (paned), "gtkqt-pos", GINT_TO_POINTER (position));
 }
 
@@ -2885,7 +2931,8 @@ struct ScrollData { Qt::ScrollBarPolicy h = Qt::ScrollBarAsNeeded, v = Qt::Scrol
                     bool h_external = false, v_external = false;
                     GtkPolicyType hp = GTK_POLICY_AUTOMATIC, vp = GTK_POLICY_AUTOMATIC;
                     GtkShadowType shadow = GTK_SHADOW_NONE;
-                    GtkCornerType placement = GTK_CORNER_TOP_LEFT; };
+                    GtkCornerType placement = GTK_CORNER_TOP_LEFT;
+                    bool propagate_w = false, propagate_h = false; };
 
 /* The area around a child that does not scroll itself. With
  * GTK_POLICY_NEVER in a direction, GTK's scrolled window asks for its
@@ -2935,9 +2982,48 @@ static ScrollData *scroll_data (GtkWidget *w)
   return d;
 }
 
-static QObject *scrolled_create (GtkWidget *)
+static ScrollData *scroll_data (GtkWidget *w);
+static QAbstractScrollArea *scrolled_area (GtkWidget *sw);
+
+/* GTK's natural size for a scrolled window: in a direction it may scroll
+ * in, only its frame, the other scroll bar and min-content (in GTK 2 also
+ * the child's own size request), unless it propagates the child's natural
+ * size; where it never scrolls, the child's size (a tree: its columns).
+ * The program's size request, or the box it is in, gives it more */
+class GtkQtScrolledBox : public QWidget {
+public:
+  GtkWidget *sw;
+  explicit GtkQtScrolledBox (GtkWidget *w) : sw (w) {}
+  QSize sizeHint () const override
+  {
+    QSize s = QWidget::sizeHint ();
+    QAbstractScrollArea *a = sw ? scrolled_area (sw) : nullptr;
+    if (!a || sw->priv->destroyed) return s;
+    ScrollData *d = scroll_data (sw);
+    int f = 2 * a->frameWidth ();
+    int sb = a->style ()->pixelMetric (QStyle::PM_ScrollBarExtent, nullptr, a);
+    /* GTK 2: the child's own gtk_widget_set_size_request, not its requisition */
+    QSize req;
+    if (gtkqt_api <= 2 && GTK_BIN (sw)->child) {
+      gint rw = -1, rh = -1;
+      gtk_widget_get_size_request (GTK_BIN (sw)->child, &rw, &rh);
+      req = QSize (qMax (0, rw), qMax (0, rh));
+    }
+    auto *iv = qobject_cast<QAbstractItemView *> (a);
+    if (d->h_never) {
+      if (iv && iv->minimumWidth () > 0) s.setWidth (iv->minimumWidth ());
+    } else if (!d->h_external && !d->propagate_w) {
+      s.setWidth (f + qMax (d->v != Qt::ScrollBarAlwaysOff ? sb : 0, req.width ()));
+    }
+    if (!d->v_never && !d->v_external && !d->propagate_h)
+      s.setHeight (f + qMax (d->h != Qt::ScrollBarAlwaysOff ? sb : 0, req.height ()));
+    return s.expandedTo (minimumSize ());
+  }
+};
+
+static QObject *scrolled_create (GtkWidget *w)
 {
-  auto *qw = new QWidget;
+  auto *qw = new GtkQtScrolledBox (w);
   auto *l = new QVBoxLayout (qw);
   l->setContentsMargins (0, 0, 0, 0);
   return qw;
@@ -3132,6 +3218,12 @@ static void gtk_scrolled_window_class_init (GtkScrolledWindowClass *klass)
               [] (GObject *o, const GValue *v) { gtk_scrolled_window_set_has_frame (GTK_SCROLLED_WINDOW (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_int ("min-content-height", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_scrolled_window_set_min_content_height (GTK_SCROLLED_WINDOW (o), g_value_get_int (v)); }, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("propagate-natural-width", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_scrolled_window_set_propagate_natural_width (GTK_SCROLLED_WINDOW (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_scrolled_window_get_propagate_natural_width (GTK_SCROLLED_WINDOW (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("propagate-natural-height", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_scrolled_window_get_propagate_natural_height (GTK_SCROLLED_WINDOW (o))); });
   gtkqt_prop (klass, g_param_spec_int ("min-content-width", nullptr, nullptr, -1, G_MAXINT, -1, RW),
               [] (GObject *o, const GValue *v) { gtk_scrolled_window_set_min_content_width (GTK_SCROLLED_WINDOW (o), g_value_get_int (v)); }, nullptr);
 }
@@ -3193,7 +3285,18 @@ void gtk_scrolled_window_set_min_content_height (GtkScrolledWindow *sw, gint hei
 {
   if (QWidget *qw = gtkqt_qw (GTK_WIDGET (sw))) qw->setMinimumHeight (qMax (0, height));
 }
-void gtk_scrolled_window_set_propagate_natural_height (GtkScrolledWindow *, gboolean) {}
+void gtk_scrolled_window_set_propagate_natural_height (GtkScrolledWindow *sw, gboolean propagate)
+{
+  scroll_data (GTK_WIDGET (sw))->propagate_h = propagate;
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (sw))) qw->updateGeometry ();
+}
+void gtk_scrolled_window_set_propagate_natural_width (GtkScrolledWindow *sw, gboolean propagate)
+{
+  scroll_data (GTK_WIDGET (sw))->propagate_w = propagate;
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (sw))) qw->updateGeometry ();
+}
+gboolean gtk_scrolled_window_get_propagate_natural_height (GtkScrolledWindow *sw) { return scroll_data (GTK_WIDGET (sw))->propagate_h; }
+gboolean gtk_scrolled_window_get_propagate_natural_width (GtkScrolledWindow *sw) { return scroll_data (GTK_WIDGET (sw))->propagate_w; }
 
 void gtk_scrolled_window_set_placement (GtkScrolledWindow *sw, GtkCornerType placement)
 {

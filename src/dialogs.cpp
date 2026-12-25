@@ -190,6 +190,9 @@ void gtk_dialog_add_action_widget (GtkDialog *dialog, GtkWidget *child, gint res
     return;
   }
   gtk_box_pack_start (GTK_BOX (dialog->action_area), child, FALSE, TRUE, 0);
+  /* GTK: Help sits apart, at the start */
+  if (response_id == GTK_RESPONSE_HELP && GTK_IS_BUTTON_BOX (dialog->action_area))
+    gtk_button_box_set_child_secondary (GTK_BUTTON_BOX (dialog->action_area), child, TRUE);
   if (QWidget *qw = gtkqt_qw (child)) qw->setMinimumWidth (80);
 }
 

@@ -1631,6 +1631,26 @@ public:
     QGuiApplication::clipboard ()->setText (selectedText ());
     replace_selection (QString ());
   }
+  /* gtk_entry_set_width_chars: the entry asks for so many characters
+   * (Qt's hint is 17 'x' wide; its margins and icons are kept) */
+  QSize sizeHint () const override
+  {
+    QSize h = QLineEdit::sizeHint ();
+    QVariant wc = property ("_gtkqt_width_chars");
+    if (wc.isValid () && wc.toInt () > 0) {
+      QFontMetrics fm (font ());
+      int cw = qMax (fm.averageCharWidth (), fm.horizontalAdvance (QLatin1Char ('0')));
+      h.setWidth (h.width () - 17 * fm.horizontalAdvance (QLatin1Char ('x')) + wc.toInt () * cw);
+    }
+    return h;
+  }
+  QSize minimumSizeHint () const override
+  {
+    QSize m = QLineEdit::minimumSizeHint ();
+    QVariant wc = property ("_gtkqt_width_chars");
+    if (wc.isValid () && wc.toInt () > 0) m.setWidth (qMax (m.width (), sizeHint ().width ()));
+    return m;
+  }
 protected:
   void keyPressEvent (QKeyEvent *e) override
   {
@@ -2326,10 +2346,15 @@ void gtk_editable_set_width_chars (GtkEditable *editable, gint n_chars)
     return;
   }
   if (QLineEdit *l = editable_line (editable)) {
+    if (dynamic_cast<GtkQtLineEdit *> (l)) {
+      /* our entry's size hints read it: the width it asks for, and at least */
+      l->setProperty ("_gtkqt_width_chars", n_chars);
+      l->updateGeometry ();
+      return;
+    }
     QWidget *qw = gtkqt_qw ((GtkWidget *) editable);
     int w = n_chars > 0 ? l->fontMetrics ().averageCharWidth () * n_chars + 12 : 0;
     if (qw) qw->setMinimumWidth (w);
-    if (n_chars > 0 && qw) qw->setMaximumWidth (qMax (w, qw->maximumWidth () == QWIDGETSIZE_MAX ? QWIDGETSIZE_MAX : w));
   }
 }
 
