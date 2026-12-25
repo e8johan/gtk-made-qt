@@ -1834,8 +1834,11 @@ static bool program_exposes_over (GtkWidget *w)
 /* emit expose-event, drawing on the widget's window: a widget without a
  * window of its own draws in its parent window's coordinates, where its
  * allocation is */
-static void gtkqt_expose_over (GtkWidget *w, QWidget *qw, const QRegion &region)
+/* region is in target's coordinates: qw itself, or a child of it that
+ * covers it (a spin button's line edit) */
+static void gtkqt_expose_over (GtkWidget *w, QWidget *qw, QWidget *target, const QRegion &region)
 {
+  QPoint off = target == qw ? QPoint (0, 0) : target->mapTo (qw, QPoint (0, 0));
   qreal dpr = qw->devicePixelRatioF ();
   QImage img (qw->size () * dpr, QImage::Format_ARGB32_Premultiplied);
   if (img.isNull ()) return;
@@ -1855,7 +1858,7 @@ static void gtkqt_expose_over (GtkWidget *w, QWidget *qw, const QRegion &region)
    * on it now lands here */
   cairo_surface_t *win_was = win->surface;
   win->surface = s;
-  QRegion area = region.translated (o);
+  QRegion area = region.translated (off + o);
   QRect b = area.boundingRect ();
   GdkEvent ev = {};
   ev.expose.type = GDK_EXPOSE;
@@ -1871,9 +1874,9 @@ static void gtkqt_expose_over (GtkWidget *w, QWidget *qw, const QRegion &region)
   g_object_unref (w);
   cairo_surface_flush (s);
   cairo_surface_destroy (s);
-  QPainter p (qw);
+  QPainter p (target);
   p.setClipRegion (region);
-  p.drawImage (0, 0, img);
+  p.drawImage (-off, img);
 }
 
 /* emit "draw" in the widget's coordinates (qw is its Qt widget) and paint
@@ -1918,11 +1921,16 @@ bool GtkQtDrawOverlay::eventFilter (QObject *o, QEvent *e)
   if (e->type () != QEvent::Paint || !w || !w->priv || w->priv->destroyed || w->priv->in_destruction) return false;
   auto *target = qobject_cast<QWidget *> (o);
   QWidget *qw = gtkqt_qw (w);
-  if (!target || !qw || !program_draws_over (w)) return false;
+  if (!target || !qw) return false;
+  bool draws = program_draws_over (w);
+  if (!draws && !program_exposes_over (w)) return false;
   target->removeEventFilter (this);
   QCoreApplication::sendEvent (target, e);
   target->installEventFilter (this);
-  if (w && !w->priv->destroyed) gtkqt_draw_over (w, qw, target, static_cast<QPaintEvent *> (e)->region ());
+  if (w && !w->priv->destroyed) {
+    if (draws) gtkqt_draw_over (w, qw, target, static_cast<QPaintEvent *> (e)->region ());
+    else gtkqt_expose_over (w, qw, target, static_cast<QPaintEvent *> (e)->region ());
+  }
   return true;
 }
 
@@ -2016,7 +2024,16 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
       QCoreApplication::sendEvent (qw, e);
       qw->installEventFilter (this);
       if (w->priv->destroyed) return true;
-      gtkqt_expose_over (w, qw, static_cast<QPaintEvent *> (e)->region ());
+      /* the line edit of a spin button covers it: GTK 2's drawing goes over
+       * that too (GIMP 2.10's spin scale labels) */
+      if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw))
+        if (auto *le = sb->findChild<QLineEdit *> ())
+          if (!le->property ("_gtkqt_overlay").toBool ()) {
+            le->setProperty ("_gtkqt_overlay", true);
+            le->installEventFilter (new GtkQtDrawOverlay (w, le));
+            le->update ();
+          }
+      gtkqt_expose_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;
     }
     return false;
