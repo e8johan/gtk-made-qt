@@ -294,6 +294,17 @@ int main (int argc, char **argv)
     gdk_pixbuf_fill (px, 0xff0000ff);
     gchar *png = g_build_filename (dir, "gtkqt-probe-only.png", NULL);
     CHECK (gdk_pixbuf_save (px, png, "png", NULL, NULL));
+    /* PNG text chunks come back as tEXt:: options (thumbnails: GIMP checks
+     * Thumb::URI before it shows one) */
+    {
+      gchar *tpng = g_build_filename (dir, "gtkqt-text.png", NULL);
+      CHECK (gdk_pixbuf_save (px, tpng, "png", NULL, "tEXt::Thumb::URI", "file:///x.png", NULL));
+      GdkPixbuf *back = gdk_pixbuf_new_from_file (tpng, NULL);
+      CHECK (back && g_strcmp0 (gdk_pixbuf_get_option (back, "tEXt::Thumb::URI"), "file:///x.png") == 0);
+      g_object_unref (back);
+      g_unlink (tpng);
+      g_free (tpng);
+    }
     GtkIconTheme *own = gtk_icon_theme_new ();
     const gchar *paths[] = { root, NULL };
     gtk_icon_theme_set_search_path (own, paths, 1);
