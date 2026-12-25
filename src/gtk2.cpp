@@ -1592,7 +1592,13 @@ struct _GtkIconSource {
   bool any_direction = true, any_state = true, any_size = true;
 };
 /* an icon set: its sources folded into one QIcon */
-struct _GtkIconSet { int ref; QIcon icon; QList<GtkIconSource *> sources; };
+/* a set with themed sources is resolved again after the icon theme
+ * changes (generation), as GTK looks them up when they are drawn */
+struct _GtkIconSet { int ref; QIcon icon; QList<GtkIconSource *> sources; int generation = -1; };
+static int icon_theme_generation = 0;
+static QIcon icon_set_icon (GtkIconSet *set);
+/* the default factories' sets, by stock id (what gtkqt_icon finds) */
+static QHash<QString, GtkIconSet *> &default_icon_sets () { static QHash<QString, GtkIconSet *> h; return h; }
 struct _GtkIconFactory { GObject parent_instance; QHash<QString, GtkIconSet *> *sets; };
 typedef struct { GObjectClass parent_class; } GtkIconFactoryClass;
 G_DEFINE_TYPE (GtkIconFactory, gtk_icon_factory, G_TYPE_OBJECT)
@@ -1620,18 +1626,25 @@ GtkIconSet *gtk_icon_factory_lookup (GtkIconFactory *f, const gchar *stock_id) {
 void gtk_icon_factory_add_default (GtkIconFactory *f)
 {
   if (!f) return;
-  for (auto it = f->sets->begin (); it != f->sets->end (); ++it) gtkqt_user_icons.insert (it.key (), it.value ()->icon);
+  for (auto it = f->sets->begin (); it != f->sets->end (); ++it) {
+    gtk_icon_set_ref (it.value ());
+    if (GtkIconSet *old = default_icon_sets ().take (it.key ())) gtk_icon_set_unref (old);
+    default_icon_sets ().insert (it.key (), it.value ());
+    gtkqt_user_icons.remove (it.key ());
+  }
 }
 void gtk_icon_factory_remove_default (GtkIconFactory *f)
 {
   if (!f) return;
-  for (auto it = f->sets->begin (); it != f->sets->end (); ++it) gtkqt_user_icons.remove (it.key ());
+  for (auto it = f->sets->begin (); it != f->sets->end (); ++it)
+    if (default_icon_sets ().value (it.key ()) == it.value ()) gtk_icon_set_unref (default_icon_sets ().take (it.key ()));
 }
 GtkIconSet *gtk_icon_factory_lookup_default (const gchar *stock_id)
 {
   /* GTK returns a borrowed set; keep one per id */
   static QHash<QString, GtkIconSet *> cache;
   QString id = QString::fromUtf8 (stock_id ? stock_id : "");
+  if (GtkIconSet *own = default_icon_sets ().value (id)) return own;
   if (!cache.contains (id)) {
     GtkIconSet *s = gtk_icon_set_new ();
     s->icon = gtkqt_icon (stock_id);
@@ -1717,6 +1730,13 @@ void gtk_icon_set_add_source (GtkIconSet *set, const GtkIconSource *source)
     return;
   }
   set->sources << gtk_icon_source_copy (source);
+  set->generation = -1;   /* built again, from all sources, when shown */
+}
+
+/* the set's picture from its sources, themed ones looked up in the icon
+ * theme as it is now */
+static void icon_set_add_picture (GtkIconSet *set, const GtkIconSource *source)
+{
   QIcon::Mode mode = source->any_state ? QIcon::Normal
                    : source->state == GTK_STATE_INSENSITIVE ? QIcon::Disabled
                    : source->state == GTK_STATE_PRELIGHT || source->state == GTK_STATE_SELECTED ? QIcon::Active : QIcon::Normal;
@@ -1735,10 +1755,43 @@ void gtk_icon_set_add_source (GtkIconSet *set, const GtkIconSource *source)
   }
 }
 
+} /* extern "C" */
+
+/* a source naming the set's own stock id (GIMP's) is the theme's icon,
+ * not the set again */
+static QIcon icon_set_icon (GtkIconSet *set)
+{
+  if (set->sources.isEmpty () || set->generation == icon_theme_generation) return set->icon;
+  static QSet<GtkIconSet *> building;
+  if (building.contains (set)) return set->icon;
+  building.insert (set);
+  set->icon = QIcon ();
+  for (GtkIconSource *src : set->sources) icon_set_add_picture (set, src);
+  set->generation = icon_theme_generation;
+  building.remove (set);
+  return set->icon;
+}
+
+/* gtkqt_icon: a stock id the program's default factories hold */
+bool gtkqt_icon_set_lookup (const QString &id, QIcon *out)
+{
+  GtkIconSet *set = default_icon_sets ().value (id);
+  if (!set) return false;
+  static QSet<QString> resolving;   /* a source with the id as its icon name: the theme's */
+  if (resolving.contains (id)) return false;
+  resolving.insert (id);
+  *out = icon_set_icon (set);
+  resolving.remove (id);
+  return true;
+}
+
+extern "C" {
+
 GtkIconSet *gtk_icon_set_copy (GtkIconSet *set)
 {
   GtkIconSet *c = gtk_icon_set_new ();
   c->icon = set->icon;
+  c->generation = set->generation;
   for (GtkIconSource *s : set->sources) c->sources << gtk_icon_source_copy (s);
   return c;
 }
@@ -1772,7 +1825,7 @@ GdkPixbuf *gtk_icon_set_render_icon (GtkIconSet *set, GtkStyle *, GtkTextDirecti
                                      GtkWidget *, const gchar *)
 {
   g_return_val_if_fail (set, nullptr);
-  return icon_pixbuf (set->icon, size, state);
+  return icon_pixbuf (icon_set_icon (set), size, state);
 }
 
 /* a stock icon at an icon size, as the widget would show it */
@@ -1805,9 +1858,32 @@ struct _GtkIconTheme { GObject parent_instance; };
 typedef struct { GObjectClass parent_class; } GtkIconThemeClass;
 G_DEFINE_TYPE (GtkIconTheme, gtk_icon_theme, G_TYPE_OBJECT)
 static void gtk_icon_theme_init (GtkIconTheme *) {}
+
+/* GTK looks icons up again when the theme or its search path changes
+ * (GIMP 2.10 sets its theme after making the toolbox): widgets showing a
+ * named icon reload it, once the changes of this turn are done */
+static void icon_theme_changed (GtkIconTheme *theme)
+{
+  if (theme != gtk_icon_theme_get_default ()) return;
+  icon_theme_generation++;   /* icon sets look their themed sources up again */
+  static bool pending = false;
+  if (pending || !QCoreApplication::instance ()) return;
+  pending = true;
+  QTimer::singleShot (0, qApp, [] {
+    pending = false;
+    for (QWidget *q : QApplication::allWidgets ()) {
+      GtkWidget *w = gtkqt_from_qobject (q);
+      if (!w || !w->priv || w->priv->destroyed || gtkqt_qw (w) != q) continue;
+      if (GTK_IS_IMAGE (w)) gtkqt_image_reload_icon (w);
+      else if (GTK_IS_TOOL_BUTTON (w)) gtkqt_tool_button_reload_icon (w);
+    }
+  });
+}
+
 static void gtk_icon_theme_class_init (GtkIconThemeClass *klass)
 {
-  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new_class_handler ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_CALLBACK (icon_theme_changed),
+                              nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
 }
 
 struct _GtkIconInfo {
@@ -5588,7 +5664,7 @@ GtkIconSet *gtk_style_lookup_icon_set (GtkStyle *, const gchar *stock_id)
   /* only registered stock ids: GTK's own and those programs add */
   if (!stock_id || (!g_str_has_prefix (stock_id, "gtk-") && !gtkqt_user_icons.contains (QString::fromUtf8 (stock_id)))) return nullptr;
   GtkIconSet *set = gtk_icon_factory_lookup_default (stock_id);
-  return set && !set->icon.isNull () ? set : nullptr;
+  return set && !icon_set_icon (set).isNull () ? set : nullptr;
 }
 
 void gtk_tool_item_set_homogeneous (GtkToolItem *, gboolean) {}

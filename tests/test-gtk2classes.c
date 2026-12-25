@@ -215,6 +215,39 @@ int main (int argc, char **argv)
   gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 0);
   gtk_container_add (GTK_CONTAINER (box), combo);
 
+  /* a stock icon whose source names a themed icon is looked up when it
+   * is drawn: an icon the theme gets later (GIMP sets its theme after
+   * registering its stock icons) shows once the theme changes */
+  GtkIconFactory *lf = gtk_icon_factory_new ();
+  GtkIconSource *ls = gtk_icon_source_new ();
+  gtk_icon_source_set_icon_name (ls, "gtkqt-test-late");
+  GtkIconSet *lset = gtk_icon_set_new ();
+  gtk_icon_set_add_source (lset, ls);
+  gtk_icon_source_free (ls);
+  gtk_icon_factory_add (lf, "gtkqt-test-late-stock", lset);
+  gtk_icon_set_unref (lset);
+  gtk_icon_factory_add_default (lf);
+  GdkPixbuf *late = gtk_widget_render_icon (box, "gtkqt-test-late-stock", GTK_ICON_SIZE_MENU, NULL);
+  CHECK (late == NULL);
+  GdkPixbuf *dot = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
+  gdk_pixbuf_fill (dot, 0xff0000ff);
+  gtk_icon_theme_add_builtin_icon ("gtkqt-test-late", 16, dot);
+  g_object_unref (dot);
+  g_signal_emit_by_name (gtk_icon_theme_get_default (), "changed");
+  late = gtk_widget_render_icon (box, "gtkqt-test-late-stock", GTK_ICON_SIZE_MENU, NULL);
+  CHECK (late != NULL);
+  if (late) g_object_unref (late);
+
+  /* tool buttons keep their icon name or stock id */
+  GtkToolItem *tbi = gtk_tool_button_new (NULL, NULL);
+  gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (tbi), "document-open");
+  CHECK (!g_strcmp0 (gtk_tool_button_get_icon_name (GTK_TOOL_BUTTON (tbi)), "document-open"));
+  CHECK (gtk_tool_button_get_stock_id (GTK_TOOL_BUTTON (tbi)) == NULL);
+  gtk_tool_button_set_stock_id (GTK_TOOL_BUTTON (tbi), GTK_STOCK_SAVE);
+  CHECK (!g_strcmp0 (gtk_tool_button_get_stock_id (GTK_TOOL_BUTTON (tbi)), GTK_STOCK_SAVE));
+  g_object_ref_sink (tbi);
+  g_object_unref (tbi);
+
   /* icon sources make up an icon set */
   GdkPixbuf *pb = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
   gdk_pixbuf_fill (pb, 0xff0000ff);

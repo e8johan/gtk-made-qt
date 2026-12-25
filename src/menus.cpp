@@ -1953,13 +1953,11 @@ static void gtk_tool_button_class_init (GtkToolButtonClass *klass)
               [] (GObject *o, const GValue *v) { gtk_tool_button_set_label (GTK_TOOL_BUTTON (o), g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_tool_button_get_label (GTK_TOOL_BUTTON (o))); });
   gtkqt_prop (klass, g_param_spec_string ("icon-name", nullptr, nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) { gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (o), g_value_get_string (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_tool_button_get_icon_name (GTK_TOOL_BUTTON (o))); });
   gtkqt_prop (klass, g_param_spec_string ("stock-id", nullptr, nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) {
-                const char *id = g_value_get_string (v);
-                gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (o), id);
-                gtk_tool_button_set_label (GTK_TOOL_BUTTON (o), gtkqt_stock_label (id).remove ('&').toUtf8 ().constData ());
-              }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_tool_button_set_stock_id (GTK_TOOL_BUTTON (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_tool_button_get_stock_id (GTK_TOOL_BUTTON (o))); });
 }
 static void gtk_toggle_tool_button_init (GtkToggleToolButton *) {}
 static void gtk_toggle_tool_button_class_init (GtkToggleToolButtonClass *klass)
@@ -2061,10 +2059,40 @@ GtkToolItem *gtk_tool_button_new_from_stock (const gchar *stock_id)
   return item;
 }
 
+/* the name is kept: the icon is looked up again when the theme changes */
 void gtk_tool_button_set_icon_name (GtkToolButton *button, const gchar *icon_name)
 {
+  g_object_set_data_full (G_OBJECT (button), "gtkqt-tool-icon-name", g_strdup (icon_name), g_free);
   if (auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button))) b->setIcon (gtkqt_icon (icon_name));
 }
+const gchar *gtk_tool_button_get_icon_name (GtkToolButton *button)
+{
+  return g_object_get_data (G_OBJECT (button), "gtkqt-tool-stock") ? nullptr
+         : (const gchar *) g_object_get_data (G_OBJECT (button), "gtkqt-tool-icon-name");
+}
+void gtk_tool_button_set_stock_id (GtkToolButton *button, const gchar *stock_id)
+{
+  gtk_tool_button_set_icon_name (button, stock_id);
+  g_object_set_data (G_OBJECT (button), "gtkqt-tool-stock", GINT_TO_POINTER (stock_id != nullptr));
+  if (stock_id && !g_object_get_data (G_OBJECT (button), "gtkqt-label"))
+    gtk_tool_button_set_label (button, gtkqt_stock_label (stock_id).remove ('&').toUtf8 ().constData ());
+}
+const gchar *gtk_tool_button_get_stock_id (GtkToolButton *button)
+{
+  return g_object_get_data (G_OBJECT (button), "gtkqt-tool-stock")
+         ? (const gchar *) g_object_get_data (G_OBJECT (button), "gtkqt-tool-icon-name") : nullptr;
+}
+
+} /* extern "C" */
+
+/* the icon theme changed: look the named icon up again */
+void gtkqt_tool_button_reload_icon (GtkWidget *w)
+{
+  const char *name = (const char *) g_object_get_data (G_OBJECT (w), "gtkqt-tool-icon-name");
+  if (auto *b = gtkqt_q<QToolButton> (w); b && name) b->setIcon (gtkqt_icon (name));
+}
+
+extern "C" {
 
 /* a toolbar button's label never has a mnemonic in GTK: with
  * use-underline the underscores are just dropped ("__" stays "_"); the

@@ -2984,6 +2984,13 @@ static void image_show_icon (GtkImage *image)
   image_owner_update (image);
 }
 
+/* the icon theme changed: a named or stock image looks its icon up again */
+void gtkqt_image_reload_icon (GtkWidget *w)
+{
+  int st = gtk_image_get_storage_type (GTK_IMAGE (w));
+  if (st == GTK_IMAGE_ICON_NAME || st == GTK_IMAGE_STOCK) image_show_icon (GTK_IMAGE (w));
+}
+
 extern "C" {
 GtkWidget *gtk_image_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_IMAGE, nullptr); }
 

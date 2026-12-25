@@ -749,6 +749,7 @@ QIcon gtkqt_icon (const gchar *icon_name)
 {
   if (!icon_name || !*icon_name) return QIcon ();
   if (gtkqt_user_icons.contains (QString::fromUtf8 (icon_name))) return gtkqt_user_icons.value (QString::fromUtf8 (icon_name));
+  if (QIcon set; gtkqt_icon_set_lookup (QString::fromUtf8 (icon_name), &set)) return set;
   if (const StockItem *s = find_stock (icon_name)) {
     /* a theme may have the stock id itself as an icon name (GIMP's
      * "gtk-select-font"): GTK 3 looks names up as they are */
