@@ -557,3 +557,37 @@ drawable, as they would be inside a shown GTK menu. The pictures are taken
 again each time the menu opens. Shortcut text in GTK menus is written by
 `gtk_accelerator_get_label` (GtkQtMenu::initStyleOption), since Qt's own
 spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
+
+## GTK 2 colours: who paints a background, and in which state
+
+- Only a widget with its own window paints bg[NORMAL]. A GtkLabel has none;
+  filling its Qt widget with the theme's bg covered the event box it sits in
+  (GIMP 2.10's Preferences header, an event box set SELECTED). Entries and
+  spin buttons show base, which Qt's style paints; filling them with bg made
+  disabled ones grey blocks.
+- `gtk_widget_set_state` shows the state's fg/bg. The theme's colours may
+  arrive afterwards, one by one: re-apply the state colours after each.
+- A GTK 2 GtkFrame subclass with its own expose handler (GimpFrame) draws no
+  shadow; GtkFrame's label is a real GtkLabel, the label widget, whose
+  height programs use to place the child.
+- GTK 2 tree views paint rows (and the area below them) in the
+  `even-row-color` style property, ruled odd rows in `odd-row-color`,
+  without the rules hint too.
+- Real GTK under Xvfb without a window manager never has a focused window:
+  selections show their unfocused colours. Give it focus (xdotool
+  windowfocus) before comparing a focused selection.
+
+## File chooser details programs rely on
+
+- `gtk_file_chooser_set_filter` takes a filter that was never added (GIMP's
+  file type filter); with no listed filters GTK shows no file type row.
+- Globs are fnmatch's: convert them ourselves. Qt's conversion leaves
+  "[..]" (GIMP writes "*.[xX][cC][fF][..][gG][zZ]"), an invalid PCRE
+  collating element.
+- A file set before the folder has loaded must be selected once it has,
+  with selection-changed and update-preview: Qt's `selectFile` does not
+  make it current, so `currentChanged` never comes.
+- Thumbnails are trusted by their PNG text (Thumb::URI, Thumb::MTime):
+  pixbufs loaded from PNG need those as `tEXt::` options.
+- Buttons a program packs into a file dialog's action area itself (GIMP's
+  Help) belong in Qt's button box: the GTK action area is never shown.
