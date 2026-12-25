@@ -1867,14 +1867,20 @@ void gtk_rc_parse_string (const gchar *rc_string)
 {
   if (!rc_string) return;
   rc_parse_data (QByteArray (rc_string), QDir::currentPath (), 0);
-  gtkqt_rc_restyle_all ();
+  /* as in GTK 2: the rules apply to widgets styled from now on (and on
+   * gtk_widget_reset_rc_styles); nothing is restyled, no style-set (GIMP's
+   * docks parse a rule in their style-set handler) */
+  css_generation++;
 }
 
 void gtk_rc_parse (const gchar *filename)
 {
   if (!filename) return;
   rc_parse_file (QString::fromUtf8 (filename), 0);
-  gtkqt_rc_restyle_all ();
+  /* as in GTK 2: the rules apply to widgets styled from now on (and on
+   * gtk_widget_reset_rc_styles); nothing is restyled, no style-set (GIMP's
+   * docks parse a rule in their style-set handler) */
+  css_generation++;
 }
 
 void gtk_rc_add_default_file (const gchar *filename)
