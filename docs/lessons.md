@@ -535,3 +535,13 @@ either copy.
 - Rows of built-in renderers, which Qt draws, are still at least the text
   plus the renderers' `ypad` (2) high, as in GTK; Qt's own row was 4 px
   shorter (Audacious's playlist).
+- A scrolled window's *natural* size, in a direction it may scroll in, is
+  only its frame, the other scroll bar and `min-content-*` (GTK 2 adds the
+  child's own `gtk_widget_set_size_request`, not its requisition); where
+  the policy is NEVER it is the child's size, for a tree view its columns.
+  Qt's 256x192 default for a scroll area made Audacious's settings dialog
+  far too big.
+- `gtk_paned_set_position` is pixels for the first child. Set while the
+  paned is hidden, it must wait for the paned's real size: dividing a size
+  hint and letting Qt scale the shares moved GIMP's dock split. It is
+  applied at the first show or resize.

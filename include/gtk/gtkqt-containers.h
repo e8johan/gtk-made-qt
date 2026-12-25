@@ -493,6 +493,9 @@ GtkWidget *gtk_scrolled_window_get_child (GtkScrolledWindow *scrolled_window);
 void       gtk_scrolled_window_set_min_content_width (GtkScrolledWindow *scrolled_window, gint width);
 void       gtk_scrolled_window_set_min_content_height (GtkScrolledWindow *scrolled_window, gint height);
 void       gtk_scrolled_window_set_propagate_natural_height (GtkScrolledWindow *scrolled_window, gboolean propagate);
+void       gtk_scrolled_window_set_propagate_natural_width (GtkScrolledWindow *scrolled_window, gboolean propagate);
+gboolean   gtk_scrolled_window_get_propagate_natural_height (GtkScrolledWindow *scrolled_window);
+gboolean   gtk_scrolled_window_get_propagate_natural_width (GtkScrolledWindow *scrolled_window);
 typedef enum { GTK_CORNER_TOP_LEFT, GTK_CORNER_BOTTOM_LEFT, GTK_CORNER_TOP_RIGHT, GTK_CORNER_BOTTOM_RIGHT } GtkCornerType;
 GType      gtk_corner_type_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_CORNER_TYPE (gtk_corner_type_get_type ())

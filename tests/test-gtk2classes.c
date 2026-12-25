@@ -332,6 +332,39 @@ int main (int argc, char **argv)
   CHECK (GTK_MENU_SHELL (m2)->children->data == ib);
   gtk_widget_destroy (m2);
 
+  /* a scrolled window that may scroll asks only for its scroll bar (and
+   * the child's own size request), not for its child's size, as in GTK 2 */
+  {
+    GtkWidget *sw = gtk_scrolled_window_new (NULL, NULL);
+    gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (sw), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+    GtkListStore *ls = gtk_list_store_new (1, G_TYPE_STRING);
+    for (int i = 0; i < 30; i++) gtk_list_store_insert_with_values (ls, NULL, -1, 0, "row", -1);
+    gtk_container_add (GTK_CONTAINER (sw), gtk_tree_view_new_with_model (GTK_TREE_MODEL (ls)));
+    GtkRequisition r;
+    gtk_widget_size_request (sw, &r);
+    CHECK (r.height < 60 && r.width < 60);
+    gtk_widget_set_size_request (GTK_BIN (sw)->child, 150, 120);
+    gtk_widget_size_request (sw, &r);
+    CHECK (r.height >= 120 && r.height < 160 && r.width >= 150);
+    gtk_widget_destroy (sw);
+    g_object_unref (ls);
+  }
+
+  /* a paned's position set while hidden is pixels, kept at its real size */
+  {
+    GtkWidget *pw = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *vp = gtk_vpaned_new ();
+    gtk_paned_add1 (GTK_PANED (vp), gtk_label_new ("top"));
+    gtk_paned_add2 (GTK_PANED (vp), gtk_label_new ("bottom"));
+    gtk_container_add (GTK_CONTAINER (pw), vp);
+    gtk_paned_set_position (GTK_PANED (vp), 100);
+    gtk_window_set_default_size (GTK_WINDOW (pw), 300, 500);
+    gtk_widget_show_all (pw);
+    for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+    CHECK (gtk_paned_get_position (GTK_PANED (vp)) == 100);
+    gtk_widget_destroy (pw);
+  }
+
   /* a dialog's Help button sits apart, at the start (secondary) */
   GtkWidget *dlg = gtk_dialog_new_with_buttons ("d", NULL, 0, "_Help", GTK_RESPONSE_HELP, "_Close", GTK_RESPONSE_CLOSE, NULL);
   GtkWidget *help = gtk_dialog_get_widget_for_response (GTK_DIALOG (dlg), GTK_RESPONSE_HELP);
