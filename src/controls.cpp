@@ -2408,7 +2408,16 @@ public:
   QSize sizeHint () const override
   {
     QSize h = QComboBox::sizeHint ();
-    if (icon_only ()) h.setWidth (icon_size_hint ().width ());
+    if (icon_only ()) { h.setWidth (icon_size_hint ().width ()); return h; }
+    /* we paint the cells (with their padding), so they say how wide */
+    if (gw && gw->priv && !gw->priv->destroyed && !isEditable ())
+      if (int cw = gtkqt_combo_cells_width (gw)) {
+        QStyleOptionComboBox opt;
+        initStyleOption (&opt);
+        opt.currentText.clear ();
+        opt.currentIcon = QIcon ();
+        h.setWidth (style ()->sizeFromContents (QStyle::CT_ComboBox, &opt, QSize (cw, fontMetrics ().height ()), this).width ());
+      }
     return h;
   }
   QSize minimumSizeHint () const override

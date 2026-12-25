@@ -368,16 +368,18 @@ static void renderer_finalize (GObject *o) { delete rd (o); G_OBJECT_CLASS (gtk_
 static GtkSizeRequestMode base_request_mode (GtkCellRenderer *) { return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH; }
 static void base_pref_width (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
 {
-  gint wd = 0;
-  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, &wd, nullptr);
+  /* both sizes: GTK 2's views always ask for both, and renderers write
+   * them unchecked (GIMP 2.10's dashes renderer) */
+  gint wd = 0, h = 0;
+  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, &wd, &h);
   if (c->width >= 0) wd = c->width;
   if (min) *min = wd;
   if (nat) *nat = wd;
 }
 static void base_pref_height (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
 {
-  gint h = 0;
-  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, nullptr, &h);
+  gint h = 0, wd = 0;
+  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, &wd, &h);
   if (c->height >= 0) h = c->height;
   if (min) *min = h;
   if (nat) *nat = h;
@@ -2706,6 +2708,32 @@ void gtkqt_combo_drop_cell_view (GtkWidget *combo)
  * a label at the start, the value right-aligned at the end) draws its
  * current row with the cells laid out as GtkCellAreaBox does; false when
  * Qt's own face (icon and text) will do */
+/* the widest row as the face's cells draw it (GTK 2: the cell view's
+ * cells, with their padding), or 0 when Qt's own text measure applies */
+int gtkqt_combo_cells_width (GtkWidget *combo)
+{
+  if (!combo || !GTK_IS_COMBO_BOX (combo)) return 0;
+  GtkWidget *cv = combo_cell_view (GTK_CELL_LAYOUT (combo));
+  if (!cv) return 0;
+  QList<Cell> *cells = layout_cells (GTK_CELL_LAYOUT (cv));
+  GtkTreeModel *model = gtk_combo_box_get_model (GTK_COMBO_BOX (combo));
+  if (cells->isEmpty () || !model) return 0;
+  int best = 0, n = 0;
+  GtkTreeIter it;
+  for (gboolean ok = gtk_tree_model_get_iter_first (model, &it); ok && n < 500; ok = gtk_tree_model_iter_next (model, &it), n++) {
+    cells_prepare_row (*cells, G_OBJECT (combo), model, &it);
+    int w = 0;
+    for (const Cell &c : *cells) {
+      if (!c.renderer->visible) continue;
+      GtkRequisition nat;
+      gtk_cell_renderer_get_preferred_size (c.renderer, combo, nullptr, &nat);
+      w += nat.width;
+    }
+    best = qMax (best, w);
+  }
+  return best;
+}
+
 bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled)
 {
   if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;

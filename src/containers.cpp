@@ -1692,12 +1692,27 @@ GtkWidget *gtk_frame_new (const gchar *label)
   return w;
 }
 
-void gtk_frame_set_label (GtkFrame *frame, const gchar *label)
+static void frame_set_title (GtkFrame *frame, const gchar *label)
 {
   if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame))) {
     g->setTitle (gtkqt_str (label));
     if (auto *f = dynamic_cast<GtkQtFrame *> (g)) f->flat_margins ();
   }
+}
+
+/* as in GTK, the text becomes a GtkLabel, the frame's label widget (which
+ * shows as the title): programs ask for it, its size and its attributes
+ * (GIMP 2.10's frames place their child below it and make it bold) */
+void gtk_frame_set_label (GtkFrame *frame, const gchar *label)
+{
+  if (!label || !*label) { gtk_frame_set_label_widget (frame, nullptr); frame_set_title (frame, label); return; }
+  if (auto *old = (GtkWidget *) g_object_get_data (G_OBJECT (frame), "gtkqt-frame-title"); old && GTK_IS_LABEL (old)) {
+    gtk_label_set_text (GTK_LABEL (old), label);
+    return;
+  }
+  GtkWidget *l = gtk_label_new (label);
+  gtk_widget_show (l);
+  gtk_frame_set_label_widget (frame, l);
 }
 
 const gchar *gtk_frame_get_label (GtkFrame *frame)
@@ -1721,7 +1736,7 @@ static void frame_title_sync (GtkWidget *label, GParamSpec *pspec, GtkFrame *fra
 {
   if (pspec && strcmp (pspec->name, "label") && strcmp (pspec->name, "attributes") && strcmp (pspec->name, "use-markup")) return;
   if (g_object_get_data (G_OBJECT (frame), "gtkqt-frame-title") != label) return;
-  gtk_frame_set_label (frame, gtk_label_get_text (GTK_LABEL (label)));
+  frame_set_title (frame, gtk_label_get_text (GTK_LABEL (label)));
   auto *g = dynamic_cast<GtkQtFrame *> (gtkqt_q<QGroupBox> (GTK_WIDGET (frame)));
   if (!g) return;
   bool bold = attrs_bold (gtk_label_get_attributes (GTK_LABEL (label)));
@@ -1745,7 +1760,7 @@ void gtk_frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
     g_object_set_data (o, "gtkqt-frame-title", nullptr);
     g_object_unref (old);
   }
-  gtk_frame_set_label (frame, nullptr);
+  frame_set_title (frame, nullptr);
   if (!label_widget) return;
   if (GTK_IS_LABEL (label_widget)) {
     g_object_set_data (o, "gtkqt-frame-title", g_object_ref_sink (label_widget));
