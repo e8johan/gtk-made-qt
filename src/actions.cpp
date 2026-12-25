@@ -1238,12 +1238,29 @@ static void activatable_update (GtkActivatable *activatable, GtkAction *action, 
     if (is ("visible")) gtk_widget_set_visible (w, gtk_action_is_visible (action));
     else if (is ("sensitive")) gtk_widget_set_sensitive (w, gtk_action_is_sensitive (action));
     else if (is ("tooltip")) gtk_widget_set_tooltip_text (w, gtk_action_get_tooltip (action));
-    else if (appearance && is ("stock-id") && gtk_action_get_stock_id (action)) {
-      gtk_button_set_use_stock (GTK_BUTTON (w), TRUE);
-      gtk_button_set_label (GTK_BUTTON (w), gtk_action_get_stock_id (action));
-    } else if (appearance && is ("label") && !gtk_action_get_stock_id (action)) {
-      gtk_button_set_use_underline (GTK_BUTTON (w), TRUE);
-      gtk_button_set_label (GTK_BUTTON (w), gtk_action_get_label (action));
+    else if (appearance) {
+      /* as GTK 2.24: the label (short label) and icons, but never a child
+       * the program put in the button itself (GIMP's editor buttons hold
+       * an image of their own) */
+      GtkButton *b = GTK_BUTTON (w);
+      GtkWidget *image = gtk_button_get_image (b);
+      GtkWidget *child = gtk_bin_get_child (GTK_BIN (w));
+      bool own_child = !(GTK_IS_IMAGE (image) || !child || GTK_IS_LABEL (child));
+      if (is ("stock-id") && gtk_action_get_stock_id (action)) {
+        if (!own_child) {
+          gtk_button_set_use_stock (b, TRUE);
+          gtk_button_set_label (b, gtk_action_get_stock_id (action));
+        }
+      } else if ((is ("label") || is ("short-label")) && !gtk_button_get_use_stock (b) && !own_child) {
+        gtk_button_set_label (b, gtk_action_get_short_label (action));
+        gtk_button_set_use_underline (b, TRUE);
+      } else if ((is ("icon-name") || is ("gicon")) && !gtk_button_get_use_stock (b) && GTK_IS_IMAGE (image)) {
+        GtkImageType t = gtk_image_get_storage_type (GTK_IMAGE (image));
+        if (is ("icon-name") && gtk_action_get_icon_name (action) && (t == GTK_IMAGE_EMPTY || t == GTK_IMAGE_ICON_NAME))
+          gtk_image_set_from_icon_name (GTK_IMAGE (image), gtk_action_get_icon_name (action), GTK_ICON_SIZE_MENU);
+        else if (is ("gicon") && gtk_action_get_gicon (action) && (t == GTK_IMAGE_EMPTY || t == GTK_IMAGE_GICON))
+          gtk_image_set_from_gicon (GTK_IMAGE (image), gtk_action_get_gicon (action), GTK_ICON_SIZE_BUTTON);
+      }
     }
     if (GTK_IS_TOGGLE_BUTTON (w) && GTK_IS_TOGGLE_ACTION (action) && is ("active")) {
       gtk_action_block_activate (action);
@@ -1261,10 +1278,12 @@ static void activatable_sync (GtkActivatable *activatable, GtkAction *action)
                                         "visible-vertical", "is-important", "always-show-image" };
   for (const char *p : common) activatable_update (activatable, action, p);
   if (gtk_activatable_get_use_action_appearance (activatable)) {
-    activatable_update (activatable, action, GTK_IS_TOOL_ITEM (w) ? "short-label" : "label");
+    bool button = GTK_IS_BUTTON (w);  /* GTK 2.24: icon first, then the label */
+    if (!button) activatable_update (activatable, action, GTK_IS_TOOL_ITEM (w) ? "short-label" : "label");
     if (gtk_action_get_stock_id (action)) activatable_update (activatable, action, "stock-id");
     else if (gtk_action_get_gicon (action)) activatable_update (activatable, action, "gicon");
     else if (gtk_action_get_icon_name (action)) activatable_update (activatable, action, "icon-name");
+    if (button) activatable_update (activatable, action, "label");
   }
 }
 

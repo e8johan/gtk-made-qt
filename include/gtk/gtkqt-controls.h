@@ -88,6 +88,7 @@ void         gtk_button_set_label (GtkButton *button, const gchar *label);
 const gchar *gtk_button_get_label (GtkButton *button);
 void         gtk_button_set_use_underline (GtkButton *button, gboolean use_underline);
 void         gtk_button_set_use_stock (GtkButton *button, gboolean use_stock);
+gboolean     gtk_button_get_use_stock (GtkButton *button);
 void         gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name);
 void         gtk_button_set_image (GtkButton *button, GtkWidget *image);
 GtkWidget   *gtk_button_get_image (GtkButton *button);

@@ -1101,6 +1101,11 @@ void gtk_button_set_use_stock (GtkButton *button, gboolean use_stock)
   button_update_text (button);
 }
 
+gboolean gtk_button_get_use_stock (GtkButton *button)
+{
+  return g_object_get_data (G_OBJECT (button), "gtkqt-use-stock") != nullptr;
+}
+
 void gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name)
 {
   if (auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (button))) {
