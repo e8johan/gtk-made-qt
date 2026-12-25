@@ -307,7 +307,7 @@ void gtk_drawing_area_set_content_height (GtkDrawingArea *self, int height)
 /* ======================================================================
  * GTK 4 event controllers
  * ====================================================================== */
-enum CtrlKind { K_CLICK, K_DRAG, K_KEY, K_MOTION, K_SCROLL, K_FOCUS, K_ZOOM, K_ROTATE, K_LONG_PRESS, K_PAD };
+enum CtrlKind { K_CLICK, K_DRAG, K_KEY, K_MOTION, K_SCROLL, K_FOCUS, K_ZOOM, K_ROTATE, K_LONG_PRESS, K_PAD, K_CUSTOM };
 struct CtrlData { GtkWidget *widget = nullptr; CtrlKind kind; guint button = 1; guint current_button = 0;
                   bool dragging = false; QPointF start, offset; int scroll_flags = 0;
                   int phase = 2;                 /* GtkPropagationPhase: BUBBLE */
@@ -316,6 +316,7 @@ struct CtrlData { GtkWidget *widget = nullptr; CtrlKind kind; guint button = 1; 
                   bool active = false;
                   QTimer *long_press = nullptr;
                   GdkEvent *last_event = nullptr;
+                  GtkQtControllerHooks hooks = {};   /* K_CUSTOM: controllers made elsewhere */
                   ~CtrlData () { delete long_press; if (last_event) gdk_event_free (last_event); } };
 
 static CtrlData *ctrl (gpointer c) { return static_cast<CtrlData *> (((GtkEventController *) c)->priv); }
@@ -454,6 +455,22 @@ GType gtk_gesture_long_press_get_type (void) { return long_press_type (); }
 GType gtk_pad_controller_get_type (void) { return pad_type (); }
 }
 
+GType gtkqt_controller_subtype (GType parent, const char *name, GClassInitFunc class_init)
+{
+  return g_type_register_static_simple (parent ? parent : GTK_TYPE_EVENT_CONTROLLER, g_intern_static_string (name),
+                                        sizeof (GtkEventControllerClass), class_init, sizeof (GtkEventController), nullptr,
+                                        (GTypeFlags) 0);
+}
+GtkEventController *gtkqt_controller_new_custom (GType t, const GtkQtControllerHooks *hooks)
+{
+  auto *c = (GtkEventController *) g_object_new (t, nullptr);
+  ctrl (c)->kind = K_CUSTOM;
+  ctrl (c)->hooks = *hooks;
+  return c;
+}
+guint gtkqt_controller_button (GtkEventController *c) { return ctrl (c)->button; }
+void gtkqt_controller_set_current_button (GtkEventController *c, guint b) { ctrl (c)->current_button = b; }
+
 static GtkEventController *ctrl_new (GType t, CtrlKind kind)
 {
   auto *c = (GtkEventController *) g_object_new (t, nullptr);
@@ -480,6 +497,10 @@ void gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *e, bool *consumed)
     auto *c = (GtkEventController *) l->data;
     CtrlData *d = ctrl (c);
     if (d->phase == 0) continue;   /* GTK_PHASE_NONE: fed by the program only */
+    if (d->kind == K_CUSTOM) {
+      if (d->hooks.event && d->hooks.event (c, widget, e)) *consumed = true;
+      continue;
+    }
     if (gtkqt_current_event) {
       if (d->last_event) gdk_event_free (d->last_event);
       d->last_event = gdk_event_copy (gtkqt_current_event);
@@ -763,6 +784,7 @@ void gtk_widget_add_controller (GtkWidget *widget, GtkEventController *controlle
   CtrlData *d = ctrl (controller);
   d->widget = widget;
   widget->priv->controllers = g_list_append (widget->priv->controllers, controller);   /* takes ownership */
+  if (d->kind == K_CUSTOM && d->hooks.attach) d->hooks.attach (controller, widget);
   if (QWidget *qw = gtkqt_qw (widget)) {
     if (d->kind == K_MOTION || d->kind == K_DRAG) qw->setMouseTracking (true);
     if ((d->kind == K_KEY || d->kind == K_FOCUS) && qw->focusPolicy () == Qt::NoFocus) qw->setFocusPolicy (Qt::StrongFocus);
@@ -773,6 +795,7 @@ void gtk_widget_remove_controller (GtkWidget *widget, GtkEventController *contro
 {
   if (!g_list_find (widget->priv->controllers, controller)) return;
   widget->priv->controllers = g_list_remove (widget->priv->controllers, controller);
+  if (ctrl (controller)->kind == K_CUSTOM && ctrl (controller)->hooks.detach) ctrl (controller)->hooks.detach (controller, widget);
   ctrl (controller)->widget = nullptr;
   g_object_unref (controller);
 }

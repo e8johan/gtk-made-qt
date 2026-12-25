@@ -223,6 +223,21 @@ void     gtkqt_property_change (GdkWindow *window, GdkAtom property, GdkAtom typ
                                 const guchar *data, gint nelements);
 extern bool gtkqt_synthetic_key;                 /* gtk_widget_event's own key event is on its way to Qt */
 guint    gtkqt_qt_mods_to_gdk (Qt::KeyboardModifiers mods, Qt::MouseButtons buttons);
+/* controllers defined outside drawing.cpp (GTK 4 drag source, drop target):
+ * their own event handler, told when added to and removed from a widget */
+struct GtkQtControllerHooks {
+  bool (*event) (GtkEventController *c, GtkWidget *w, QEvent *e);   /* true: consumed */
+  void (*attach) (GtkEventController *c, GtkWidget *w);
+  void (*detach) (GtkEventController *c, GtkWidget *w);
+};
+GType gtkqt_controller_subtype (GType parent, const char *name, GClassInitFunc class_init);
+GtkEventController *gtkqt_controller_new_custom (GType t, const GtkQtControllerHooks *hooks);
+guint gtkqt_controller_button (GtkEventController *c);
+void gtkqt_controller_set_current_button (GtkEventController *c, guint button);
+/* a GTK 4 content provider as a QMimeData asking it for each format on request */
+class QMimeData;
+QMimeData *gtkqt_provider_mime_new (GdkContentProvider *provider);
+GdkContentFormats *gtkqt_mime_formats (const QMimeData *mime);
 void     gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *event, bool *consumed);
 
 /* ---------- actions (GAction lookup from a widget, "app."/"win."/custom prefixes) ---------- */

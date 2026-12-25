@@ -487,6 +487,7 @@ typedef enum {
 } GtkEventControllerScrollFlags;
 #define GTK_TYPE_EVENT_CONTROLLER (gtk_event_controller_get_type ())
 #define GTK_EVENT_CONTROLLER(o)   ((GtkEventController *) (o))
+#define GTK_IS_EVENT_CONTROLLER(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_EVENT_CONTROLLER))
 #define GTK_GESTURE(o)            ((GtkGesture *) (o))
 #define GTK_GESTURE_SINGLE(o)     ((GtkGestureSingle *) (o))
 #define GTK_GESTURE_CLICK(o)      ((GtkGestureClick *) (o))

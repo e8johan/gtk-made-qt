@@ -587,6 +587,8 @@ protected:
   }
 };
 
+QMimeData *gtkqt_provider_mime_new (GdkContentProvider *p) { return new GtkQtProviderMime (p); }
+
 /* ======================================================================
  * GdkClipboard
  * ====================================================================== */
@@ -676,7 +678,7 @@ static GdkClipboard *clip_new (GdkDisplay *d, QClipboard::Mode mode)
 }
 
 /* what is on the clipboard, as formats */
-static GdkContentFormats *mime_formats (const QMimeData *m)
+GdkContentFormats *gtkqt_mime_formats (const QMimeData *m)
 {
   GdkContentFormats *f = formats_alloc ();
   if (!m) return f;
@@ -716,7 +718,7 @@ GdkDisplay *gdk_clipboard_get_display (GdkClipboard *c) { return c->display; }
 GdkContentFormats *gdk_clipboard_get_formats (GdkClipboard *c)
 {
   GdkContentFormats *f = c->content ? gdk_content_provider_ref_formats (c->content)
-                                    : mime_formats (QGuiApplication::clipboard ()->mimeData (clip_qmode (c)));
+                                    : gtkqt_mime_formats (QGuiApplication::clipboard ()->mimeData (clip_qmode (c)));
   /* owned by the clipboard: kept until the next call */
   g_object_set_data_full (G_OBJECT (c), "gtkqt-formats", f, (GDestroyNotify) gdk_content_formats_unref);
   return f;

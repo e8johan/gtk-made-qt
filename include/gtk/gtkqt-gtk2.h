@@ -1213,6 +1213,73 @@ void                gdk_clipboard_read_text_async (GdkClipboard *clipboard, GCan
                                                    GAsyncReadyCallback callback, gpointer user_data);
 char               *gdk_clipboard_read_text_finish (GdkClipboard *clipboard, GAsyncResult *result, GError **error);
 
+/* GTK 4 drag and drop: GtkDragSource, GtkDropTarget, GdkDrag, GdkDrop */
+typedef struct _GdkDrag GdkDrag;
+typedef struct _GdkDrop GdkDrop;
+typedef struct _GdkPaintable GdkPaintable;
+typedef GtkEventController GtkDragSource;
+typedef GtkEventController GtkDropTarget;
+typedef enum { GDK_DRAG_CANCEL_NO_TARGET, GDK_DRAG_CANCEL_USER_CANCELLED, GDK_DRAG_CANCEL_ERROR } GdkDragCancelReason;
+#define GDK_TYPE_DRAG_ACTION     (gdk_drag_action_get_type ())
+#define GDK_TYPE_DRAG            (gdk_drag_get_type ())
+#define GDK_DRAG(o)              (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_DRAG, GdkDrag))
+#define GDK_IS_DRAG(o)           (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_DRAG))
+#define GDK_TYPE_DROP            (gdk_drop_get_type ())
+#define GDK_DROP(o)              (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_DROP, GdkDrop))
+#define GDK_IS_DROP(o)           (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_DROP))
+#define GTK_TYPE_DRAG_SOURCE     (gtk_drag_source_get_type ())
+#define GTK_DRAG_SOURCE(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_DRAG_SOURCE, GtkDragSource))
+#define GTK_IS_DRAG_SOURCE(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_DRAG_SOURCE))
+#define GTK_TYPE_DROP_TARGET     (gtk_drop_target_get_type ())
+#define GTK_DROP_TARGET(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_DROP_TARGET, GtkDropTarget))
+#define GTK_IS_DROP_TARGET(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_DROP_TARGET))
+GType               gdk_drag_action_get_type (void) G_GNUC_CONST;
+GType               gdk_drag_get_type (void) G_GNUC_CONST;
+GType               gdk_drop_get_type (void) G_GNUC_CONST;
+GType               gtk_drag_source_get_type (void) G_GNUC_CONST;
+GType               gtk_drop_target_get_type (void) G_GNUC_CONST;
+GtkDragSource      *gtk_drag_source_new (void);
+void                gtk_drag_source_set_content (GtkDragSource *source, GdkContentProvider *content);
+GdkContentProvider *gtk_drag_source_get_content (GtkDragSource *source);
+void                gtk_drag_source_set_actions (GtkDragSource *source, GdkDragAction actions);
+GdkDragAction       gtk_drag_source_get_actions (GtkDragSource *source);
+void                gtk_drag_source_set_icon (GtkDragSource *source, GdkPaintable *paintable, int hot_x, int hot_y);
+void                gtk_drag_source_drag_cancel (GtkDragSource *source);
+GdkDrag            *gtk_drag_source_get_drag (GtkDragSource *source);
+GtkDropTarget      *gtk_drop_target_new (GType type, GdkDragAction actions);
+void                gtk_drop_target_set_gtypes (GtkDropTarget *self, GType *types, gsize n_types);
+const GType        *gtk_drop_target_get_gtypes (GtkDropTarget *self, gsize *n_types);
+GdkContentFormats  *gtk_drop_target_get_formats (GtkDropTarget *self);
+void                gtk_drop_target_set_actions (GtkDropTarget *self, GdkDragAction actions);
+GdkDragAction       gtk_drop_target_get_actions (GtkDropTarget *self);
+void                gtk_drop_target_set_preload (GtkDropTarget *self, gboolean preload);
+gboolean            gtk_drop_target_get_preload (GtkDropTarget *self);
+GdkDrop            *gtk_drop_target_get_current_drop (GtkDropTarget *self);
+GdkDrop            *gtk_drop_target_get_drop (GtkDropTarget *self);
+const GValue       *gtk_drop_target_get_value (GtkDropTarget *self);
+void                gtk_drop_target_reject (GtkDropTarget *self);
+GdkContentProvider *gdk_drag_get_content (GdkDrag *drag);
+GdkDragAction       gdk_drag_get_actions (GdkDrag *drag);
+GdkDragAction       gdk_drag_get_selected_action (GdkDrag *drag);
+GdkContentFormats  *gdk_drag_get_formats (GdkDrag *drag);
+GdkDisplay         *gdk_drag_get_display (GdkDrag *drag);
+GdkDevice          *gdk_drag_get_device (GdkDrag *drag);
+void                gdk_drag_drop_done (GdkDrag *drag, gboolean success);
+void                gdk_drag_set_hotspot (GdkDrag *drag, int hot_x, int hot_y);
+GdkContentFormats  *gdk_drop_get_formats (GdkDrop *self);
+GdkDragAction       gdk_drop_get_actions (GdkDrop *self);
+GdkDrag            *gdk_drop_get_drag (GdkDrop *self);
+GdkDisplay         *gdk_drop_get_display (GdkDrop *self);
+GdkDevice          *gdk_drop_get_device (GdkDrop *self);
+void                gdk_drop_status (GdkDrop *self, GdkDragAction actions, GdkDragAction preferred);
+void                gdk_drop_finish (GdkDrop *self, GdkDragAction action);
+void                gdk_drop_read_value_async (GdkDrop *self, GType type, int io_priority, GCancellable *cancellable,
+                                               GAsyncReadyCallback callback, gpointer user_data);
+const GValue       *gdk_drop_read_value_finish (GdkDrop *self, GAsyncResult *result, GError **error);
+void                gdk_drop_read_async (GdkDrop *self, const char **mime_types, int io_priority, GCancellable *cancellable,
+                                         GAsyncReadyCallback callback, gpointer user_data);
+GInputStream       *gdk_drop_read_finish (GdkDrop *self, GAsyncResult *result, const char **out_mime_type, GError **error);
+
 G_END_DECLS
 
 #endif

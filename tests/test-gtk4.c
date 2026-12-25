@@ -1,4 +1,4 @@
-/* GTK 4 API: the clipboard (GdkClipboard, GdkContentProvider) */
+/* GTK 4 API: the clipboard (GdkClipboard, GdkContentProvider), drag and drop */
 #include <gtk/gtk.h>
 #include <stdio.h>
 #include <string.h>
@@ -82,8 +82,41 @@ static void my_provider_class_init (MyProviderClass *k)
   pk->write_mime_type_finish = my_write_finish;
 }
 
+/* ---- drag and drop ---- */
+static GString *dnd_log;
+static GtkWidget *dnd_target_label;
+static GdkContentProvider *on_prepare (GtkDragSource *s, double x, double y, gpointer d)
+{
+  g_string_append (dnd_log, "prepare ");
+  return gdk_content_provider_new_typed (G_TYPE_STRING, "dragged text");
+}
+static void on_drag_begin (GtkDragSource *s, GdkDrag *drag, gpointer d)
+{
+  g_string_append_printf (dnd_log, "begin(%s) ", gdk_drag_get_content (drag) ? "content" : "none");
+}
+static void on_drag_end (GtkDragSource *s, GdkDrag *drag, gboolean del, gpointer d)
+{
+  g_string_append_printf (dnd_log, "end(%s,%d) ", gdk_drag_get_selected_action (drag) == GDK_ACTION_COPY ? "copy" : "other", del);
+  g_main_loop_quit (loop);
+}
+static GdkDragAction on_enter (GtkDropTarget *t, double x, double y, gpointer d)
+{
+  GdkDrop *drop = gtk_drop_target_get_current_drop (t);
+  g_string_append_printf (dnd_log, "enter(%s) ", drop && gdk_drop_get_drag (drop) ? "local" : "foreign");
+  return GDK_ACTION_COPY;
+}
+static gboolean on_drop (GtkDropTarget *t, const GValue *v, double x, double y, gpointer d)
+{
+  g_string_append_printf (dnd_log, "drop(%s) ", G_VALUE_HOLDS_STRING (v) ? g_value_get_string (v) : "?");
+  gtk_label_set_text (GTK_LABEL (dnd_target_label), g_value_get_string (v));
+  return TRUE;
+}
+static gboolean dnd_timeout (gpointer d) { g_string_append (dnd_log, "timeout "); g_main_loop_quit (loop); return G_SOURCE_REMOVE; }
+
 int main (void)
 {
+  /* the drag: press on the source, move onto the target below it, release */
+  g_setenv ("GTKQT_SCRIPT", "wait 1500; drag Drag me 20 10 20 70", TRUE);
   gtk_init ();
   loop = g_main_loop_new (NULL, FALSE);
 
@@ -189,6 +222,43 @@ int main (void)
   gdk_clipboard_read_text_async (clip, NULL, text_ready, NULL);
   g_main_loop_run (loop);
   CHECK (got_text == NULL);
+
+  /* ---- drag and drop between two labels ---- */
+  {
+    dnd_log = g_string_new (NULL);
+    GtkWidget *w = gtk_window_new ();
+    GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *src = gtk_label_new ("Drag me");
+    dnd_target_label = gtk_label_new ("Drop here");
+    gtk_widget_set_size_request (src, 200, 40);
+    gtk_widget_set_size_request (dnd_target_label, 200, 40);
+    gtk_box_append (GTK_BOX (box), src);
+    gtk_box_append (GTK_BOX (box), dnd_target_label);
+    gtk_window_set_child (GTK_WINDOW (w), box);
+    GtkDragSource *ds = gtk_drag_source_new ();
+    CHECK (GTK_IS_DRAG_SOURCE (ds) && GTK_IS_EVENT_CONTROLLER (ds));
+    gtk_drag_source_set_actions (ds, GDK_ACTION_COPY | GDK_ACTION_MOVE);
+    g_signal_connect (ds, "prepare", G_CALLBACK (on_prepare), NULL);
+    g_signal_connect (ds, "drag-begin", G_CALLBACK (on_drag_begin), NULL);
+    g_signal_connect (ds, "drag-end", G_CALLBACK (on_drag_end), NULL);
+    gtk_widget_add_controller (src, GTK_EVENT_CONTROLLER (ds));
+    GtkDropTarget *dt = gtk_drop_target_new (G_TYPE_STRING, GDK_ACTION_COPY);
+    CHECK (gtk_drop_target_get_actions (dt) == GDK_ACTION_COPY);
+    gsize n = 0;
+    CHECK (gtk_drop_target_get_gtypes (dt, &n)[0] == G_TYPE_STRING && n == 1);
+    g_signal_connect (dt, "enter", G_CALLBACK (on_enter), NULL);
+    g_signal_connect (dt, "drop", G_CALLBACK (on_drop), NULL);
+    gtk_widget_add_controller (dnd_target_label, GTK_EVENT_CONTROLLER (dt));
+    gtk_window_present (GTK_WINDOW (w));
+    guint to = g_timeout_add (8000, dnd_timeout, NULL);
+    g_main_loop_run (loop);
+    g_source_remove (to);
+    g_print ("dnd: %s\n", dnd_log->str);
+    CHECK (strstr (dnd_log->str, "prepare begin(content) enter(local) drop(dragged text) end(copy,0)"));
+    CHECK (strcmp (gtk_label_get_text (GTK_LABEL (dnd_target_label)), "dragged text") == 0);
+    gtk_window_destroy (GTK_WINDOW (w));
+    g_string_free (dnd_log, TRUE);
+  }
 
   if (G_IS_VALUE (&got_value)) g_value_unset (&got_value);
   g_free (got_mime_bytes);

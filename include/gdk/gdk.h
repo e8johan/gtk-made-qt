@@ -1068,10 +1068,18 @@ PangoContext *gdk_pango_context_get (void);
 void gdk_cairo_set_source_pixmap (cairo_t *cr, GdkPixmap *pixmap, double x, double y);
 
 /* Drag and drop (the receiving side) */
+#if GTKQT_API_VERSION >= 4
+/* GTK 4 renumbered the actions (and dropped DEFAULT and PRIVATE) */
+typedef enum {
+  GDK_ACTION_NONE = 0, GDK_ACTION_COPY = 1 << 0, GDK_ACTION_MOVE = 1 << 1, GDK_ACTION_LINK = 1 << 2, GDK_ACTION_ASK = 1 << 3
+} GdkDragAction;
+#define GDK_ACTION_ALL (GDK_ACTION_COPY | GDK_ACTION_MOVE | GDK_ACTION_LINK)
+#else
 typedef enum {
   GDK_ACTION_DEFAULT = 1 << 0, GDK_ACTION_COPY = 1 << 1, GDK_ACTION_MOVE = 1 << 2,
   GDK_ACTION_LINK = 1 << 3, GDK_ACTION_PRIVATE = 1 << 4, GDK_ACTION_ASK = 1 << 5
 } GdkDragAction;
+#endif
 typedef enum { GDK_DRAG_PROTO_MOTIF, GDK_DRAG_PROTO_XDND, GDK_DRAG_PROTO_ROOTWIN, GDK_DRAG_PROTO_NONE,
                GDK_DRAG_PROTO_WIN32_DROPFILES, GDK_DRAG_PROTO_OLE2, GDK_DRAG_PROTO_LOCAL } GdkDragProtocol;
 struct _GdkDragContext {
