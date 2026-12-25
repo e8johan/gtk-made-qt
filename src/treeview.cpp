@@ -1898,6 +1898,35 @@ class GtkQtTreeView : public QTreeView {
 public:
   GtkWidget *gw;
   explicit GtkQtTreeView (GtkWidget *w) : gw (w) { setStyle (focus_visible_style ()); }
+  /* GTK 2's rows are in the theme's even-row-color (the area below them
+   * too), and with the rules hint every other one in odd-row-color: GIMP
+   * 2.10's Dark theme makes both #1f1f1f */
+  QColor row_color (const char *name) const
+  {
+    if (gtkqt_api > 2 || !gw || gw->priv->destroyed) return QColor ();
+    GdkColor *c = nullptr;
+    gtk_widget_style_get (gw, name, &c, nullptr);
+    if (!c) return QColor ();
+    QColor q (c->red >> 8, c->green >> 8, c->blue >> 8);
+    gdk_color_free (c);
+    return q;
+  }
+  void paintEvent (QPaintEvent *e) override
+  {
+    if (QColor even = row_color ("even-row-color"); even.isValid ()) {
+      QPainter p (viewport ());
+      p.fillRect (e->rect (), even);
+    }
+    QTreeView::paintEvent (e);
+  }
+  void drawRow (QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+  {
+    QColor odd = alternatingRowColors () ? row_color ("odd-row-color") : QColor ();
+    if (!odd.isValid ()) { QTreeView::drawRow (p, option, index); return; }
+    QStyleOptionViewItem o = option;
+    for (QPalette::ColorGroup g : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) o.palette.setColor (g, QPalette::AlternateBase, odd);
+    QTreeView::drawRow (p, o, index);
+  }
   /* gtk_tree_view_focus_to_cursor: focus with no cursor puts it on the
    * first row (Qt does that much) and, unless the selection is multiple
    * or none, selects it (GIMP's preferences show their first page so) */

@@ -4146,6 +4146,8 @@ static GParamSpecPool *style_pool ()
     add (TV, g_param_spec_boolean ("allow-rules", nullptr, nullptr, TRUE, R));
     add (TV, g_param_spec_int ("grid-line-width", nullptr, nullptr, 0, G_MAXINT, 1, R));
     add (TV, g_param_spec_int ("tree-line-width", nullptr, nullptr, 0, G_MAXINT, 1, R));
+    add (TV, g_param_spec_boxed ("even-row-color", nullptr, nullptr, gdk_color_get_type (), R));
+    add (TV, g_param_spec_boxed ("odd-row-color", nullptr, nullptr, gdk_color_get_type (), R));
     GType B = gtk_button_get_type ();
     add (B, g_param_spec_int ("child-displacement-x", nullptr, nullptr, G_MININT, G_MAXINT, 0, R));
     add (B, g_param_spec_int ("child-displacement-y", nullptr, nullptr, G_MININT, G_MAXINT, 0, R));
