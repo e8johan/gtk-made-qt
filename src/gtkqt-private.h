@@ -336,6 +336,7 @@ bool gtkqt_css_subnode_box (GtkWidget *widget, const QList<QByteArray> &subnodes
 int gtkqt_css_generation (void);
 extern int gtkqt_icon_style;   /* CSS -gtk-icon-style on *: 0 requested, 1 regular, 2 symbolic */
 bool gtkqt_combo_ellipsizes (GtkWidget *combo);   /* its text cell ellipsizes */
+bool gtkqt_combo_icon_only (GtkWidget *combo);    /* its face shows only icons */
 class QPainter;
 /* a tree view given its window's first focus puts its cursor on the first row (treeview.cpp) */
 void gtkqt_tree_view_focus_to_cursor (QWidget *w);

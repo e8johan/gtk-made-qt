@@ -2605,14 +2605,33 @@ struct SeparatorFunc {
  * active row; it is not a change of the selection */
 static void icon_cells_changed (GtkIconView *v);
 static void cell_view_changed (GtkWidget *w);
+static GtkWidget *combo_cell_view (GtkCellLayout *l);
 /* a combo box whose text cell ellipsizes can be as narrow as "…" (GIMP's
  * "Blend Color Space" in the paint options) */
 bool gtkqt_combo_ellipsizes (GtkWidget *combo)
 {
   if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
-  for (const Cell &c : *layout_cells (GTK_CELL_LAYOUT (combo)))
+  /* GTK 2: the face shows the cells of its cell view (GIMP 2.10's mode menu) */
+  GtkWidget *cv = combo_cell_view (GTK_CELL_LAYOUT (combo));
+  for (const Cell &c : *layout_cells (GTK_CELL_LAYOUT (cv ? cv : combo)))
     if (rd (G_OBJECT (c.renderer))->kind == R_TEXT && rd (G_OBJECT (c.renderer))->ellipsize != PANGO_ELLIPSIZE_NONE) return true;
   return false;
+}
+
+/* a combo box whose face shows only pixbuf cells (GIMP 2.10's icon-only
+ * enum combos) is as wide as its icons, not as its rows' labels */
+bool gtkqt_combo_icon_only (GtkWidget *combo)
+{
+  if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
+  GtkWidget *cv = combo_cell_view (GTK_CELL_LAYOUT (combo));
+  QList<Cell> *cells = layout_cells (GTK_CELL_LAYOUT (cv ? cv : combo));
+  bool any = false;
+  for (const Cell &c : *cells) {
+    int k = rd (G_OBJECT (c.renderer))->kind;
+    if (k != R_PIXBUF) return false;
+    any = true;
+  }
+  return any;
 }
 
 /* draws prepared cells into r (laid out as GtkCellAreaBox does) */

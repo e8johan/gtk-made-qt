@@ -2388,9 +2388,25 @@ public:
   explicit GtkQtComboBox (GtkWidget *w) : gw (w) { g_object_add_weak_pointer (G_OBJECT (gw), (gpointer *) &gw); }
   ~GtkQtComboBox () override { if (gw) g_object_remove_weak_pointer (G_OBJECT (gw), (gpointer *) &gw); }
   bool ellipsizes () const { return gw && gw->priv && !gw->priv->destroyed && !isEditable () && gtkqt_combo_ellipsizes (gw); }
+  bool icon_only () const { return gw && gw->priv && !gw->priv->destroyed && !isEditable () && gtkqt_combo_icon_only (gw); }
+  QSize icon_size_hint () const
+  {
+    QStyleOptionComboBox opt;
+    initStyleOption (&opt);
+    opt.currentText.clear ();
+    QSize content (iconSize ().width () + 4, qMax (iconSize ().height (), fontMetrics ().height ()));
+    return style ()->sizeFromContents (QStyle::CT_ComboBox, &opt, content, this);
+  }
+  QSize sizeHint () const override
+  {
+    QSize h = QComboBox::sizeHint ();
+    if (icon_only ()) h.setWidth (icon_size_hint ().width ());
+    return h;
+  }
   QSize minimumSizeHint () const override
   {
     QSize h = QComboBox::minimumSizeHint ();
+    if (icon_only ()) { h.setWidth (icon_size_hint ().width ()); return h; }
     if (!ellipsizes ()) return h;
     QStyleOptionComboBox opt;
     initStyleOption (&opt);
