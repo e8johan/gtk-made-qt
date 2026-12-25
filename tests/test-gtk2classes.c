@@ -72,6 +72,26 @@ int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
 
+  /* a notebook without tabs is as wide as its pages, not as its tab
+   * labels (GIMP 2.10's Preferences: 30 pages under one hidden bar) */
+  {
+    GtkWidget *nb = gtk_notebook_new ();
+    gtk_notebook_set_show_tabs (GTK_NOTEBOOK (nb), FALSE);
+    for (int i = 0; i < 30; i++) {
+      GtkWidget *page = gtk_label_new ("page");
+      gtk_widget_set_size_request (page, 100, 50);
+      gtk_notebook_append_page (GTK_NOTEBOOK (nb), page, gtk_label_new ("A long page title"));
+    }
+    gtk_widget_show_all (nb);
+    GtkRequisition r;
+    gtk_widget_size_request (nb, &r);
+    CHECK (r.width >= 100 && r.width < 200);
+    gtk_notebook_set_show_tabs (GTK_NOTEBOOK (nb), TRUE);
+    gtk_widget_size_request (nb, &r);
+    CHECK (r.width > 200);
+    gtk_widget_destroy (nb);
+  }
+
   /* rows added to an empty combo do not make one active (GIMP 2.10's
    * container combos read the active row's values in "changed", before the
    * new row has them) */

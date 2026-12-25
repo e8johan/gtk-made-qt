@@ -1052,6 +1052,12 @@ public:
   static void on_inserted (GtkTreeModel *m, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
   {
     auto *a = static_cast<GtkQtItemModel *> (data);
+    /* the model may have changed again before this handler ran (GIMP's
+     * int store drops its "(Empty)" row in its own row-inserted handler,
+     * which runs first): where iters persist, the row's path now */
+    GtkTreePath *now = a->persist ? gtk_tree_model_get_path (m, iter) : nullptr;
+    if (now) path = now;
+    struct FreePath { GtkTreePath *p; ~FreePath () { if (p) gtk_tree_path_free (p); } } free_now { now };
     MNode *parent = parent_node (a, path);
     if (!parent) return;
     GtkTreeIter pit;

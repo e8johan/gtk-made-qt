@@ -172,10 +172,69 @@ static char *view_text (GtkWidget *view, int row)
   return s;
 }
 
+/* a list store that drops its placeholder row in its own row_inserted, as
+ * GIMP's GimpIntStore does with "(Empty)": views hear of the deletion
+ * before the insertion that caused it */
+typedef struct { GtkListStore parent; GtkTreeIter *empty; } PhStore;
+typedef struct { GtkListStoreClass parent_class; } PhStoreClass;
+static GtkTreeModelIface *ph_parent_iface;
+static void ph_iface_init (GtkTreeModelIface *iface);
+G_DEFINE_TYPE_WITH_CODE (PhStore, ph_store, GTK_TYPE_LIST_STORE,
+                         G_IMPLEMENT_INTERFACE (GTK_TYPE_TREE_MODEL, ph_iface_init))
+static void ph_row_inserted (GtkTreeModel *m, GtkTreePath *path, GtkTreeIter *iter)
+{
+  PhStore *st = (PhStore *) m;
+  if (ph_parent_iface->row_inserted) ph_parent_iface->row_inserted (m, path, iter);
+  if (st->empty && memcmp (iter, st->empty, sizeof (GtkTreeIter))) {
+    gtk_list_store_remove (GTK_LIST_STORE (st), st->empty);
+    gtk_tree_iter_free (st->empty);
+    st->empty = NULL;
+  }
+}
+static void ph_iface_init (GtkTreeModelIface *iface)
+{
+  ph_parent_iface = g_type_interface_peek_parent (iface);
+  iface->row_inserted = ph_row_inserted;
+}
+static void ph_store_class_init (PhStoreClass *k) { (void) k; }
+static void ph_store_init (PhStore *st)
+{
+  GType types[] = { G_TYPE_STRING };
+  gtk_list_store_set_column_types (GTK_LIST_STORE (st), 1, types);
+  GtkTreeIter it;
+  gtk_list_store_append (GTK_LIST_STORE (st), &it);
+  gtk_list_store_set (GTK_LIST_STORE (st), &it, 0, "(Empty)", -1);
+  st->empty = gtk_tree_iter_copy (&it);
+}
+
+static void test_placeholder_store (void)
+{
+  GtkListStore *st = g_object_new (ph_store_get_type (), NULL);
+  GtkWidget *combo = gtk_combo_box_new_with_model (GTK_TREE_MODEL (st));
+  const char *names[] = { "Kibibyte", "Mebibyte", "Gibibyte" };
+  for (int i = 0; i < 3; i++) {
+    GtkTreeIter it;
+    gtk_list_store_append (st, &it);
+    gtk_list_store_set (st, &it, 0, names[i], -1);
+  }
+  CHECK (gtk_tree_model_iter_n_children (GTK_TREE_MODEL (st), NULL) == 3);
+  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 2);
+  CHECK (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 2);
+  GtkTreeIter act;
+  gchar *t = NULL;
+  CHECK (gtk_combo_box_get_active_iter (GTK_COMBO_BOX (combo), &act));
+  gtk_tree_model_get (GTK_TREE_MODEL (st), &act, 0, &t, -1);
+  CHECK (t && !strcmp (t, "Gibibyte"));
+  g_free (t);
+  gtk_widget_destroy (combo);
+  g_object_unref (st);
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
   GtkTreeIter it, it2;
+  test_placeholder_store ();
 
   /* ---------- interfaces ---------- */
   GtkListStore *ls = gtk_list_store_new (2, G_TYPE_INT, G_TYPE_STRING);

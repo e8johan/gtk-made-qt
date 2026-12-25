@@ -394,7 +394,14 @@ static void window_place (GtkWidget *w, bool again)
     if (QScreen *s = QGuiApplication::primaryScreen ())
       qw->move (s->availableGeometry ().center () - QPoint (sz.width () / 2, sz.height () / 2));
   } else if (d->position == GTK_WIN_POS_MOUSE) {
-    qw->move (QCursor::pos () - QPoint (sz.width () / 2, sz.height () / 2));
+    /* under the pointer, but on its screen, as GTK clamps it (GIMP's dialogs) */
+    QPoint p = QCursor::pos () - QPoint (sz.width () / 2, sz.height () / 2);
+    if (QScreen *s = QGuiApplication::screenAt (QCursor::pos ()) ? QGuiApplication::screenAt (QCursor::pos ()) : QGuiApplication::primaryScreen ()) {
+      QRect a = s->availableGeometry ();
+      p.setX (qMax (a.left (), qMin (p.x (), a.right () + 1 - sz.width ())));
+      p.setY (qMax (a.top (), qMin (p.y (), a.bottom () + 1 - sz.height ())));
+    }
+    qw->move (p);
   }
   d->placed_pos = qw->pos ();
 }
@@ -2216,6 +2223,24 @@ class GtkQtNotebook : public QTabWidget {
 public:
   GtkWidget *nb;
   explicit GtkQtNotebook (GtkWidget *w) : nb (w) { setTabBar (new GtkQtTabBar (w)); setAcceptDrops (true); }
+  /* without tabs (gtk_notebook_set_show_tabs) the notebook is as large as
+   * its pages; Qt counts the hidden bar too (GIMP 2.10's Preferences,
+   * whose bar holds every page's title, was 2500 px wide) */
+  QSize pages_size (bool min) const
+  {
+    QSize s;
+    for (int i = 0; i < count (); i++)
+      if (QWidget *p = widget (i)) {
+        if (p->sizePolicy ().verticalPolicy () == QSizePolicy::Ignored) continue;
+        s = s.expandedTo (min ? p->minimumSizeHint ().expandedTo (p->minimumSize ()) : p->sizeHint ().expandedTo (p->minimumSize ()));
+      }
+    QStyleOptionTabWidgetFrame opt;
+    initStyleOption (&opt);
+    opt.tabBarSize = QSize ();
+    return style ()->sizeFromContents (QStyle::CT_TabWidget, &opt, s, this);
+  }
+  QSize sizeHint () const override { return tabBar ()->isHidden () ? pages_size (false) : QTabWidget::sizeHint (); }
+  QSize minimumSizeHint () const override { return tabBar ()->isHidden () ? pages_size (true) : QTabWidget::minimumSizeHint (); }
   /* a tab is taken anywhere on the notebook, as in GTK */
   QPoint bar_pos (const QPointF &p) const { return tabBar ()->mapFrom (this, p.toPoint ()); }
   void dragEnterEvent (QDragEnterEvent *e) override
@@ -2614,7 +2639,7 @@ void gtk_notebook_set_tab_pos (GtkNotebook *notebook, GtkPositionType pos)
 void gtk_notebook_set_show_tabs (GtkNotebook *notebook, gboolean show_tabs)
 {
   notebook->show_tabs = show_tabs;
-  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) t->tabBar ()->setVisible (show_tabs);
+  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) { t->tabBar ()->setVisible (show_tabs); t->updateGeometry (); }
 }
 
 void gtk_notebook_set_show_border (GtkNotebook *notebook, gboolean show_border)
