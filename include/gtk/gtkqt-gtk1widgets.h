@@ -239,6 +239,78 @@ GtkWidget *gtk_list_item_new_with_label (const gchar *label);
 void       gtk_list_item_select (GtkListItem *list_item);
 void       gtk_list_item_deselect (GtkListItem *list_item);
 
+/* ---------- GtkTree / GtkTreeItem (GTK 1.2): a tree of items with any
+ * content; an item's subtree is a GtkTree shown below it ---------- */
+typedef enum { GTK_TREE_VIEW_LINE, GTK_TREE_VIEW_ITEM } GtkTreeViewMode;
+typedef struct _GtkTree GtkTree;
+struct _GtkTree {
+  GtkContainer container;
+  GList *children;
+  GtkTree *root_tree;      /* owner of the selection list */
+  GtkWidget *tree_owner;   /* the item whose subtree this is */
+  GList *selection;
+  guint level;
+  guint indent_value;
+  guint current_indent;
+  guint selection_mode : 2;
+  guint view_mode : 1;
+  guint view_line : 1;
+};
+typedef struct {
+  GtkContainerClass parent_class;
+  void (*selection_changed) (GtkTree *tree);
+  void (*select_child) (GtkTree *tree, GtkWidget *child);
+  void (*unselect_child) (GtkTree *tree, GtkWidget *child);
+} GtkTreeClass;
+typedef struct _GtkTreeItem {
+  GtkItem item;
+  GtkWidget *subtree;
+  GtkWidget *pixmaps_box;
+  GtkWidget *plus_pix_widget, *minus_pix_widget;
+  GList *pixmaps;
+  guint expanded : 1;
+} GtkTreeItem;
+typedef struct {
+  GtkItemClass parent_class;
+  void (*expand) (GtkTreeItem *tree_item);
+  void (*collapse) (GtkTreeItem *tree_item);
+} GtkTreeItemClass;
+#define GTK_TYPE_TREE            (gtk_tree_get_type ())
+#define GTK_TREE(o)              (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE, GtkTree))
+#define GTK_IS_TREE(o)           (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE))
+#define GTK_IS_ROOT_TREE(o)      ((GtkObject *) GTK_TREE (o)->root_tree == (GtkObject *) (o))
+#define GTK_TREE_ROOT_TREE(o)    (GTK_TREE (o)->root_tree ? GTK_TREE (o)->root_tree : GTK_TREE (o))
+#define GTK_TREE_SELECTION_OLD(o) (GTK_TREE_ROOT_TREE (o)->selection)
+#define GTK_TYPE_TREE_ITEM       (gtk_tree_item_get_type ())
+#define GTK_TREE_ITEM(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_ITEM, GtkTreeItem))
+#define GTK_IS_TREE_ITEM(o)      (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_ITEM))
+#define GTK_TREE_ITEM_SUBTREE(o) (GTK_TREE_ITEM (o)->subtree)
+GType      gtk_tree_get_type (void) G_GNUC_CONST;
+GType      gtk_tree_item_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_tree_new (void);
+void       gtk_tree_append (GtkTree *tree, GtkWidget *tree_item);
+void       gtk_tree_prepend (GtkTree *tree, GtkWidget *tree_item);
+void       gtk_tree_insert (GtkTree *tree, GtkWidget *tree_item, gint position);
+void       gtk_tree_remove_items (GtkTree *tree, GList *items);
+void       gtk_tree_remove_item (GtkTree *tree, GtkWidget *child);
+void       gtk_tree_clear_items (GtkTree *tree, gint start, gint end);
+void       gtk_tree_select_item (GtkTree *tree, gint item);
+void       gtk_tree_unselect_item (GtkTree *tree, gint item);
+void       gtk_tree_select_child (GtkTree *tree, GtkWidget *tree_item);
+void       gtk_tree_unselect_child (GtkTree *tree, GtkWidget *tree_item);
+gint       gtk_tree_child_position (GtkTree *tree, GtkWidget *child);
+void       gtk_tree_set_selection_mode (GtkTree *tree, GtkSelectionMode mode);
+void       gtk_tree_set_view_mode (GtkTree *tree, GtkTreeViewMode mode);
+void       gtk_tree_set_view_lines (GtkTree *tree, gboolean flag);
+GtkWidget *gtk_tree_item_new (void);
+GtkWidget *gtk_tree_item_new_with_label (const gchar *label);
+void       gtk_tree_item_set_subtree (GtkTreeItem *tree_item, GtkWidget *subtree);
+void       gtk_tree_item_remove_subtree (GtkTreeItem *tree_item);
+void       gtk_tree_item_select (GtkTreeItem *tree_item);
+void       gtk_tree_item_deselect (GtkTreeItem *tree_item);
+void       gtk_tree_item_expand (GtkTreeItem *tree_item);
+void       gtk_tree_item_collapse (GtkTreeItem *tree_item);
+
 /* ---------- GtkText (GTK 1 multi-line text) ---------- */
 typedef struct _GtkText { GtkWidget parent_instance; GtkAdjustment *hadj, *vadj; guint text_len; guint point; gboolean editable; } GtkText;
 typedef struct { GtkWidgetClass parent_class; } GtkTextClass;

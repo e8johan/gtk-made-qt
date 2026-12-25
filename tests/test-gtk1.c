@@ -314,6 +314,42 @@ int main (int argc, char **argv)
   g_remove (fa); g_remove (fb); g_rmdir (sub); g_rmdir (tmpdir);
   g_free (fa); g_free (fb); g_free (sub); g_free (dirslash); g_free (tmpdir);
 
+  /* GtkTree: subtrees below their items, the root keeps the selection */
+  {
+    GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *tree = gtk_tree_new ();
+    gtk_container_add (GTK_CONTAINER (win), tree);
+    GtkWidget *a = gtk_tree_item_new_with_label ("a"), *b = gtk_tree_item_new_with_label ("b");
+    gtk_tree_append (GTK_TREE (tree), a);
+    gtk_tree_append (GTK_TREE (tree), b);
+    GtkWidget *sub = gtk_tree_new ();
+    GtkWidget *a1 = gtk_tree_item_new_with_label ("a1");
+    gtk_tree_append (GTK_TREE (sub), a1);
+    gtk_tree_item_set_subtree (GTK_TREE_ITEM (a), sub);
+    CHECK (GTK_TREE_ITEM_SUBTREE (a) == sub);
+    CHECK (GTK_TREE (sub)->tree_owner == a && GTK_TREE_ROOT_TREE (sub) == GTK_TREE (tree) && GTK_TREE (sub)->level == 1);
+    CHECK (gtk_tree_child_position (GTK_TREE (tree), b) == 1);
+    gtk_widget_show_all (win);
+    CHECK (!GTK_WIDGET_VISIBLE (sub));            /* collapsed: show_all leaves it */
+    gtk_tree_item_expand (GTK_TREE_ITEM (a));
+    CHECK (GTK_WIDGET_VISIBLE (sub) && GTK_TREE_ITEM (a)->expanded);
+    gtk_tree_item_collapse (GTK_TREE_ITEM (a));
+    CHECK (!GTK_WIDGET_VISIBLE (sub));
+    gtk_tree_select_child (GTK_TREE (sub), a1);
+    CHECK (g_list_length (GTK_TREE_SELECTION_OLD (tree)) == 1 && GTK_TREE_SELECTION_OLD (tree)->data == a1);
+    gtk_tree_select_item (GTK_TREE (tree), 1);    /* single: replaces */
+    CHECK (g_list_length (GTK_TREE_SELECTION_OLD (tree)) == 1 && GTK_TREE_SELECTION_OLD (tree)->data == b);
+    gtk_tree_set_selection_mode (GTK_TREE (tree), GTK_SELECTION_MULTIPLE);
+    gtk_tree_select_child (GTK_TREE (sub), a1);
+    CHECK (g_list_length (GTK_TREE_SELECTION_OLD (tree)) == 2);
+    g_object_ref (sub);
+    gtk_tree_remove_item (GTK_TREE (tree), a);    /* its subtree goes with it */
+    CHECK (g_list_length (GTK_TREE (tree)->children) == 1 && sub->parent == NULL);
+    g_object_unref (sub);
+    CHECK (g_list_length (GTK_TREE_SELECTION_OLD (tree)) == 1 && GTK_TREE_SELECTION_OLD (tree)->data == b);
+    gtk_widget_destroy (win);
+  }
+
   printf ("gtk1 tests passed\n");
   return 0;
 }
