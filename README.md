@@ -227,7 +227,7 @@ cairo, Pango, CMake. GLib, cairo and Pango are plain C libraries, not GTK.
 | Layout | GtkLayout (bin_window, adjustments, children), GtkBox/HBox/VBox, GtkButtonBox, GtkGrid, GtkTable, GtkFixed, GtkFrame, GtkAspectFrame, GtkAlignment, GtkEventBox, GtkPaned, GtkNotebook, GtkStack, GtkScrolledWindow, GtkViewport, GtkExpander, GtkHeaderBar, GtkStatusbar |
 | Controls | GtkLabel (markup subset), buttons, toggle/check/radio buttons, GtkEntry (GtkEditable signals), GtkSpinButton, combo boxes, GtkCombo, GtkImage, GtkScale, GtkScrollbar, GtkProgressBar (+ GTK 1 GtkProgress), GtkLevelBar, GtkColorButton |
 | Text | GtkTextBuffer/Iter/Mark/Tag with GTK's signal semantics, GtkTextView with border windows and coordinates, GTK 2's GtkTextLayout and GtkTextAttributes; offsets in characters, as GTK counts them |
-| Lists/trees | GtkTreeModel and GtkTreeSortable as interfaces (models programs write work too), GtkListStore, GtkTreeStore, GtkTreeModelFilter, GtkTreeModelSort, row references; GtkTreeView with columns, sorting, editing, type-ahead search, tooltips, row separators; cell renderers as GTK classes, including the program's own (render on cairo, get_size / preferred sizes); GtkListBox, GtkFlowBox; GTK 4's GtkListView, GtkGridView and GtkColumnView with list item factories and selection models (only rows in sight get widgets); GTK 1's GtkTree |
+| Lists/trees | GtkTreeModel and GtkTreeSortable as interfaces (models programs write work too), GtkListStore, GtkTreeStore, GtkTreeModelFilter, GtkTreeModelSort, row references; GtkTreeView with columns, sorting, editing, type-ahead search, tooltips, row separators; cell renderers as GTK classes, including the program's own (render on cairo, get_size / preferred sizes); GtkListBox, GtkFlowBox; GTK 4's GtkListView, GtkGridView and GtkColumnView with list item factories and selection models (only rows in sight get widgets), GtkExpression, sorters and filters with GtkSortListModel / GtkFilterListModel, the column view's header sorter, GtkTreeListModel with GtkTreeExpander; GTK 1's GtkTree |
 | Menus | GtkMenuBar, GtkMenu, all item types, GtkItemFactory, GtkUIManager/GtkAction, GMenuModel, GtkMenuButton, GtkPopover, toolbars |
 | Dialogs | GtkDialog (`gtk_dialog_run`), message/about dialogs, file chooser (with extra widgets), GtkFileSelection, GtkFontSelection(Dialog), GtkFontChooserWidget/Dialog, GtkColorSelectionDialog, GTK 4 async dialogs |
 | Printing | GtkPrintOperation: print dialog, preview, PDF export |
@@ -259,9 +259,9 @@ same size:
   about borders, padding, images, transitions and animations are ignored;
   `:focus`, `:backdrop` and other states Qt does not paint separately are
   not matched, and neither are sibling combinators.
-- GTK 4's sorters, filters and GtkExpression (GtkSortListModel,
-  GtkFilterListModel, GtkTreeListModel); GtkColumnView shows the sort
-  indicator but leaves sorting to the program's model.
+- GTK 4's list models work all at once: `incremental` is accepted but
+  sorting and filtering finish before the call returns, and section
+  sorters are ignored.
 
 ## Documentation
 

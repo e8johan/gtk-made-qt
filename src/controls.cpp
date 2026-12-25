@@ -2999,6 +2999,12 @@ const char *gtk_string_list_get_string (GtkStringList *self, guint position)
 }
 
 const char *gtk_string_object_get_string (GtkStringObject *self) { return self->string; }
+GtkStringObject *gtk_string_object_new (const char *string)
+{
+  auto *o = (GtkStringObject *) g_object_new (GTK_TYPE_STRING_OBJECT, nullptr);
+  o->string = g_strdup (string);
+  return o;
+}
 
 GtkWidget *gtk_drop_down_new (GListModel *model, gpointer)
 {

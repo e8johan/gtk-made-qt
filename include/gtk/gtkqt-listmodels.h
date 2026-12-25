@@ -190,6 +190,248 @@ void                gtk_grid_view_set_enable_rubberband (GtkGridView *self, gboo
 gboolean            gtk_grid_view_get_enable_rubberband (GtkGridView *self);
 void                gtk_grid_view_scroll_to (GtkGridView *self, guint pos, GtkListScrollFlags flags, GtkScrollInfo *scroll);
 
+/* ---------- GtkExpression ---------- */
+typedef struct _GtkExpression GtkExpression;
+typedef struct _GtkExpressionWatch GtkExpressionWatch;
+typedef void (*GtkExpressionNotify) (gpointer user_data);
+#define GTK_TYPE_EXPRESSION (gtk_expression_get_type ())
+#define GTK_IS_EXPRESSION(e) ((e) != NULL)
+GType          gtk_expression_get_type (void) G_GNUC_CONST;
+GtkExpression *gtk_expression_ref (GtkExpression *self);
+void           gtk_expression_unref (GtkExpression *self);
+GType          gtk_expression_get_value_type (GtkExpression *self);
+gboolean       gtk_expression_is_static (GtkExpression *self);
+gboolean       gtk_expression_evaluate (GtkExpression *self, gpointer this_, GValue *value);
+GtkExpressionWatch *gtk_expression_watch (GtkExpression *self, gpointer this_, GtkExpressionNotify notify, gpointer user_data,
+                                          GDestroyNotify user_destroy);
+GtkExpressionWatch *gtk_expression_bind (GtkExpression *self, gpointer target, const char *property, gpointer this_);
+GtkExpressionWatch *gtk_expression_watch_ref (GtkExpressionWatch *watch);
+void           gtk_expression_watch_unref (GtkExpressionWatch *watch);
+gboolean       gtk_expression_watch_evaluate (GtkExpressionWatch *watch, GValue *value);
+void           gtk_expression_watch_unwatch (GtkExpressionWatch *watch);
+GtkExpression *gtk_property_expression_new (GType this_type, GtkExpression *expression, const char *property_name);
+GtkExpression *gtk_property_expression_new_for_pspec (GtkExpression *expression, GParamSpec *pspec);
+GtkExpression *gtk_property_expression_get_expression (GtkExpression *expression);
+GParamSpec    *gtk_property_expression_get_pspec (GtkExpression *expression);
+GtkExpression *gtk_constant_expression_new (GType value_type, ...);
+GtkExpression *gtk_constant_expression_new_for_value (const GValue *value);
+const GValue  *gtk_constant_expression_get_value (GtkExpression *expression);
+GtkExpression *gtk_object_expression_new (GObject *object);
+GObject       *gtk_object_expression_get_object (GtkExpression *expression);
+GtkExpression *gtk_closure_expression_new (GType value_type, GClosure *closure, guint n_params, GtkExpression **params);
+GtkExpression *gtk_cclosure_expression_new (GType value_type, GClosureMarshal marshal, guint n_params, GtkExpression **params,
+                                            GCallback callback_func, gpointer user_data, GClosureNotify user_destroy);
+void           gtk_value_set_expression (GValue *value, GtkExpression *expression);
+void           gtk_value_take_expression (GValue *value, GtkExpression *expression);
+GtkExpression *gtk_value_get_expression (const GValue *value);
+GtkExpression *gtk_value_dup_expression (const GValue *value);
+GParamSpec    *gtk_param_spec_expression (const char *name, const char *nick, const char *blurb, GParamFlags flags);
+
+/* ---------- sorters ---------- */
+typedef enum { GTK_ORDERING_SMALLER = -1, GTK_ORDERING_EQUAL = 0, GTK_ORDERING_LARGER = 1 } GtkOrdering;
+typedef enum { GTK_SORTER_ORDER_PARTIAL, GTK_SORTER_ORDER_NONE, GTK_SORTER_ORDER_TOTAL } GtkSorterOrder;
+typedef enum { GTK_SORTER_CHANGE_DIFFERENT, GTK_SORTER_CHANGE_INVERTED, GTK_SORTER_CHANGE_LESS_STRICT,
+               GTK_SORTER_CHANGE_MORE_STRICT } GtkSorterChange;
+typedef enum { GTK_COLLATION_NONE, GTK_COLLATION_UNICODE, GTK_COLLATION_FILENAME } GtkCollation;
+GtkOrdering gtk_ordering_from_cmpfunc (int cmpfunc_result);
+typedef struct _GtkSorter { GObject parent_instance; } GtkSorter;
+typedef struct {
+  GObjectClass parent_class;
+  GtkOrdering    (*compare) (GtkSorter *self, gpointer item1, gpointer item2);
+  GtkSorterOrder (*get_order) (GtkSorter *self);
+  gpointer padding[8];
+} GtkSorterClass;
+typedef struct _GtkCustomSorter GtkCustomSorter;
+typedef struct _GtkStringSorter GtkStringSorter;
+typedef struct _GtkNumericSorter GtkNumericSorter;
+typedef struct _GtkMultiSorter GtkMultiSorter;
+typedef struct _GtkColumnViewSorter GtkColumnViewSorter;
+typedef struct _GtkSortListModel GtkSortListModel;
+#define GTK_TYPE_SORTER              (gtk_sorter_get_type ())
+#define GTK_SORTER(o)                (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SORTER, GtkSorter))
+#define GTK_IS_SORTER(o)             (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_SORTER))
+#define GTK_SORTER_CLASS(k)          (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_SORTER, GtkSorterClass))
+#define GTK_SORTER_GET_CLASS(o)      (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_SORTER, GtkSorterClass))
+#define GTK_TYPE_CUSTOM_SORTER       (gtk_custom_sorter_get_type ())
+#define GTK_CUSTOM_SORTER(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_CUSTOM_SORTER, GtkCustomSorter))
+#define GTK_TYPE_STRING_SORTER       (gtk_string_sorter_get_type ())
+#define GTK_STRING_SORTER(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_STRING_SORTER, GtkStringSorter))
+#define GTK_TYPE_NUMERIC_SORTER      (gtk_numeric_sorter_get_type ())
+#define GTK_NUMERIC_SORTER(o)        (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_NUMERIC_SORTER, GtkNumericSorter))
+#define GTK_TYPE_MULTI_SORTER        (gtk_multi_sorter_get_type ())
+#define GTK_MULTI_SORTER(o)          (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_MULTI_SORTER, GtkMultiSorter))
+#define GTK_TYPE_COLUMN_VIEW_SORTER  (gtk_column_view_sorter_get_type ())
+#define GTK_COLUMN_VIEW_SORTER(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_COLUMN_VIEW_SORTER, GtkColumnViewSorter))
+#define GTK_IS_COLUMN_VIEW_SORTER(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_COLUMN_VIEW_SORTER))
+#define GTK_TYPE_SORT_LIST_MODEL     (gtk_sort_list_model_get_type ())
+#define GTK_SORT_LIST_MODEL(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SORT_LIST_MODEL, GtkSortListModel))
+#define GTK_IS_SORT_LIST_MODEL(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_SORT_LIST_MODEL))
+GType          gtk_sorter_get_type (void) G_GNUC_CONST;
+GType          gtk_custom_sorter_get_type (void) G_GNUC_CONST;
+GType          gtk_string_sorter_get_type (void) G_GNUC_CONST;
+GType          gtk_numeric_sorter_get_type (void) G_GNUC_CONST;
+GType          gtk_multi_sorter_get_type (void) G_GNUC_CONST;
+GType          gtk_column_view_sorter_get_type (void) G_GNUC_CONST;
+GType          gtk_sort_list_model_get_type (void) G_GNUC_CONST;
+GtkOrdering    gtk_sorter_compare (GtkSorter *self, gpointer item1, gpointer item2);
+GtkSorterOrder gtk_sorter_get_order (GtkSorter *self);
+void           gtk_sorter_changed (GtkSorter *self, GtkSorterChange change);
+GtkCustomSorter *gtk_custom_sorter_new (GCompareDataFunc sort_func, gpointer user_data, GDestroyNotify user_destroy);
+void           gtk_custom_sorter_set_sort_func (GtkCustomSorter *self, GCompareDataFunc sort_func, gpointer user_data, GDestroyNotify user_destroy);
+GtkStringSorter *gtk_string_sorter_new (GtkExpression *expression);
+GtkExpression *gtk_string_sorter_get_expression (GtkStringSorter *self);
+void           gtk_string_sorter_set_expression (GtkStringSorter *self, GtkExpression *expression);
+gboolean       gtk_string_sorter_get_ignore_case (GtkStringSorter *self);
+void           gtk_string_sorter_set_ignore_case (GtkStringSorter *self, gboolean ignore_case);
+GtkCollation   gtk_string_sorter_get_collation (GtkStringSorter *self);
+void           gtk_string_sorter_set_collation (GtkStringSorter *self, GtkCollation collation);
+GtkNumericSorter *gtk_numeric_sorter_new (GtkExpression *expression);
+GtkExpression *gtk_numeric_sorter_get_expression (GtkNumericSorter *self);
+void           gtk_numeric_sorter_set_expression (GtkNumericSorter *self, GtkExpression *expression);
+GtkSortType    gtk_numeric_sorter_get_sort_order (GtkNumericSorter *self);
+void           gtk_numeric_sorter_set_sort_order (GtkNumericSorter *self, GtkSortType sort_order);
+GtkMultiSorter *gtk_multi_sorter_new (void);
+void           gtk_multi_sorter_append (GtkMultiSorter *self, GtkSorter *sorter);
+void           gtk_multi_sorter_remove (GtkMultiSorter *self, guint position);
+gpointer       gtk_column_view_sorter_get_primary_sort_column (GtkColumnViewSorter *self);
+GtkSortType    gtk_column_view_sorter_get_primary_sort_order (GtkColumnViewSorter *self);
+guint          gtk_column_view_sorter_get_n_sort_columns (GtkColumnViewSorter *self);
+gpointer       gtk_column_view_sorter_get_nth_sort_column (GtkColumnViewSorter *self, guint position, GtkSortType *sort_order);
+GtkSortListModel *gtk_sort_list_model_new (GListModel *model, GtkSorter *sorter);
+void           gtk_sort_list_model_set_sorter (GtkSortListModel *self, GtkSorter *sorter);
+GtkSorter     *gtk_sort_list_model_get_sorter (GtkSortListModel *self);
+void           gtk_sort_list_model_set_section_sorter (GtkSortListModel *self, GtkSorter *sorter);
+GtkSorter     *gtk_sort_list_model_get_section_sorter (GtkSortListModel *self);
+void           gtk_sort_list_model_set_model (GtkSortListModel *self, GListModel *model);
+GListModel    *gtk_sort_list_model_get_model (GtkSortListModel *self);
+void           gtk_sort_list_model_set_incremental (GtkSortListModel *self, gboolean incremental);
+gboolean       gtk_sort_list_model_get_incremental (GtkSortListModel *self);
+guint          gtk_sort_list_model_get_pending (GtkSortListModel *self);
+
+/* ---------- filters ---------- */
+typedef enum { GTK_FILTER_MATCH_SOME = 0, GTK_FILTER_MATCH_NONE, GTK_FILTER_MATCH_ALL } GtkFilterMatch;
+typedef enum { GTK_FILTER_CHANGE_DIFFERENT = 0, GTK_FILTER_CHANGE_LESS_STRICT, GTK_FILTER_CHANGE_MORE_STRICT } GtkFilterChange;
+typedef enum { GTK_STRING_FILTER_MATCH_MODE_EXACT, GTK_STRING_FILTER_MATCH_MODE_SUBSTRING, GTK_STRING_FILTER_MATCH_MODE_PREFIX } GtkStringFilterMatchMode;
+typedef gboolean (*GtkCustomFilterFunc) (gpointer item, gpointer user_data);
+typedef struct _GtkFilter { GObject parent_instance; } GtkFilter;
+typedef struct {
+  GObjectClass parent_class;
+  gboolean       (*match) (GtkFilter *self, gpointer item);
+  GtkFilterMatch (*get_strictness) (GtkFilter *self);
+  gpointer padding[8];
+} GtkFilterClass;
+typedef struct _GtkCustomFilter GtkCustomFilter;
+typedef struct _GtkStringFilter GtkStringFilter;
+typedef struct _GtkBoolFilter GtkBoolFilter;
+typedef struct _GtkMultiFilter GtkMultiFilter;
+typedef struct _GtkMultiFilter GtkEveryFilter;
+typedef struct _GtkMultiFilter GtkAnyFilter;
+typedef struct _GtkFilterListModel GtkFilterListModel;
+#define GTK_TYPE_FILTER              (gtk_filter_get_type ())
+#define GTK_FILTER(o)                (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FILTER, GtkFilter))
+#define GTK_IS_FILTER(o)             (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FILTER))
+#define GTK_FILTER_CLASS(k)          (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_FILTER, GtkFilterClass))
+#define GTK_FILTER_GET_CLASS(o)      (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_FILTER, GtkFilterClass))
+#define GTK_TYPE_CUSTOM_FILTER       (gtk_custom_filter_get_type ())
+#define GTK_CUSTOM_FILTER(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_CUSTOM_FILTER, GtkCustomFilter))
+#define GTK_TYPE_STRING_FILTER       (gtk_string_filter_get_type ())
+#define GTK_STRING_FILTER(o)         (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_STRING_FILTER, GtkStringFilter))
+#define GTK_TYPE_BOOL_FILTER         (gtk_bool_filter_get_type ())
+#define GTK_BOOL_FILTER(o)           (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_BOOL_FILTER, GtkBoolFilter))
+#define GTK_TYPE_MULTI_FILTER        (gtk_multi_filter_get_type ())
+#define GTK_MULTI_FILTER(o)          (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_MULTI_FILTER, GtkMultiFilter))
+#define GTK_TYPE_EVERY_FILTER        (gtk_every_filter_get_type ())
+#define GTK_TYPE_ANY_FILTER          (gtk_any_filter_get_type ())
+#define GTK_TYPE_FILTER_LIST_MODEL   (gtk_filter_list_model_get_type ())
+#define GTK_FILTER_LIST_MODEL(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FILTER_LIST_MODEL, GtkFilterListModel))
+#define GTK_IS_FILTER_LIST_MODEL(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FILTER_LIST_MODEL))
+GType          gtk_filter_get_type (void) G_GNUC_CONST;
+GType          gtk_custom_filter_get_type (void) G_GNUC_CONST;
+GType          gtk_string_filter_get_type (void) G_GNUC_CONST;
+GType          gtk_bool_filter_get_type (void) G_GNUC_CONST;
+GType          gtk_multi_filter_get_type (void) G_GNUC_CONST;
+GType          gtk_every_filter_get_type (void) G_GNUC_CONST;
+GType          gtk_any_filter_get_type (void) G_GNUC_CONST;
+GType          gtk_filter_list_model_get_type (void) G_GNUC_CONST;
+gboolean       gtk_filter_match (GtkFilter *self, gpointer item);
+GtkFilterMatch gtk_filter_get_strictness (GtkFilter *self);
+void           gtk_filter_changed (GtkFilter *self, GtkFilterChange change);
+GtkCustomFilter *gtk_custom_filter_new (GtkCustomFilterFunc match_func, gpointer user_data, GDestroyNotify user_destroy);
+void           gtk_custom_filter_set_filter_func (GtkCustomFilter *self, GtkCustomFilterFunc match_func, gpointer user_data, GDestroyNotify user_destroy);
+GtkStringFilter *gtk_string_filter_new (GtkExpression *expression);
+const char    *gtk_string_filter_get_search (GtkStringFilter *self);
+void           gtk_string_filter_set_search (GtkStringFilter *self, const char *search);
+GtkExpression *gtk_string_filter_get_expression (GtkStringFilter *self);
+void           gtk_string_filter_set_expression (GtkStringFilter *self, GtkExpression *expression);
+gboolean       gtk_string_filter_get_ignore_case (GtkStringFilter *self);
+void           gtk_string_filter_set_ignore_case (GtkStringFilter *self, gboolean ignore_case);
+GtkStringFilterMatchMode gtk_string_filter_get_match_mode (GtkStringFilter *self);
+void           gtk_string_filter_set_match_mode (GtkStringFilter *self, GtkStringFilterMatchMode mode);
+GtkBoolFilter *gtk_bool_filter_new (GtkExpression *expression);
+GtkExpression *gtk_bool_filter_get_expression (GtkBoolFilter *self);
+void           gtk_bool_filter_set_expression (GtkBoolFilter *self, GtkExpression *expression);
+gboolean       gtk_bool_filter_get_invert (GtkBoolFilter *self);
+void           gtk_bool_filter_set_invert (GtkBoolFilter *self, gboolean invert);
+void           gtk_multi_filter_append (GtkMultiFilter *self, GtkFilter *filter);
+void           gtk_multi_filter_remove (GtkMultiFilter *self, guint position);
+GtkEveryFilter *gtk_every_filter_new (void);
+GtkAnyFilter  *gtk_any_filter_new (void);
+GtkFilterListModel *gtk_filter_list_model_new (GListModel *model, GtkFilter *filter);
+void           gtk_filter_list_model_set_filter (GtkFilterListModel *self, GtkFilter *filter);
+GtkFilter     *gtk_filter_list_model_get_filter (GtkFilterListModel *self);
+void           gtk_filter_list_model_set_model (GtkFilterListModel *self, GListModel *model);
+GListModel    *gtk_filter_list_model_get_model (GtkFilterListModel *self);
+void           gtk_filter_list_model_set_incremental (GtkFilterListModel *self, gboolean incremental);
+gboolean       gtk_filter_list_model_get_incremental (GtkFilterListModel *self);
+guint          gtk_filter_list_model_get_pending (GtkFilterListModel *self);
+
+/* ---------- trees of rows ---------- */
+typedef struct _GtkTreeListModel GtkTreeListModel;
+typedef struct _GtkTreeListRow GtkTreeListRow;
+typedef struct _GtkTreeExpander GtkTreeExpander;
+typedef GListModel *(*GtkTreeListModelCreateModelFunc) (gpointer item, gpointer user_data);
+#define GTK_TYPE_TREE_LIST_MODEL   (gtk_tree_list_model_get_type ())
+#define GTK_TREE_LIST_MODEL(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_LIST_MODEL, GtkTreeListModel))
+#define GTK_IS_TREE_LIST_MODEL(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_LIST_MODEL))
+#define GTK_TYPE_TREE_LIST_ROW     (gtk_tree_list_row_get_type ())
+#define GTK_TREE_LIST_ROW(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_LIST_ROW, GtkTreeListRow))
+#define GTK_IS_TREE_LIST_ROW(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_LIST_ROW))
+#define GTK_TYPE_TREE_EXPANDER     (gtk_tree_expander_get_type ())
+#define GTK_TREE_EXPANDER(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TREE_EXPANDER, GtkTreeExpander))
+#define GTK_IS_TREE_EXPANDER(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TREE_EXPANDER))
+GType             gtk_tree_list_model_get_type (void) G_GNUC_CONST;
+GType             gtk_tree_list_row_get_type (void) G_GNUC_CONST;
+GType             gtk_tree_expander_get_type (void) G_GNUC_CONST;
+GtkTreeListModel *gtk_tree_list_model_new (GListModel *root, gboolean passthrough, gboolean autoexpand,
+                                           GtkTreeListModelCreateModelFunc create_func, gpointer user_data, GDestroyNotify user_destroy);
+GListModel       *gtk_tree_list_model_get_model (GtkTreeListModel *self);
+gboolean          gtk_tree_list_model_get_passthrough (GtkTreeListModel *self);
+void              gtk_tree_list_model_set_autoexpand (GtkTreeListModel *self, gboolean autoexpand);
+gboolean          gtk_tree_list_model_get_autoexpand (GtkTreeListModel *self);
+GtkTreeListRow   *gtk_tree_list_model_get_child_row (GtkTreeListModel *self, guint position);
+GtkTreeListRow   *gtk_tree_list_model_get_row (GtkTreeListModel *self, guint position);
+gpointer          gtk_tree_list_row_get_item (GtkTreeListRow *self);
+void              gtk_tree_list_row_set_expanded (GtkTreeListRow *self, gboolean expanded);
+gboolean          gtk_tree_list_row_get_expanded (GtkTreeListRow *self);
+gboolean          gtk_tree_list_row_is_expandable (GtkTreeListRow *self);
+guint             gtk_tree_list_row_get_position (GtkTreeListRow *self);
+guint             gtk_tree_list_row_get_depth (GtkTreeListRow *self);
+GListModel       *gtk_tree_list_row_get_children (GtkTreeListRow *self);
+GtkTreeListRow   *gtk_tree_list_row_get_parent (GtkTreeListRow *self);
+GtkTreeListRow   *gtk_tree_list_row_get_child_row (GtkTreeListRow *self, guint position);
+GtkWidget        *gtk_tree_expander_new (void);
+GtkWidget        *gtk_tree_expander_get_child (GtkTreeExpander *self);
+void              gtk_tree_expander_set_child (GtkTreeExpander *self, GtkWidget *child);
+gpointer          gtk_tree_expander_get_item (GtkTreeExpander *self);
+GtkTreeListRow   *gtk_tree_expander_get_list_row (GtkTreeExpander *self);
+void              gtk_tree_expander_set_list_row (GtkTreeExpander *self, GtkTreeListRow *list_row);
+gboolean          gtk_tree_expander_get_indent_for_icon (GtkTreeExpander *self);
+void              gtk_tree_expander_set_indent_for_icon (GtkTreeExpander *self, gboolean indent_for_icon);
+gboolean          gtk_tree_expander_get_indent_for_depth (GtkTreeExpander *self);
+void              gtk_tree_expander_set_indent_for_depth (GtkTreeExpander *self, gboolean indent_for_depth);
+gboolean          gtk_tree_expander_get_hide_expander (GtkTreeExpander *self);
+void              gtk_tree_expander_set_hide_expander (GtkTreeExpander *self, gboolean hide_expander);
+
 /* ---------- GtkColumnView ---------- */
 typedef struct _GtkColumnView GtkColumnView;
 typedef struct _GtkColumnViewColumn GtkColumnViewColumn;

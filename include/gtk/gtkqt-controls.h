@@ -408,6 +408,7 @@ void        gtk_string_list_take (GtkStringList *self, char *string);
 guint       gtk_string_list_find (GtkStringList *self, const char *string);
 const char *gtk_string_list_get_string (GtkStringList *self, guint position);
 const char *gtk_string_object_get_string (GtkStringObject *self);
+GtkStringObject *gtk_string_object_new (const char *string);
 
 /* GtkImage */
 GTKQT_SIMPLE_TYPE (GtkImage, GtkWidget)

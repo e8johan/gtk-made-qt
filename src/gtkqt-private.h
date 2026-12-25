@@ -181,6 +181,10 @@ int  gtkqt_child_stretch (GtkWidget *child, Qt::Orientation orientation, gboolea
 void gtkqt_box_relayout (GtkWidget *box);         /* recompute stretches after hexpand changes */
 void gtkqt_bin_place_simple (GtkContainer *container, GtkWidget *child);
 void gtkqt_bin_unplace_simple (GtkContainer *container, GtkWidget *child);
+/* listmodels4.cpp: GtkColumnView's sorter */
+GtkSorter *gtkqt_column_view_sorter_new (void);
+void gtkqt_column_view_sorter_set_primary (GtkSorter *sorter, gpointer column, GtkSortType order);
+void gtkqt_column_view_sorter_remove (GtkSorter *sorter, gpointer column);
 QWidget *gtkqt_content (GtkWidget *container);   /* where children go (defaults to the QWidget) */
 void gtkqt_window_before_show (GtkWidget *window);
 Qt::WindowModality gtkqt_window_modality (GtkWindow *window);   /* by its window group */

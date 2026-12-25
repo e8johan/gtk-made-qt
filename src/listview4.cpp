@@ -770,6 +770,8 @@ struct ItemViewData {
   std::vector<GtkColumnViewColumn *> shown;   /* visible columns, in order */
   GtkColumnViewColumn *sort_col = nullptr;
   GtkSortType sort_order = GTK_SORT_ASCENDING;
+  GtkSorter *sorter = nullptr;   /* the GtkColumnViewSorter, made when asked */
+  ~ItemViewData () { if (sorter) g_object_unref (sorter); }
   /* rows */
   std::map<guint, std::vector<GtkListItem4 *>> bound;   /* position -> a cell per column */
   std::map<gpointer, QList<GtkListItem4 *>> pool;       /* set up, not bound; per column (nullptr: list/grid) */
@@ -1589,6 +1591,7 @@ void gtk_column_view_remove_column (GtkColumnView *v, GtkColumnViewColumn *colum
   view_clear (d, false);
   pool_destroy (d, column);   /* its cells go with it */
   if (d->sort_col == column) d->sort_col = nullptr;
+  if (d->sorter) gtkqt_column_view_sorter_remove (d->sorter, column);
   column->view = nullptr;
   g_list_store_remove (d->columns, pos);
   columns_changed (d);
@@ -1624,8 +1627,18 @@ void gtk_column_view_sort_by_column (GtkColumnView *v, GtkColumnViewColumn *colu
   d->sort_col = column;
   d->sort_order = direction;
   if (GtkQtItemView *q = vq (GTK_WIDGET (v))) q->sync_header ();
+  if (d->sorter) gtkqt_column_view_sorter_set_primary (d->sorter, column, direction);
 }
-gpointer gtk_column_view_get_sorter (GtkColumnView *) { return nullptr; }
+/* the header's sorting, as a sorter for the program's GtkSortListModel */
+gpointer gtk_column_view_get_sorter (GtkColumnView *v)
+{
+  ItemViewData *d = vdata (GTK_WIDGET (v));
+  if (!d->sorter) {
+    d->sorter = gtkqt_column_view_sorter_new ();
+    if (d->sort_col) gtkqt_column_view_sorter_set_primary (d->sorter, d->sort_col, d->sort_order);
+  }
+  return d->sorter;
+}
 void gtk_column_view_scroll_to (GtkColumnView *v, guint pos, GtkColumnViewColumn *, GtkListScrollFlags flags, GtkScrollInfo *)
 {
   view_scroll_to (GTK_WIDGET (v), pos, flags);

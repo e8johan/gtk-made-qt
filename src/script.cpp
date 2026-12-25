@@ -206,6 +206,8 @@ static void run_steps (QStringList steps)
         QWidget *target = t;
         if (auto *sa = qobject_cast<QAbstractScrollArea *> (t)) target = sa->viewport ();
         QPointF pos = a.size () > 3 ? QPointF (a[2].toInt (), a[3].toInt ()) : QPointF (target->width () / 2.0, target->height () / 2.0);
+        /* as a real click: the deepest widget under the point gets it */
+        if (QWidget *c = target->childAt (pos.toPoint ())) { pos = c->mapFrom (target, pos.toPoint ()); target = c; }
         QMouseEvent press (QEvent::MouseButtonPress, pos, target->mapToGlobal (pos), button, button, Qt::NoModifier);
         QMouseEvent release (QEvent::MouseButtonRelease, pos, target->mapToGlobal (pos), button, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent (target, &press);

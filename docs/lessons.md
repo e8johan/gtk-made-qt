@@ -610,3 +610,22 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
 - The selection models and the views' constructors take their model
   (transfer full); `gtk_list_box_bind_model`'s create function returns
   transfer full too (sink it only if floating).
+
+## GTK 4 list models
+
+- `gtk_closure_expression_new` takes the closure with `g_closure_ref` +
+  `g_closure_sink`: that pair leaves exactly one reference owned by the
+  expression, so a wrapper that made the closure with `g_cclosure_new`
+  must not unref it afterwards.
+- GtkTreeListModel says its item type is `G_TYPE_OBJECT` even when
+  passthrough; real GTK 4 does.
+- A GtkTreeListRow can outlive its node (a collapsed parent frees the
+  nodes below). Keep one plain pointer each way and clear both sides in
+  the row's dispose and in node_free; a weak reference holding the node
+  pointer fires after the node is gone.
+- Adwaita sizes a tree expander as 8 px per indent level, one more level
+  in place of the arrow for rows that cannot expand, a 16 px arrow and 4 px
+  between parts (measured with gtk_widget_compute_bounds on real GTK).
+- GTKQT_SCRIPT "click <widget> 1 x y" now goes to the deepest child under
+  the point, as a real click: before, a click on an expander's arrow
+  reached the expander and bubbled up to the list view.

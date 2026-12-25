@@ -162,6 +162,155 @@ static GtkWidget *make_label (gpointer item, gpointer d)
 
 static gboolean dnd_timeout (gpointer d) { g_string_append (dnd_log, "timeout "); g_main_loop_quit (loop); return G_SOURCE_REMOVE; }
 
+/* GTK 4 sorters, filters, expressions and tree list models */
+static char lm_buf[512];
+static const char *lm_join (GListModel *m)
+{
+  lm_buf[0] = 0;
+  for (guint i = 0; i < g_list_model_get_n_items (m); i++) {
+    GObject *o = g_list_model_get_item (m, i), *it = o;
+    if (GTK_IS_TREE_LIST_ROW (o)) it = gtk_tree_list_row_get_item (GTK_TREE_LIST_ROW (o));
+    if (i) g_strlcat (lm_buf, " ", sizeof lm_buf);
+    g_strlcat (lm_buf, gtk_string_object_get_string (GTK_STRING_OBJECT (it)), sizeof lm_buf);
+    if (it != o) g_object_unref (it);
+    g_object_unref (o);
+  }
+  return lm_buf;
+}
+static int lm_len_cmp (gconstpointer a, gconstpointer b, gpointer d)
+{
+  return (int) strlen (gtk_string_object_get_string ((GtkStringObject *) a)) - (int) strlen (gtk_string_object_get_string ((GtkStringObject *) b));
+}
+static gboolean lm_short (gpointer item, gpointer d) { return strlen (gtk_string_object_get_string (item)) <= GPOINTER_TO_UINT (d); }
+static char *lm_upper (GObject *this_, const char *s) { return g_ascii_strup (s, -1); }
+static GListModel *lm_kids (gpointer item, gpointer d)
+{
+  const char *s = gtk_string_object_get_string (item);
+  if (strlen (s) > 3) return NULL;
+  char a[16], b[16];
+  snprintf (a, sizeof a, "%s.1", s);
+  snprintf (b, sizeof b, "%s.2", s);
+  return G_LIST_MODEL (gtk_string_list_new ((const char *[]) { a, b, NULL }));
+}
+static int lm_changes;
+static void lm_changed (GListModel *m, guint p, guint r, guint a, gpointer d) { lm_changes++; }
+
+static int test_list_models (void)
+{
+  GtkExpression *e = gtk_property_expression_new (GTK_TYPE_STRING_OBJECT, NULL, "string");
+  GtkStringObject *so = gtk_string_object_new ("hello");
+  GValue v = G_VALUE_INIT;
+  CHECK (gtk_expression_evaluate (e, so, &v) && strcmp (g_value_get_string (&v), "hello") == 0);
+  g_value_unset (&v);
+  GtkExpression *params[] = { gtk_expression_ref (e) };
+  GtkExpression *cl = gtk_cclosure_expression_new (G_TYPE_STRING, NULL, 1, params, G_CALLBACK (lm_upper), NULL, NULL);
+  CHECK (gtk_expression_evaluate (cl, so, &v) && strcmp (g_value_get_string (&v), "HELLO") == 0);
+  g_value_unset (&v);
+  gtk_expression_unref (cl);
+  GtkExpression *c = gtk_constant_expression_new (G_TYPE_INT, 42);
+  CHECK (gtk_expression_is_static (c) && !gtk_expression_is_static (e));
+  gtk_expression_unref (c);
+  /* a bound label follows the object's property */
+  GtkWidget *label = g_object_ref_sink (gtk_label_new (""));
+  gtk_expression_bind (gtk_property_expression_new (GTK_TYPE_STRING_OBJECT, NULL, "string"), label, "label", so);
+  CHECK (strcmp (gtk_label_get_label (GTK_LABEL (label)), "hello") == 0);
+  g_object_unref (label);
+  g_object_unref (so);
+
+  const char *words[] = { "pear", "Apple", "fig", "banana", "kiwi", "apple", "Cherry", "date", NULL };
+  GtkStringList *sl = gtk_string_list_new (words);
+  GtkStringSorter *ss = gtk_string_sorter_new (gtk_expression_ref (e));
+  GtkSortListModel *sm = gtk_sort_list_model_new (G_LIST_MODEL (g_object_ref (sl)), GTK_SORTER (g_object_ref (ss)));
+  g_signal_connect (sm, "items-changed", G_CALLBACK (lm_changed), NULL);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (sm)), "Apple apple banana Cherry date fig kiwi pear") == 0);
+  gtk_string_sorter_set_ignore_case (ss, FALSE);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (sm)), "Apple Cherry apple banana date fig kiwi pear") == 0);
+  lm_changes = 0;
+  gtk_string_list_append (sl, "avocado");
+  CHECK (lm_changes == 1 && strcmp (lm_join (G_LIST_MODEL (sm)), "Apple Cherry apple avocado banana date fig kiwi pear") == 0);
+  gtk_string_list_remove (sl, 0);
+  GtkMultiSorter *ms = gtk_multi_sorter_new ();
+  gtk_multi_sorter_append (ms, GTK_SORTER (gtk_custom_sorter_new (lm_len_cmp, NULL, NULL)));
+  gtk_multi_sorter_append (ms, GTK_SORTER (gtk_string_sorter_new (gtk_expression_ref (e))));
+  gtk_sort_list_model_set_sorter (sm, GTK_SORTER (ms));
+  g_object_unref (ms);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (sm)), "fig date kiwi Apple apple banana Cherry avocado") == 0);
+
+  GtkStringFilter *sf = gtk_string_filter_new (gtk_expression_ref (e));
+  GtkFilterListModel *fm = gtk_filter_list_model_new (G_LIST_MODEL (g_object_ref (sl)), GTK_FILTER (g_object_ref (sf)));
+  CHECK (g_list_model_get_n_items (G_LIST_MODEL (fm)) == 8);
+  gtk_string_filter_set_search (sf, "an");
+  CHECK (strcmp (lm_join (G_LIST_MODEL (fm)), "banana") == 0);
+  gtk_string_filter_set_match_mode (sf, GTK_STRING_FILTER_MATCH_MODE_PREFIX);
+  gtk_string_filter_set_search (sf, "A");
+  CHECK (strcmp (lm_join (G_LIST_MODEL (fm)), "Apple apple avocado") == 0);
+  GtkAnyFilter *any = gtk_any_filter_new ();
+  gtk_multi_filter_append (GTK_MULTI_FILTER (any), GTK_FILTER (gtk_custom_filter_new (lm_short, GUINT_TO_POINTER (3), NULL)));
+  gtk_multi_filter_append (GTK_MULTI_FILTER (any), GTK_FILTER (g_object_ref (sf)));
+  CHECK (g_list_model_get_n_items (G_LIST_MODEL (any)) == 2);
+  gtk_filter_list_model_set_filter (fm, GTK_FILTER (any));
+  g_object_unref (any);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (fm)), "Apple fig apple avocado") == 0);
+  gtk_string_list_append (sl, "Ant");
+  CHECK (strcmp (lm_join (G_LIST_MODEL (fm)), "Apple fig apple avocado Ant") == 0);
+  g_object_unref (fm);
+  g_object_unref (sf);
+
+  /* the column view's sorter follows the header */
+  GtkWidget *cv = g_object_ref_sink (gtk_column_view_new (NULL));
+  GtkColumnViewColumn *col = gtk_column_view_column_new ("Name", NULL);
+  gtk_column_view_column_set_sorter (col, GTK_SORTER (gtk_string_sorter_new (gtk_expression_ref (e))));
+  gtk_column_view_append_column (GTK_COLUMN_VIEW (cv), col);
+  gtk_sort_list_model_set_sorter (sm, gtk_column_view_get_sorter (GTK_COLUMN_VIEW (cv)));
+  gtk_column_view_sort_by_column (GTK_COLUMN_VIEW (cv), col, GTK_SORT_DESCENDING);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (sm)), "kiwi fig date Cherry banana avocado Apple apple Ant") == 0);
+  GtkColumnViewSorter *cvs = GTK_COLUMN_VIEW_SORTER (gtk_column_view_get_sorter (GTK_COLUMN_VIEW (cv)));
+  CHECK (gtk_column_view_sorter_get_primary_sort_column (cvs) == col && gtk_column_view_sorter_get_n_sort_columns (cvs) == 1);
+  gtk_column_view_remove_column (GTK_COLUMN_VIEW (cv), col);
+  CHECK (gtk_column_view_sorter_get_n_sort_columns (cvs) == 0);
+  g_object_unref (col);
+  g_object_unref (cv);
+  g_object_unref (sm);
+  g_object_unref (ss);
+  g_object_unref (sl);
+  gtk_expression_unref (e);
+
+  /* tree list model */
+  GtkTreeListModel *tm = gtk_tree_list_model_new (G_LIST_MODEL (gtk_string_list_new ((const char *[]) { "a", "bb", "long", NULL })),
+                                                  FALSE, FALSE, lm_kids, NULL, NULL);
+  GtkTreeListRow *r0 = gtk_tree_list_model_get_row (tm, 0);
+  CHECK (gtk_tree_list_row_is_expandable (r0) && !gtk_tree_list_row_get_expanded (r0));
+  gtk_tree_list_row_set_expanded (r0, TRUE);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (tm)), "a a.1 a.2 bb long") == 0);
+  GtkTreeListRow *r1 = gtk_tree_list_model_get_row (tm, 1);
+  CHECK (gtk_tree_list_row_get_depth (r1) == 1 && gtk_tree_list_row_get_position (r1) == 1);
+  GtkTreeListRow *p = gtk_tree_list_row_get_parent (r1);
+  CHECK (p == r0);
+  g_object_unref (p);
+  GtkTreeListRow *r4 = gtk_tree_list_model_get_row (tm, 4);
+  CHECK (!gtk_tree_list_row_is_expandable (r4));
+  g_object_unref (r4);
+  gtk_tree_list_row_set_expanded (r0, FALSE);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (tm)), "a bb long") == 0);
+  g_object_unref (r1);
+  g_object_unref (r0);
+  /* an expander shows its row */
+  GtkWidget *ex = g_object_ref_sink (gtk_tree_expander_new ());
+  r0 = gtk_tree_list_model_get_row (tm, 1);
+  gtk_tree_expander_set_list_row (GTK_TREE_EXPANDER (ex), r0);
+  GtkStringObject *item = gtk_tree_expander_get_item (GTK_TREE_EXPANDER (ex));
+  CHECK (strcmp (gtk_string_object_get_string (item), "bb") == 0);
+  g_object_unref (item);
+  g_object_unref (ex);
+  g_object_unref (r0);
+  g_object_unref (tm);
+  GtkTreeListModel *ta = gtk_tree_list_model_new (G_LIST_MODEL (gtk_string_list_new ((const char *[]) { "x", "yy", NULL })),
+                                                  TRUE, TRUE, lm_kids, NULL, NULL);
+  CHECK (strcmp (lm_join (G_LIST_MODEL (ta)), "x x.1 x.1.1 x.1.2 x.2 x.2.1 x.2.2 yy yy.1 yy.2") == 0);
+  g_object_unref (ta);
+  return 0;
+}
+
 int main (void)
 {
   /* the drag: press on the source, move onto the target below it, release */
@@ -526,6 +675,8 @@ int main (void)
     gtk_window_destroy (GTK_WINDOW (w));
     g_string_free (dnd_log, TRUE);
   }
+
+  if (test_list_models ()) return 1;
 
   if (G_IS_VALUE (&got_value)) g_value_unset (&got_value);
   g_free (got_mime_bytes);
