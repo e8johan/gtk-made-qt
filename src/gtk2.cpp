@@ -1060,6 +1060,7 @@ static void style_font (GtkWidget *widget, const PangoFontDescription *font_desc
   g_signal_emit_by_name (widget, "style-set", nullptr);
 }
 
+static void state_colours (GtkWidget *w, GtkStateType state);
 static void style_color (GtkWidget *w, int kind, GtkStateType state, const GdkColor *c)
 {
   GtkStyle *def = gtk_widget_get_default_style ();
@@ -1071,11 +1072,19 @@ static void style_color (GtkWidget *w, int kind, GtkStateType state, const GdkCo
   default: s->base[state] = c ? *c : def->base[state]; break;
   }
   style_make_gcs (s);
+  /* a widget shown in another state (gtk_widget_set_state) takes the
+   * change in its own colours, then its state's colours again */
+  auto cur = (GtkStateType) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (w), "gtkqt-state"));
+  bool in_state = gtkqt_api <= 2 && cur != GTK_STATE_NORMAL && cur != GTK_STATE_INSENSITIVE;
+  if (in_state) state_colours (w, GTK_STATE_NORMAL);
   static const QPalette::ColorRole roles[] = { QPalette::WindowText, QPalette::Window, QPalette::Text, QPalette::Base };
   apply_style_color (w, roles[kind], state, c);
-  if (QWidget *qw = gtkqt_qw (w); qw && kind == 1 && state == GTK_STATE_NORMAL) {
+  /* only a widget with its own window paints a background in GTK: a
+   * label's bg[NORMAL] would cover its event box's colour */
+  if (QWidget *qw = gtkqt_qw (w); qw && kind == 1 && state == GTK_STATE_NORMAL && (gtk_widget_get_has_window (w) || gtk_widget_is_toplevel (w))) {
     if (c) qw->setAutoFillBackground (true);
   }
+  if (in_state) state_colours (w, cur);
 }
 
 /* the rc / CSS layer: only what the program left alone */
@@ -1254,9 +1263,44 @@ GtkStateType gtk_widget_get_state (GtkWidget *widget)
   if (st == GTK_STATE_NORMAL && !gtk_widget_is_sensitive (widget)) return GTK_STATE_INSENSITIVE;
   return st;
 }
+/* GTK 2 draws a widget in the colours of its state: text in fg[state] (its
+ * children's too) and, for one with its own window, the background in
+ * bg[state] (GIMP 2.10's Preferences header: an event box set SELECTED) */
+extern "C++" void state_colours (GtkWidget *w, GtkStateType state)
+{
+  QWidget *qw = gtkqt_qw (w);
+  if (!qw) return;
+  QVariant saved = qw->property ("_gtkqt_state_palette");
+  if (state == GTK_STATE_NORMAL || state == GTK_STATE_INSENSITIVE) {
+    if (!saved.isValid ()) return;
+    if (qw->property ("_gtkqt_state_had_palette").toBool ()) qw->setPalette (saved.value<QPalette> ());
+    else qw->setPalette (QPalette ());
+    qw->setAutoFillBackground (qw->property ("_gtkqt_state_autofill").toBool ());
+    qw->setProperty ("_gtkqt_state_palette", QVariant ());
+    return;
+  }
+  if (!saved.isValid ()) {
+    qw->setProperty ("_gtkqt_state_palette", QVariant::fromValue (qw->palette ()));
+    qw->setProperty ("_gtkqt_state_had_palette", qw->testAttribute (Qt::WA_SetPalette));
+    qw->setProperty ("_gtkqt_state_autofill", qw->autoFillBackground ());
+  }
+  GtkStyle *s = gtk_widget_get_style (w);
+  QPalette p = qw->palette ();
+  auto col = [] (const GdkColor &c) { return QColor (c.red >> 8, c.green >> 8, c.blue >> 8); };
+  for (QPalette::ColorGroup g : { QPalette::Active, QPalette::Inactive }) {
+    p.setColor (g, QPalette::WindowText, col (s->fg[state]));
+    p.setColor (g, QPalette::ButtonText, col (s->fg[state]));
+    p.setColor (g, QPalette::Text, col (s->text[state]));
+    if (gtk_widget_get_has_window (w)) p.setColor (g, QPalette::Window, col (s->bg[state]));
+  }
+  qw->setPalette (p);
+  if (gtk_widget_get_has_window (w)) qw->setAutoFillBackground (true);
+}
+
 void gtk_widget_set_state (GtkWidget *widget, GtkStateType state)
 {
   g_object_set_data (G_OBJECT (widget), "gtkqt-state", GINT_TO_POINTER (state));
+  if (gtkqt_api <= 2) state_colours (widget, state);
   gtk_widget_queue_draw (widget);
 }
 

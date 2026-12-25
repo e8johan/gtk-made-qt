@@ -1553,7 +1553,13 @@ public:
   {
     if (isFlat ()) return true;
     auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
-    if (!gw || gtkqt_api < 3) return false;
+    if (!gw) return false;
+    /* GTK 2: a subclass with its own expose handler draws itself (GIMP
+     * 2.10's GimpFrame chains past GtkFrame, so it has no shadow) */
+    if (gtkqt_api < 3) {
+      auto *fk = (GtkWidgetClass *) g_type_class_peek (GTK_TYPE_FRAME);
+      return fk && G_OBJECT_TYPE (gw) != GTK_TYPE_FRAME && GTK_WIDGET_GET_CLASS (gw)->expose_event != fk->expose_event;
+    }
     const GtkQtCssBox &b = border_cache.get (gw, { "border" });
     return b.set && !b.border[0] && !b.border[1] && !b.border[2] && !b.border[3] && !b.padding[0] && !b.padding[1] && !b.padding[2] && !b.padding[3];
   }
@@ -1584,9 +1590,19 @@ public:
     QStyleOptionGroupBox opt;
     initStyleOption (&opt);
     if (borderless ()) opt.subControls &= ~QStyle::SC_GroupBoxFrame;
-    if (bold_title) { QFont f = font (); f.setBold (true); p.setFont (f); }
+    if (bold_title) { QFont f = font (); f.setBold (true); p.setFont (f); opt.fontMetrics = QFontMetrics (f); }
     p.drawComplexControl (QStyle::CC_GroupBox, opt);
   }
+  /* a bold title is wider than Qt measures it */
+  int bold_extra () const
+  {
+    if (!bold_title || title ().isEmpty ()) return 0;
+    QFont f = font ();
+    f.setBold (true);
+    return qMax (0, QFontMetrics (f).horizontalAdvance (title ()) - fontMetrics ().horizontalAdvance (title ()));
+  }
+  QSize minimumSizeHint () const override { QSize s = QGroupBox::minimumSizeHint (); s.rwidth () += bold_extra (); return s; }
+  QSize sizeHint () const override { QSize s = QGroupBox::sizeHint (); s.rwidth () += bold_extra (); return s; }
 };
 
 static QObject *frame_create (GtkWidget *)
@@ -1635,7 +1651,14 @@ static void gtk_frame_class_init (GtkFrameClass *klass)
               [] (GObject *o, const GValue *v) { gtk_frame_set_shadow_type (GTK_FRAME (o), (GtkShadowType) g_value_get_enum (v)); },
               [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_frame_get_shadow_type (GTK_FRAME (o))); });
   gtkqt_prop (klass, g_param_spec_float ("label-xalign", nullptr, nullptr, 0, 1, 0, RW),
-              [] (GObject *o, const GValue *v) { gtk_frame_set_label_align (GTK_FRAME (o), g_value_get_float (v), 0.5); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_frame_set_label_align (GTK_FRAME (o), g_value_get_float (v), 0.5); },
+              [] (GObject *o, GValue *v) { gfloat x; gtk_frame_get_label_align (GTK_FRAME (o), &x, nullptr); g_value_set_float (v, x); });
+  gtkqt_prop (klass, g_param_spec_float ("label-yalign", nullptr, nullptr, 0, 1, 0.5, RW),
+              [] (GObject *, const GValue *) {},
+              [] (GObject *o, GValue *v) { gfloat y; gtk_frame_get_label_align (GTK_FRAME (o), nullptr, &y); g_value_set_float (v, y); });
+  gtkqt_prop (klass, g_param_spec_object ("label-widget", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
+              [] (GObject *o, const GValue *v) { gtk_frame_set_label_widget (GTK_FRAME (o), (GtkWidget *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_frame_get_label_widget (GTK_FRAME (o))); });
 }
 
 static QObject *alignment_create (GtkWidget *)
@@ -1749,7 +1772,18 @@ static void frame_title_sync (GtkWidget *label, GParamSpec *pspec, GtkFrame *fra
   g->update ();
 }
 
+static void frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget);
+/* programs follow the label widget (GIMP 2.10's frames make it bold) */
 void gtk_frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
+{
+  GtkWidget *before = gtk_frame_get_label_widget (frame);
+  frame_set_label_widget (frame, label_widget);
+  if (gtk_frame_get_label_widget (frame) != before) {
+    g_object_notify (G_OBJECT (frame), "label-widget");
+    g_object_notify (G_OBJECT (frame), "label");
+  }
+}
+static void frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
 {
   GObject *o = G_OBJECT (frame);
   if (auto *old = (GtkWidget *) g_object_get_data (o, "gtkqt-frame-label")) {

@@ -68,9 +68,49 @@ static void uri_hook (GtkLinkButton *b, const gchar *link, gpointer d)
 static int combo_changes;
 static void combo_changed_cb (GtkComboBox *c, gpointer d) { (void) c; (void) d; combo_changes++; }
 
+static guint pixel_at (GtkWidget *w, int x, int y)
+{
+  GdkPixbuf *pb = gdk_pixbuf_get_from_drawable (NULL, gtk_widget_get_window (w), NULL, x, y, 0, 0, 1, 1);
+  if (!pb) return 0;
+  const guchar *d = gdk_pixbuf_get_pixels (pb);
+  guint v = (d[0] << 16) | (d[1] << 8) | d[2];
+  g_object_unref (pb);
+  return v;
+}
+static gboolean quit_soon (gpointer d) { (void) d; gtk_main_quit (); return FALSE; }
+
+/* an event box set SELECTED shows bg[SELECTED], also when its theme's
+ * colours come later; the label inside paints no bg[NORMAL] over it (a
+ * label has no window); GIMP 2.10's Preferences page header */
+static int test_state_colours (void)
+{
+  gtk_rc_parse_string ("style \"gtkqt-state-test\" { bg[NORMAL] = \"#404040\" bg[SELECTED] = \"#808080\" }\n"
+                       "widget \"*statetest*\" style \"gtkqt-state-test\"\n");
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *e = gtk_event_box_new ();
+  gtk_widget_set_name (e, "statetest");
+  gtk_widget_set_state (e, GTK_STATE_SELECTED);
+  gtk_container_add (GTK_CONTAINER (win), e);
+  GtkWidget *l = gtk_label_new ("header");
+  gtk_misc_set_alignment (GTK_MISC (l), 0, 0.5);
+  gtk_container_add (GTK_CONTAINER (e), l);
+  gtk_widget_set_size_request (win, 200, 40);
+  gtk_widget_show_all (win);
+  g_timeout_add (300, quit_soon, NULL);
+  gtk_main ();
+  CHECK (pixel_at (e, 190, 2) == 0x808080);
+  gtk_widget_set_state (e, GTK_STATE_NORMAL);
+  g_timeout_add (100, quit_soon, NULL);
+  gtk_main ();
+  CHECK (pixel_at (e, 190, 2) == 0x404040);
+  gtk_widget_destroy (win);
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
+  if (test_state_colours ()) return 1;
 
   /* a notebook without tabs is as wide as its pages, not as its tab
    * labels (GIMP 2.10's Preferences: 30 pages under one hidden bar) */
