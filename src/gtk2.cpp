@@ -6737,14 +6737,30 @@ guint gtk_label_get_mnemonic_keyval (GtkLabel *label)
 
 /* sizes asked of any widget: its class's (a program's) or Qt's */
 GtkSizeRequestMode gtk_widget_get_request_mode (GtkWidget *w) { return GTK_WIDGET_GET_CLASS (w)->get_request_mode (w); }
-void gtk_widget_get_preferred_width (GtkWidget *w, gint *minimum, gint *natural) { GTK_WIDGET_GET_CLASS (w)->get_preferred_width (w, minimum, natural); }
-void gtk_widget_get_preferred_height (GtkWidget *w, gint *minimum, gint *natural) { GTK_WIDGET_GET_CLASS (w)->get_preferred_height (w, minimum, natural); }
+/* as GTK: the class's sizes, raised to the size request (and CSS min sizes) */
+static void request_floor (GtkWidget *w, bool horizontal, gint *minimum, gint *natural)
+{
+  QSize f = gtkqt_request_floor (w);
+  int v = horizontal ? f.width () : f.height ();
+  if (minimum && *minimum < v) *minimum = v;
+  if (natural && *natural < v) *natural = v;
+}
+void gtk_widget_get_preferred_width (GtkWidget *w, gint *minimum, gint *natural)
+{
+  GTK_WIDGET_GET_CLASS (w)->get_preferred_width (w, minimum, natural);
+  request_floor (w, true, minimum, natural);
+}
+void gtk_widget_get_preferred_height (GtkWidget *w, gint *minimum, gint *natural)
+{
+  GTK_WIDGET_GET_CLASS (w)->get_preferred_height (w, minimum, natural);
+  request_floor (w, false, minimum, natural);
+}
 void gtk_widget_get_preferred_height_for_width (GtkWidget *w, gint width, gint *minimum, gint *natural)
 {
-  GTK_WIDGET_GET_CLASS (w)->get_preferred_height_for_width (w, width, minimum, natural);
+  GTK_WIDGET_GET_CLASS (w)->get_preferred_height_for_width (w, width, minimum, natural);  request_floor (w, false, minimum, natural);
 }
 void gtk_widget_get_preferred_width_for_height (GtkWidget *w, gint height, gint *minimum, gint *natural)
 {
-  GTK_WIDGET_GET_CLASS (w)->get_preferred_width_for_height (w, height, minimum, natural);
+  GTK_WIDGET_GET_CLASS (w)->get_preferred_width_for_height (w, height, minimum, natural);  request_floor (w, true, minimum, natural);
 }
 } /* extern "C" */

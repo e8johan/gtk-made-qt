@@ -46,6 +46,19 @@ void gtkqt_ensure_app (void);      /* create the QApplication if needed */
 /* ---------- per-widget private data ---------- */
 class GtkQtBridge;
 
+struct GtkQtCssBox {
+  int padding[4] = { 0, 0, 0, 0 }, border[4] = { 0, 0, 0, 0 }, margin[4] = { 0, 0, 0, 0 };
+  int min_width = -1, min_height = -1;
+  unsigned bg = 0;      /* background-color as 0xAARRGGBB, if bg_set */
+  bool bg_set = false;
+  unsigned border_color = 0;   /* 0xAARRGGBB, if border_color_set */
+  bool border_color_set = false;
+  bool set = false;
+};
+/* GTK 3/4: the CSS box of a widget's own node, as last applied
+ * (gtkqt_css_box_update, after each restyle) */
+void gtkqt_css_box_update (GtkWidget *w);
+
 struct _GtkWidgetPrivate {
   QPointer<QObject> obj;           /* QWidget, or QAction for menu items */
   QPointer<QObject> inner;         /* type-specific "interesting" object if different */
@@ -63,6 +76,8 @@ struct _GtkWidgetPrivate {
   bool hexpand_set = false, vexpand_set = false;
   GtkAlign halign = GTK_ALIGN_FILL, valign = GTK_ALIGN_FILL;
   int margin_start = 0, margin_end = 0, margin_top = 0, margin_bottom = 0;
+  GtkQtCssBox css_box;          /* plain widgets: margin, border, padding, min size */
+  bool css_paints = false;      /* draws its own background inside the margin, or a border */
   int width_request = -1, height_request = -1;
   gint events = 0;
 
@@ -165,6 +180,7 @@ void gtkqt_defer_delete (QObject *obj);
 void gtkqt_queue_check_resize (GtkWidget *widget);   /* "check-resize" on its toplevel, from an idle */
 void gtkqt_sync_visible (GtkWidget *widget);      /* push priv->visible to the Qt widget */
 void gtkqt_apply_size_request (GtkWidget *widget);
+QSize gtkqt_request_floor (GtkWidget *widget);   /* size request and CSS min sizes */
 class QScrollBar;
 GtkAdjustment *gtkqt_scrollbar_adjustment (GObject *owner, const char *key, QScrollBar *sb);   /* in step with the scroll bar */
 void gtkqt_sync_public_children (GtkWidget *w);   /* GTK 2 public children fields (GtkBox, GtkMenuShell) */
@@ -349,15 +365,6 @@ QList<GtkBindingSet *> gtkqt_css_binding_sets (GtkWidget *widget);  /* -gtk-key-
 /* the CSS box of an internal node below a widget, e.g. {"header", "tabs",
  * "tab"} under a notebook: sides are top, right, bottom, left; false when
  * no rule sets any of it. The generation changes when providers do. */
-struct GtkQtCssBox {
-  int padding[4] = { 0, 0, 0, 0 }, border[4] = { 0, 0, 0, 0 }, margin[4] = { 0, 0, 0, 0 };
-  int min_width = -1, min_height = -1;
-  unsigned bg = 0;      /* background-color as 0xAARRGGBB, if bg_set */
-  bool bg_set = false;
-  unsigned border_color = 0;   /* 0xAARRGGBB, if border_color_set */
-  bool border_color_set = false;
-  bool set = false;
-};
 /* the box of a widget's node, looked up again when the style sheets change
  * or the widget moves to another window (its ancestors decide) */
 /* sent to a widget whose size may have changed without Qt knowing (it

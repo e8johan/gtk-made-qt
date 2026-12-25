@@ -683,9 +683,37 @@ static void toggle_connect (GtkWidget *w, QAbstractButton *b)
  * stays Qt's. */
 class GtkQtPushButton : public QPushButton {
 public:
+  /* a text button the program's CSS gives padding or a minimum size:
+   * GTK's sum of content, padding and border. Sides the CSS leaves at 0
+   * keep Qt's own margins, a border it leaves out Qt's frame. */
+  QSize css_text_size (QSize qt) const
+  {
+    auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
+    if (gtkqt_api < 3 || !gw || !gw->priv || gw->priv->destroyed) return qt;
+    const GtkQtCssBox &b = box_cache.get (gw, {});
+    bool pad = b.padding[0] + b.padding[1] + b.padding[2] + b.padding[3] > 0;
+    if (!b.set || (!pad && b.min_width < 0 && b.min_height < 0)) return qt;
+    QFontMetrics fm (font ());
+    QSize c = fm.size (Qt::TextShowMnemonic, text ());
+    if (!icon ().isNull ()) {
+      c.rwidth () += iconSize ().width () + (text ().isEmpty () ? 0 : 4);
+      c.setHeight (qMax (c.height (), iconSize ().height ()));
+    }
+    int frame = qMax (1, style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, nullptr, this));
+    int bd[4];
+    bool has_border = b.border[0] + b.border[1] + b.border[2] + b.border[3] > 0;
+    for (int i = 0; i < 4; i++) bd[i] = has_border ? b.border[i] : frame;
+    /* (Qt's own hint: the minimum hint calls the virtual one, ours) */
+    QSize nat = QPushButton::sizeHint ();
+    int ph = pad ? b.padding[1] + b.padding[3] : qMax (0, nat.width () - c.width () - 2 * frame);
+    int pv = pad ? b.padding[0] + b.padding[2] : qMax (0, nat.height () - c.height () - 2 * frame);
+    if (!pad && b.min_width >= 0) ph = qMax (0, style ()->pixelMetric (QStyle::PM_ButtonMargin, nullptr, this));
+    return QSize (qMax (b.min_width, c.width ()) + ph + bd[1] + bd[3], qMax (b.min_height, c.height ()) + pv + bd[0] + bd[2]);
+  }
   QSize gtk_size (QSize qt) const
   {
-    if (!text ().isEmpty () || !icon ().isNull () || !layout ()) return qt;
+    if (!text ().isEmpty () || !icon ().isNull ()) return css_text_size (qt);
+    if (!layout ()) return qt;
     /* the theme's box ("GimpDock button { padding: 0 2px }") around the child */
     auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
     GtkQtCssBox css_box = gw ? box_cache.get (gw, {}) : GtkQtCssBox ();
@@ -1635,9 +1663,34 @@ public:
   }
   /* gtk_entry_set_width_chars: the entry asks for so many characters
    * (Qt's hint is 17 'x' wide; its margins and icons are kept) */
+  /* GTK 3/4: the program's CSS padding goes around the text, min-width
+   * and min-height size the content box (the frame is Qt's unless the CSS
+   * gives a border) */
+  mutable GtkQtCssBoxCache box_cache;
+  const GtkQtCssBox *css_box () const
+  {
+    if (gtkqt_api < 3 || !alive ()) return nullptr;
+    const GtkQtCssBox &b = box_cache.get (gw, {});
+    if (!b.set) return nullptr;
+    QMargins m (b.padding[3], b.padding[0], b.padding[1], b.padding[2]);
+    if (textMargins () != m) const_cast<GtkQtLineEdit *> (this)->setTextMargins (m);
+    return &b;
+  }
+  QSize css_size (QSize h) const
+  {
+    const GtkQtCssBox *b = css_box ();
+    if (!b) return h;
+    int frame = style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, nullptr, this);
+    bool has_border = b->border[0] + b->border[1] + b->border[2] + b->border[3] > 0;
+    int bh = has_border ? b->border[1] + b->border[3] : 2 * frame, bv = has_border ? b->border[0] + b->border[2] : 2 * frame;
+    if (b->min_width > 0) h.setWidth (qMax (h.width (), b->min_width + b->padding[1] + b->padding[3] + bh));
+    if (b->min_height > 0) h.setHeight (qMax (h.height (), b->min_height + b->padding[0] + b->padding[2] + bv));
+    return h;
+  }
   QSize sizeHint () const override
   {
-    QSize h = QLineEdit::sizeHint ();
+    css_box ();
+    QSize h = css_size (QLineEdit::sizeHint ());
     QVariant wc = property ("_gtkqt_width_chars");
     if (wc.isValid () && wc.toInt () > 0) {
       QFontMetrics fm (font ());
@@ -1648,7 +1701,9 @@ public:
   }
   QSize minimumSizeHint () const override
   {
+    css_box ();
     QSize m = QLineEdit::minimumSizeHint ();
+    if (const GtkQtCssBox *b = css_box (); b && b->min_height > 0) m.setHeight (css_size (m).height ());
     QVariant wc = property ("_gtkqt_width_chars");
     if (wc.isValid () && wc.toInt () > 0) m.setWidth (qMax (m.width (), sizeHint ().width ()));
     return m;

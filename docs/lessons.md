@@ -658,3 +658,24 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   was finalized; GtkWidget's dispose now clears it on Qt descendants.
 - Show events also reach QWindow objects: an application event filter
   must qobject_cast to QWidget before calling widget methods.
+
+## CSS boxes on widgets
+
+- GTK 3/4 put a widget's CSS margin, border and padding around its content.
+  We apply them where Qt draws a bare area (labels, images, boxes, grids,
+  event boxes) as contents margins, and draw the background inside the
+  margin and the border ourselves, before the widget paints (its fill is
+  turned off: Qt's autofill would cover the margin). Buttons and entries
+  take padding and min sizes in their size hints, with Qt's frame where
+  the CSS sets no border; others keep Qt's metrics.
+- GTK's own widget margins (gtk_widget_set_margin_*) are also outside the
+  CSS background: Mousepad's root warning label (margins 6/3, a red
+  background) is an inset bar in GTK, not a full-width one.
+- QPushButton::minimumSizeHint calls the virtual sizeHint: a size function
+  that works out "Qt's own margins" from the hint it is given gets its own
+  result back. Ask the base class's sizeHint explicitly.
+- gtk_widget_get_preferred_size/width/height raise the class's sizes to
+  the size request (and CSS min sizes), as GTK does; the class functions
+  themselves do not.
+- Compare GIMP runs in the same backend: the offscreen and xcb platforms
+  lay out GIMP's tool options a few pixels differently.

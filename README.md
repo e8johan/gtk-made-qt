@@ -237,7 +237,7 @@ cairo, Pango, CMake. GLib, cairo and Pango are plain C libraries, not GTK.
 | Images | GdkPixbuf (the whole gdk-pixbuf 2 API on QImage: loading, the incremental loader, animations, formats, scaling and compositing, saving), GtkImage with animations, GtkStatusIcon |
 | Devices | GdkDevice with GTK 2's fields: tablet pens and erasers (pressure, tilt) as extension events, proximity, pointer and keyboard grabs, cursors (pixmap and pixbuf cursors) |
 | Accessibility | GtkAccessible and libgailutil (GailTextUtil, gail_misc) on the real ATK, for libraries such as libgnomecanvas |
-| Styling | gtkrc and CSS for what is the program's, not the theme's: colours (fg/bg/text/base, `color`, `background-color`), fonts, key bindings (`binding`/`@binding-set`) and key themes such as Emacs; rc styles by class, widget and widget_class paths; CSS on node and type names, `#name`, `.class`, state pseudo-classes (on ancestors too: `button:checked label`), `:focus`, `:backdrop`, `:focus-within` (GTK 4), `:first-child`/`:last-child`/`:nth-child()`, `:not()`, the `>`, `+` and `~` combinators (restyled when focus, hover, state or the shown siblings change), `@define-color`, provider priorities, per-widget providers; settings from `~/.gtkrc-2.0` and `settings.ini`. The program's own `modify_*`/`override_*` win, as in GTK |
+| Styling | gtkrc and CSS for what is the program's, not the theme's: colours (fg/bg/text/base, `color`, `background-color`), fonts, key bindings (`binding`/`@binding-set`) and key themes such as Emacs; rc styles by class, widget and widget_class paths; CSS on node and type names, `#name`, `.class`, state pseudo-classes (on ancestors too: `button:checked label`), `:focus`, `:backdrop`, `:focus-within` (GTK 4), `:first-child`/`:last-child`/`:nth-child()`, `:not()`, the `>`, `+` and `~` combinators (restyled when focus, hover, state or the shown siblings change), padding, borders, margins and min sizes of labels, images, boxes, grids and event boxes (padding and min sizes of buttons and entries), `@define-color`, provider priorities, per-widget providers; settings from `~/.gtkrc-2.0` and `settings.ini`. The program's own `modify_*`/`override_*` win, as in GTK |
 | Other | GtkBuilder, GtkSettings, stock items and icon factories, key bindings, the accel map, GtkClipboard (text, images, program-provided targets, target lists), GTK 4's GdkClipboard and GdkContentProvider, drag and drop (GTK 2/3 sources and destinations, GTK 4 GtkDragSource and GtkDropTarget), GdkRegion |
 
 Tests: `tests/` (run at all API levels) and every example, headless, via
@@ -255,11 +255,14 @@ same size:
 
 ## What is missing
 
-- Themes: the look is Qt's. Theme gtkrc files, engines, pixmaps and CSS
-  about borders, padding, images, transitions and animations are ignored
-  for widgets (internal nodes such as notebook tabs take padding, borders
-  and minimum sizes); pseudo-elements (`::before`) and `:link`,
-  `:indeterminate`, `:drop(active)` are not matched.
+- Themes: the look is Qt's. Theme gtkrc files, engines and pixmaps are
+  ignored; CSS padding, borders, margins and minimum sizes apply to labels,
+  images, boxes, grids and event boxes (and padding and minimum sizes to
+  buttons and entries), but other widgets keep Qt's metrics and frames, and
+  border radius, shadows, background images, transitions and animations are
+  ignored. Box rules with states (`button:hover { padding }`),
+  pseudo-elements (`::before`) and `:link`, `:indeterminate`,
+  `:drop(active)` are not matched.
 - GTK 4's list models work all at once: `incremental` is accepted but
   sorting and filtering finish before the call returns, and section
   sorters are ignored.

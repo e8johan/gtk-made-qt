@@ -1444,6 +1444,7 @@ void style_tree (GtkWidget *w, bool recurse)
 {
   if (!w || !w->priv || w->priv->destroyed) return;
   apply_props (w, compute_style (w));
+  gtkqt_css_box_update (w);
   if (!recurse || !GTK_IS_CONTAINER (w)) return;
   GList *kids = gtk_container_get_children (GTK_CONTAINER (w));
   for (GList *l = kids; l; l = l->next) style_tree ((GtkWidget *) l->data, true);

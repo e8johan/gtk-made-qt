@@ -1300,12 +1300,32 @@ static GtkRequisition program_requisition (GtkWidget *w)
   return r;
 }
 
+static void css_box_paint (GtkWidget *w, QWidget *qw);
+
+/* the least size the widget asks for whatever its content: its size
+ * request, and a plain widget's CSS min-width / min-height (which size its
+ * content box) */
+QSize gtkqt_request_floor (GtkWidget *w)
+{
+  GtkWidgetPrivate *p = w->priv;
+  if (!p) return QSize (0, 0);
+  QSize min (p->width_request > 0 ? p->width_request : 0, p->height_request > 0 ? p->height_request : 0);
+  const GtkQtCssBox &c = p->css_box;
+  if (c.min_width > 0)
+    min.setWidth (qMax (min.width (), c.min_width + c.padding[1] + c.padding[3] + c.border[1] + c.border[3]
+                                      + c.margin[1] + c.margin[3] + p->margin_start + p->margin_end));
+  if (c.min_height > 0)
+    min.setHeight (qMax (min.height (), c.min_height + c.padding[0] + c.padding[2] + c.border[0] + c.border[2]
+                                        + c.margin[0] + c.margin[2] + p->margin_top + p->margin_bottom));
+  return min;
+}
+
 void gtkqt_apply_size_request (GtkWidget *w)
 {
   QWidget *qw = qobject_cast<QWidget *> (w->priv->obj.data ());
   if (!qw) return;
   GtkWidgetPrivate *p = w->priv;
-  QSize min (p->width_request > 0 ? p->width_request : 0, p->height_request > 0 ? p->height_request : 0);
+  QSize min = gtkqt_request_floor (w);
   /* the requisition of a program class over one of our Qt widgets is its
    * minimum size, as GTK 2 never allocates less (a canvas asks itself) */
   if (program_requests_size (w) && !p->destroyed && !qw->property ("_gtkqt_draws").toBool ()) {
@@ -2002,6 +2022,7 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
     if (watched == w->priv->obj.data () && program_requests_size (w)) gtkqt_apply_size_request (w);
     return false;
   case QEvent::Paint:
+    if (watched == w->priv->obj.data () && w->priv->css_paints) css_box_paint (w, qw);
     /* GTK emits "draw" on every widget: Qt paints the widget, then the
      * program's handlers, or its subclass's draw (GimpSpinScale chains up
      * and draws its label over the entry), draw over it */
@@ -2523,6 +2544,10 @@ void gtk_widget_get_preferred_size (GtkWidget *widget, GtkRequisition *minimum, 
 {
   QWidget *qw = gtkqt_qw (widget);
   QSize mn = qw ? qw->minimumSizeHint () : QSize (), nat = qw ? qw->sizeHint () : QSize ();
+  /* as GTK: the size request raises both */
+  QSize floor = gtkqt_request_floor (widget);
+  mn = mn.expandedTo (floor);
+  nat = nat.expandedTo (floor);
   if (minimum) { minimum->width = mn.width (); minimum->height = mn.height (); }
   if (natural) { natural->width = nat.width (); natural->height = nat.height (); }
 }
@@ -2904,6 +2929,7 @@ GtkAlign gtk_widget_get_valign (GtkWidget *widget) { return widget->priv->valign
 
 /* Margins: applied as layout margins for containers, and as extra space
  * around the widget for everything else (via a Qt style sheet margin). */
+static void css_paint_update (GtkWidget *w);
 static void apply_margins (GtkWidget *widget)
 {
   QWidget *qw = gtkqt_qw (widget);
@@ -2912,13 +2938,111 @@ static void apply_margins (GtkWidget *widget)
   guint border = GTK_IS_CONTAINER (widget) ? GTK_CONTAINER (widget)->border_width : 0;
   if (GTK_IS_CONTAINER (widget) && gtkqt_content (widget) && gtkqt_content (widget)->layout ())
     qw = gtkqt_content (widget);
+  /* a plain widget's CSS box (zero for the others): margin, border and
+   * padding go around its content, as GTK's gadgets put them */
+  const GtkQtCssBox &c = p->css_box;
+  int l = p->margin_start + c.margin[3] + c.border[3] + c.padding[3];
+  int t = p->margin_top + c.margin[0] + c.border[0] + c.padding[0];
+  int r = p->margin_end + c.margin[1] + c.border[1] + c.padding[1];
+  int b = p->margin_bottom + c.margin[2] + c.border[2] + c.padding[2];
   if (qw->layout ()) {
-    qw->layout ()->setContentsMargins (p->margin_start + border, p->margin_top + border,
-                                       p->margin_end + border, p->margin_bottom + border);
+    qw->layout ()->setContentsMargins (l + border, t + border, r + border, b + border);
   } else {
-    qw->setContentsMargins (p->margin_start, p->margin_top, p->margin_end, p->margin_bottom);
+    qw->setContentsMargins (l, t, r, b);
   }
+  if (gtkqt_api >= 3) css_paint_update (widget);
 }
+
+} /* extern "C" */
+/* GTK 3/4 widgets whose CSS box we apply ourselves: the ones Qt draws as a
+ * bare area (labels, images, boxes, grids, event boxes). Buttons and
+ * entries take padding and minimum sizes in their size hints; the rest
+ * keep Qt's metrics and frames. */
+static bool css_plain (GtkWidget *w)
+{
+  if (gtkqt_api < 3 || !w->priv || w->priv->destroyed) return false;
+  QWidget *qw = gtkqt_qw (w);
+  if (!qw || qw->isWindow ()) return false;
+  if (GTK_IS_LABEL (w)) return !g_object_get_data (G_OBJECT (w), "gtkqt-button-text") && qobject_cast<QLabel *> (qw);
+  if (GTK_IS_IMAGE (w)) return qobject_cast<QLabel *> (qw) != nullptr;
+  if (GTK_IS_BOX (w) || GTK_IS_GRID (w) || GTK_IS_EVENT_BOX (w))
+    return qw->metaObject ()->className () == QByteArray ("QWidget") || qobject_cast<QFrame *> (qw) == nullptr
+           || static_cast<QFrame *> (qw)->frameShape () == QFrame::NoFrame;
+  return false;
+}
+
+/* a plain GTK 3/4 widget with a background and margins (its own or its
+ * CSS box's), or a CSS border: the background is drawn inside the margin
+ * and the border around the padding, as GTK does, instead of Qt filling
+ * the whole widget */
+static void css_paint_update (GtkWidget *w)
+{
+  QWidget *qw = gtkqt_qw (w);
+  if (!qw || !w->priv) return;
+  GtkWidgetPrivate *p = w->priv;
+  const GtkQtCssBox &box = p->css_box;
+  bool plain = css_plain (w);
+  bool margin = plain && (p->margin_start || p->margin_end || p->margin_top || p->margin_bottom), border = false;
+  for (int i = 0; i < 4; i++) { margin |= box.margin[i] > 0; border |= box.border[i] > 0; }
+  if (border && box.border_color_set && qAlpha (box.border_color) == 0) border = false;   /* transparent */
+  bool fill = qw->autoFillBackground () || qw->property ("_gtkqt_css_fill").toBool ();
+  bool paints = border || (margin && fill);
+  if (paints && fill && qw->autoFillBackground ()) {
+    qw->setAutoFillBackground (false);
+    qw->setProperty ("_gtkqt_css_fill", true);
+  } else if (!paints && qw->property ("_gtkqt_css_fill").toBool ()) {
+    qw->setProperty ("_gtkqt_css_fill", QVariant ());
+    qw->setAutoFillBackground (true);
+  }
+  if (paints != p->css_paints) qw->update ();
+  p->css_paints = paints;
+}
+
+void gtkqt_css_box_update (GtkWidget *w)
+{
+  if (gtkqt_api < 3 || !w->priv || w->priv->destroyed) return;
+  GtkQtCssBox box;
+  if (css_plain (w)) {
+    gtkqt_css_subnode_box (w, {}, &box);
+    if (!box.set) box = GtkQtCssBox ();
+  }
+  GtkQtCssBox &old = w->priv->css_box;
+  auto same = [] (const GtkQtCssBox &a, const GtkQtCssBox &b) {
+    for (int i = 0; i < 4; i++)
+      if (a.padding[i] != b.padding[i] || a.border[i] != b.border[i] || a.margin[i] != b.margin[i]) return false;
+    return a.min_width == b.min_width && a.min_height == b.min_height && a.border_color == b.border_color
+           && a.border_color_set == b.border_color_set;
+  };
+  QWidget *qw = gtkqt_qw (w);
+  if (same (old, box)) { css_paint_update (w); return; }
+  old = box;
+  apply_margins (w);
+  gtkqt_apply_size_request (w);
+  if (qw) { qw->updateGeometry (); qw->update (); }
+  gtkqt_queue_check_resize (w);
+}
+
+/* the background inside the margin and the border of a plain widget's CSS
+ * box, drawn under its content */
+static void css_box_paint (GtkWidget *w, QWidget *qw)
+{
+  const GtkQtCssBox &c = w->priv->css_box;
+  GtkWidgetPrivate *p = w->priv;
+  QRect r = qw->rect ().marginsRemoved (QMargins (p->margin_start + c.margin[3], p->margin_top + c.margin[0],
+                                                  p->margin_end + c.margin[1], p->margin_bottom + c.margin[2]));
+  if (r.isEmpty ()) return;
+  QPainter painter (qw);
+  if (qw->property ("_gtkqt_css_fill").toBool ())
+    painter.fillRect (r, qw->palette ().color (qw->backgroundRole ()));
+  /* CSS's default border colour is the text colour */
+  QColor bc = c.border_color_set ? QColor::fromRgba (c.border_color) : qw->palette ().color (qw->foregroundRole ());
+  if (bc.alpha () == 0) return;
+  if (c.border[0] > 0) painter.fillRect (QRect (r.left (), r.top (), r.width (), c.border[0]), bc);
+  if (c.border[2] > 0) painter.fillRect (QRect (r.left (), r.bottom () + 1 - c.border[2], r.width (), c.border[2]), bc);
+  if (c.border[3] > 0) painter.fillRect (QRect (r.left (), r.top (), c.border[3], r.height ()), bc);
+  if (c.border[1] > 0) painter.fillRect (QRect (r.right () + 1 - c.border[1], r.top (), c.border[1], r.height ()), bc);
+}
+extern "C" {
 
 void gtk_widget_set_margin_start (GtkWidget *widget, gint margin) { widget->priv->margin_start = margin; apply_margins (widget); }
 void gtk_widget_set_margin_end (GtkWidget *widget, gint margin) { widget->priv->margin_end = margin; apply_margins (widget); }
