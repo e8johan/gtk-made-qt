@@ -874,9 +874,29 @@ static void box_rebuild (GtkWidget *box)
     int widest = 0;
     for (GtkWidget *c : all)
       if (QWidget *cw = gtkqt_qw (c)) if (!cw->isHidden ()) widest = qMax (widest, d->orientation == Qt::Horizontal ? cw->sizeHint ().width () : cw->sizeHint ().height ());
-    bool first = true;
     auto stretch = [&] { l->addStretch (1); };
     int style = d->button_box_style;
+    /* secondary children (a dialog's Help) sit together at the other end */
+    QList<GtkWidget *> sec;
+    for (GtkWidget *c : all) if (g_object_get_data (G_OBJECT (c), "gtkqt-secondary-child")) sec << c;
+    for (GtkWidget *c : sec) all.removeOne (c);
+    auto add_group = [&] (const QList<GtkWidget *> &g) {
+      bool f = true;
+      for (GtkWidget *c : g) {
+        QWidget *cw = gtkqt_qw (c);
+        if (!cw) continue;
+        if (!f && d->spacing) l->addSpacing (d->spacing);
+        f = false;
+        if (d->orientation == Qt::Horizontal) cw->setMinimumWidth (widest); else cw->setMinimumHeight (widest);
+        l->addWidget (cw, 0);
+      }
+    };
+    if (!sec.isEmpty ()) {
+      if (style == GTK_BUTTONBOX_START) { add_group (all); stretch (); add_group (sec); }
+      else { add_group (sec); stretch (); add_group (all); if (style == GTK_BUTTONBOX_CENTER || style == GTK_BUTTONBOX_SPREAD) stretch (); }
+      return;
+    }
+    bool first = true;
     if (style == GTK_BUTTONBOX_END || style == GTK_BUTTONBOX_CENTER || style == GTK_BUTTONBOX_SPREAD) stretch ();
     for (GtkWidget *c : all) {
       QWidget *cw = gtkqt_qw (c);

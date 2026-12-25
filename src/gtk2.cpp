@@ -4755,7 +4755,18 @@ GtkWidget *gtk_font_chooser_dialog_new (const gchar *title, GtkWindow *parent)
 /* ======================================================================
  * Misc
  * ====================================================================== */
-void gtk_button_box_set_child_secondary (GtkButtonBox *, GtkWidget *, gboolean) {}
+void gtk_button_box_set_child_secondary (GtkButtonBox *widget, GtkWidget *child, gboolean is_secondary)
+{
+  g_return_if_fail (GTK_IS_BUTTON_BOX (widget) && GTK_IS_WIDGET (child));
+  g_object_set_data (G_OBJECT (child), "gtkqt-secondary-child", GINT_TO_POINTER (is_secondary != FALSE));
+  if (child->parent == GTK_WIDGET (widget)) gtkqt_box_relayout (GTK_WIDGET (widget));
+}
+
+gboolean gtk_button_box_get_child_secondary (GtkButtonBox *widget, GtkWidget *child)
+{
+  (void) widget;
+  return g_object_get_data (G_OBJECT (child), "gtkqt-secondary-child") != nullptr;
+}
 void gtk_viewport_set_shadow_type (GtkViewport *viewport, GtkShadowType type)
 {
   if (auto *f = qobject_cast<QFrame *> (gtkqt_qw (GTK_WIDGET (viewport))))

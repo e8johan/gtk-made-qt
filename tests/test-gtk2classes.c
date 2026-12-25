@@ -332,6 +332,17 @@ int main (int argc, char **argv)
   CHECK (GTK_MENU_SHELL (m2)->children->data == ib);
   gtk_widget_destroy (m2);
 
+  /* a dialog's Help button sits apart, at the start (secondary) */
+  GtkWidget *dlg = gtk_dialog_new_with_buttons ("d", NULL, 0, "_Help", GTK_RESPONSE_HELP, "_Close", GTK_RESPONSE_CLOSE, NULL);
+  GtkWidget *help = gtk_dialog_get_widget_for_response (GTK_DIALOG (dlg), GTK_RESPONSE_HELP);
+  GtkWidget *close = gtk_dialog_get_widget_for_response (GTK_DIALOG (dlg), GTK_RESPONSE_CLOSE);
+  CHECK (gtk_button_box_get_child_secondary (GTK_BUTTON_BOX (GTK_DIALOG (dlg)->action_area), help));
+  gtk_window_set_default_size (GTK_WINDOW (dlg), 400, 100);
+  gtk_widget_show_all (dlg);
+  for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (close->allocation.x - (help->allocation.x + help->allocation.width) > 100);
+  gtk_widget_destroy (dlg);
+
   gtk_widget_destroy (win);
   printf ("ok\n");
   return 0;
