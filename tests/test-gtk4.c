@@ -153,6 +153,13 @@ static GtkListItemFactory *cv_factory (int col)
   return f;
 }
 
+static int n_created;
+static GtkWidget *make_label (gpointer item, gpointer d)
+{
+  n_created++;
+  return gtk_label_new (gtk_string_object_get_string (item));
+}
+
 static gboolean dnd_timeout (gpointer d) { g_string_append (dnd_log, "timeout "); g_main_loop_quit (loop); return G_SOURCE_REMOVE; }
 
 int main (void)
@@ -429,6 +436,58 @@ int main (void)
     for (int i = 0; i < 5; i++) g_main_context_iteration (NULL, FALSE);
     CHECK (cv_setups[0] == cv_teardowns[0] && cv_setups[1] == cv_teardowns[1]);
     g_object_unref (c0);
+  }
+
+  /* ---- GTK 4's GtkListBox and GtkFlowBox API ---- */
+  {
+    GtkWidget *lb = gtk_list_box_new ();
+    GtkWidget *a = gtk_label_new ("a"), *b = gtk_label_new ("b");
+    gtk_list_box_append (GTK_LIST_BOX (lb), a);
+    gtk_list_box_append (GTK_LIST_BOX (lb), b);
+    GtkListBoxRow *r0 = gtk_list_box_get_row_at_index (GTK_LIST_BOX (lb), 0);
+    CHECK (GTK_IS_LIST_BOX_ROW (r0) && gtk_list_box_row_get_child (r0) == a);
+    gtk_list_box_remove (GTK_LIST_BOX (lb), b);   /* by the widget a row was made for */
+    CHECK (gtk_list_box_get_row_at_index (GTK_LIST_BOX (lb), 1) == NULL);
+    gtk_list_box_row_set_child (r0, gtk_label_new ("c"));
+    CHECK (strcmp (gtk_label_get_text (GTK_LABEL (gtk_list_box_row_get_child (r0))), "c") == 0);
+    gtk_list_box_set_show_separators (GTK_LIST_BOX (lb), TRUE);
+    CHECK (gtk_list_box_get_show_separators (GTK_LIST_BOX (lb)));
+    gtk_list_box_remove_all (GTK_LIST_BOX (lb));
+    CHECK (gtk_list_box_get_row_at_index (GTK_LIST_BOX (lb), 0) == NULL);
+    /* a bound model: only the changed items get new rows */
+    const char *words[] = { "one", "two", "three", NULL };
+    GtkStringList *sl = gtk_string_list_new (words);
+    n_created = 0;
+    gtk_list_box_bind_model (GTK_LIST_BOX (lb), G_LIST_MODEL (sl), make_label, NULL, NULL);
+    CHECK (n_created == 3);
+    GtkListBoxRow *keep = gtk_list_box_get_row_at_index (GTK_LIST_BOX (lb), 2);
+    gtk_list_box_select_row (GTK_LIST_BOX (lb), keep);
+    const char *ins[] = { "zero", NULL };
+    gtk_string_list_splice (sl, 0, 1, ins);   /* "one" becomes "zero" */
+    CHECK (n_created == 4);
+    CHECK (gtk_list_box_get_row_at_index (GTK_LIST_BOX (lb), 2) == keep && gtk_list_box_row_is_selected (keep));
+    GtkWidget *first = gtk_list_box_row_get_child (gtk_list_box_get_row_at_index (GTK_LIST_BOX (lb), 0));
+    CHECK (strcmp (gtk_label_get_text (GTK_LABEL (first)), "zero") == 0);
+    gtk_list_box_bind_model (GTK_LIST_BOX (lb), NULL, NULL, NULL, NULL);
+
+    GtkWidget *fb = gtk_flow_box_new ();
+    GtkWidget *x = gtk_label_new ("x");
+    gtk_flow_box_append (GTK_FLOW_BOX (fb), x);
+    gtk_flow_box_prepend (GTK_FLOW_BOX (fb), gtk_label_new ("w"));
+    GtkFlowBoxChild *c1 = gtk_flow_box_get_child_at_index (GTK_FLOW_BOX (fb), 1);
+    CHECK (gtk_flow_box_child_get_child (c1) == x);
+    gtk_flow_box_remove (GTK_FLOW_BOX (fb), x);
+    CHECK (gtk_flow_box_get_child_at_index (GTK_FLOW_BOX (fb), 1) == NULL);
+    n_created = 0;
+    gtk_flow_box_bind_model (GTK_FLOW_BOX (fb), G_LIST_MODEL (sl), make_label, NULL, NULL);
+    CHECK (n_created == 3 && gtk_flow_box_get_child_at_index (GTK_FLOW_BOX (fb), 3) == NULL);
+    gtk_string_list_append (sl, "four");
+    CHECK (n_created == 4 && gtk_flow_box_get_child_at_index (GTK_FLOW_BOX (fb), 3) != NULL);
+    gtk_flow_box_remove_all (GTK_FLOW_BOX (fb));
+    g_object_ref_sink (lb); g_object_unref (lb);
+    g_object_ref_sink (fb); g_object_unref (fb);
+    gtk_string_list_append (sl, "five");   /* the freed flow box is no longer told */
+    g_object_unref (sl);
   }
 
   /* ---- drag and drop between two labels ---- */

@@ -233,6 +233,17 @@ GType      gtk_flow_box_child_get_type (void) G_GNUC_CONST;
 GtkWidget *gtk_flow_box_new (void);
 GtkWidget *gtk_flow_box_child_new (void);
 void       gtk_flow_box_insert (GtkFlowBox *box, GtkWidget *widget, gint position);
+typedef GtkWidget *(*GtkFlowBoxCreateWidgetFunc) (gpointer item, gpointer user_data);
+void       gtk_flow_box_append (GtkFlowBox *box, GtkWidget *child);
+void       gtk_flow_box_prepend (GtkFlowBox *box, GtkWidget *child);
+void       gtk_flow_box_remove (GtkFlowBox *box, GtkWidget *widget);
+void       gtk_flow_box_remove_all (GtkFlowBox *box);
+void       gtk_flow_box_set_hadjustment (GtkFlowBox *box, GtkAdjustment *adjustment);
+void       gtk_flow_box_set_vadjustment (GtkFlowBox *box, GtkAdjustment *adjustment);
+void       gtk_flow_box_bind_model (GtkFlowBox *box, GListModel *model, GtkFlowBoxCreateWidgetFunc create_widget_func, gpointer user_data,
+                                    GDestroyNotify user_data_free_func);
+void       gtk_flow_box_child_set_child (GtkFlowBoxChild *self, GtkWidget *child);
+GtkWidget *gtk_flow_box_child_get_child (GtkFlowBoxChild *self);
 GtkFlowBoxChild *gtk_flow_box_get_child_at_index (GtkFlowBox *box, gint idx);
 GtkFlowBoxChild *gtk_flow_box_get_child_at_pos (GtkFlowBox *box, gint x, gint y);
 void       gtk_flow_box_set_homogeneous (GtkFlowBox *box, gboolean homogeneous);
@@ -318,6 +329,13 @@ void       gtk_list_box_row_set_selectable (GtkListBoxRow *row, gboolean selecta
 gboolean   gtk_list_box_row_get_selectable (GtkListBoxRow *row);
 void       gtk_list_box_row_set_header (GtkListBoxRow *row, GtkWidget *header);
 GtkWidget *gtk_list_box_row_get_header (GtkListBoxRow *row);
+void       gtk_list_box_append (GtkListBox *box, GtkWidget *child);
+void       gtk_list_box_remove (GtkListBox *box, GtkWidget *child);
+void       gtk_list_box_remove_all (GtkListBox *box);
+void       gtk_list_box_set_show_separators (GtkListBox *box, gboolean show_separators);
+gboolean   gtk_list_box_get_show_separators (GtkListBox *box);
+void       gtk_list_box_row_set_child (GtkListBoxRow *row, GtkWidget *child);
+GtkWidget *gtk_list_box_row_get_child (GtkListBoxRow *row);
 
 /* GtkEventBox (GTK 2/3) - just a bin */
 GTKQT_SIMPLE_TYPE (GtkEventBox, GtkBin)
