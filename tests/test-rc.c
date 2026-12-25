@@ -255,6 +255,20 @@ int main (int argc, char **argv)
   CHECK (key (entry, GDK_F6, 0));
   CHECK (strstr (gtk_entry_get_text (GTK_ENTRY (entry)), "6"));
 
+  /* style properties from rc styles (GIMP's themerc: GimpSpinScale::compact = 1) */
+  gtk_rc_parse_string ("style \"sp\" {\n  GtkWidget::focus-line-width = 7\n  GtkButton::inner_border = { 1, 2, 3, 4 }\n}\n"
+                       "class \"GtkButton\" style \"sp\"\n");
+  GtkWidget *sbtn = gtk_button_new_with_label ("s");
+  gtk_box_pack_start (GTK_BOX (gtk_bin_get_child (GTK_BIN (win))), sbtn, FALSE, FALSE, 0);
+  gint flw = 0;
+  GtkBorder *ib = NULL;
+  gtk_widget_style_get (sbtn, "focus-line-width", &flw, "inner-border", &ib, NULL);
+  CHECK (flw == 7);
+  CHECK (ib && ib->left == 1 && ib->right == 2 && ib->top == 3 && ib->bottom == 4);
+  gtk_border_free (ib);
+  gtk_widget_style_get (entry, "focus-line-width", &flw, NULL);
+  CHECK (flw != 7);                                         /* only buttons */
+
   gtk_widget_destroy (win);
   printf ("rc: all checks passed\n");
   return 0;

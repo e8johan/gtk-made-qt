@@ -29,9 +29,10 @@ struct StyleProps {
   QByteArray font;                   /* Pango font description string, merged */
   QList<QByteArray> bindings;        /* CSS -gtk-key-bindings: binding set names */
   bool has_bindings = false;
+  QHash<QByteArray, QByteArray> style_props;   /* rc "Type::name = value", key "Type::name" */
   bool operator== (const StyleProps &o) const
   {
-    if (font != o.font || bindings != o.bindings || colors.keys () != o.colors.keys ()) return false;
+    if (font != o.font || bindings != o.bindings || colors.keys () != o.colors.keys () || style_props != o.style_props) return false;
     for (auto it = colors.begin (); it != colors.end (); ++it) {
       const GdkColor &a = it.value (), &b = o.colors[it.key ()];
       if (a.red != b.red || a.green != b.green || a.blue != b.blue) return false;
@@ -59,6 +60,7 @@ void merge_props (StyleProps &into, const StyleProps &from)
   for (auto it = from.colors.begin (); it != from.colors.end (); ++it) into.colors[it.key ()] = it.value ();
   merge_font (into.font, from.font);
   if (from.has_bindings) { into.bindings = from.bindings; into.has_bindings = true; }
+  for (auto it = from.style_props.begin (); it != from.style_props.end (); ++it) into.style_props[it.key ()] = it.value ();
 }
 
 /* rc: named styles, and the paths they are attached to */
@@ -500,6 +502,20 @@ void rc_parse_style (Scanner &sc, const QByteArray &name)
       continue;
     }
     if (t.text == "engine") { sc.next (); sc.skip_block (); continue; }
+    int colons = t.text.indexOf ("::");
+    if (colons > 0 && sc.accept ('=')) {               /* GimpSpinScale::compact = 1 */
+      QByteArray key = t.text.left (colons) + "::" + t.text.mid (colons + 2).replace ('_', '-');
+      Tok v = sc.next ();
+      QByteArray val;
+      if (v.kind == Tok::Punct && v.text == "{") {     /* { left, right, top, bottom } */
+        for (Tok x = sc.next (); x.kind != Tok::End && !(x.kind == Tok::Punct && x.text == "}"); x = sc.next ())
+          if (x.kind != Tok::Punct || x.text == "-") val += x.text + (x.text == "-" ? "" : " ");
+        val = "{" + val.trimmed () + "}";
+      } else if (v.kind == Tok::String) val = "\"" + v.text + "\"";
+      else val = v.text;
+      st.props.style_props.insert (key, val);
+      continue;
+    }
     if (sc.peek ().kind == Tok::Punct && sc.peek ().text == "{") { sc.skip_block (); continue; }
     /* bg_pixmap, font, fontset, xthickness, stock, GtkWidget::style-property ...: skipped token by token */
   }
@@ -1198,7 +1214,8 @@ bool widget_providers_exist = false;
 /* ---------------------------------------------------------------------
  * Applying
  * --------------------------------------------------------------------- */
-StyleProps compute_style (GtkWidget *w)
+/* what the rc styles attached to the widget give it */
+StyleProps rc_props (GtkWidget *w)
 {
   StyleProps out;
   /* rc: class < widget_class < widget, a derived class over its parent,
@@ -1229,6 +1246,12 @@ StyleProps compute_style (GtkWidget *w)
       if (it != rc_styles ().constEnd ()) merge_props (out, it->props);
     }
   }
+  return out;
+}
+
+StyleProps compute_style (GtkWidget *w)
+{
+  StyleProps out = rc_props (w);
   /* CSS: provider priority, then specificity, then order */
   struct CHit { guint prio; int spec, order; const CssRule *r; };
   QList<CHit> chits;
@@ -1526,6 +1549,8 @@ bool gtkqt_css_subnode_box (GtkWidget *w, const QList<QByteArray> &subnodes, Gtk
   return true;
 }
 
+bool set_style_value (QByteArray val, GValue *v, bool rc);
+
 /* gtk_widget_style_get from CSS, as GTK 3 does: the best matching
  * "-<OwnerType>-<name>" declaration, parsed for the property's type */
 bool gtkqt_css_style_property (GtkWidget *w, GParamSpec *ps, GValue *v)
@@ -1546,11 +1571,28 @@ bool gtkqt_css_style_property (GtkWidget *w, GParamSpec *ps, GValue *v)
   };
   collect (global_providers ());
   if (QList<ProviderRef> *own = widget_providers (w)) collect (*own);
-  if (hits.isEmpty ()) return false;
+  if (hits.isEmpty ()) {
+    /* gtkrc: "Type::name = value" in a style attached to the widget (GTK 2) */
+    if (rc_rules ().isEmpty ()) return false;
+    StyleProps rp = rc_props (w);
+    if (rp.style_props.isEmpty ()) return false;
+    QByteArray name = QByteArray (ps->name).replace ('_', '-');
+    for (GType t = G_OBJECT_TYPE (w); t; t = g_type_parent (t)) {
+      auto it = rp.style_props.constFind (QByteArray (g_type_name (t)) + "::" + name);
+      if (it != rp.style_props.constEnd ()) return set_style_value (it.value (), v, true);
+    }
+    return false;
+  }
   const Hit *best = &hits[0];
   for (const Hit &h : hits)
     if (h.prio > best->prio || (h.prio == best->prio && (h.spec > best->spec || (h.spec == best->spec && h.order > best->order)))) best = &h;
-  QByteArray val = best->r->value.trimmed ();
+  return set_style_value (best->r->value, v, false);
+}
+
+/* a style property's value from its text (CSS, or rc when rc) */
+bool set_style_value (QByteArray val, GValue *v, bool rc)
+{
+  val = val.trimmed ();
   if (val.size () >= 2 && (val[0] == '"' || val[0] == '\'')) val = val.mid (1, val.size () - 2);
   GType t = G_VALUE_TYPE (v);
   if (G_TYPE_IS_ENUM (t)) {
@@ -1607,6 +1649,14 @@ bool gtkqt_css_style_property (GtkWidget *w, GParamSpec *ps, GValue *v)
   }
   if (t == gtk_border_get_type ()) {
     int sides[4] = { 0, 0, 0, 0 };
+    if (rc && val.startsWith ('{')) {                  /* rc: { left, right, top, bottom } */
+      QList<QByteArray> n = val.mid (1, val.size () - 2).simplified ().split (' ');
+      GtkBorder b = { 0, 0, 0, 0 };
+      gint16 *f[4] = { &b.left, &b.right, &b.top, &b.bottom };
+      for (int i = 0; i < 4 && i < n.size (); i++) *f[i] = (gint16) n[i].toInt ();
+      g_value_set_boxed (v, &b);
+      return true;
+    }
     css_sides (val, sides);
     GtkBorder b = { (gint16) sides[3], (gint16) sides[1], (gint16) sides[0], (gint16) sides[2] };
     g_value_set_boxed (v, &b);
