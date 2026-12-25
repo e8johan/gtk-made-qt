@@ -34,6 +34,22 @@ static void gtk_dialog_init (GtkDialog *d)
   gtk_widget_show (d->vbox);
 }
 
+static void file_dialog_take_actions (GtkWidget *w, gpointer)
+{
+  GtkDialog *d = GTK_DIALOG (w);
+  auto *fd = gtkqt_q<QFileDialog> (w);
+  auto *box = fd ? fd->findChild<QDialogButtonBox *> (QStringLiteral ("buttonBox")) : nullptr;
+  if (!box || !d->action_area) return;
+  for (GList *l = d->action_area->priv->children; l; l = l->next) {
+    auto *child = (GtkWidget *) l->data;
+    auto *qb = qobject_cast<QAbstractButton *> (gtkqt_qw (child));
+    if (!qb || box->buttons ().contains (qb)) continue;
+    bool secondary = GTK_IS_BUTTON_BOX (d->action_area) && gtk_button_box_get_child_secondary (GTK_BUTTON_BOX (d->action_area), child);
+    box->addButton (qb, secondary ? QDialogButtonBox::HelpRole : QDialogButtonBox::ActionRole);
+    qb->setVisible (gtk_widget_get_visible (child));
+  }
+}
+
 /* the Qt window exists now (the class's own create hook): put the box in */
 static void dialog_constructed (GObject *o)
 {
@@ -43,7 +59,10 @@ static void dialog_constructed (GObject *o)
     gtk_container_add (GTK_CONTAINER (d), d->vbox);
     g_object_unref (d->vbox);   /* the window holds it now */
   }
-  /* file chooser: Qt draws everything itself; the box stays ours */
+  /* file chooser: Qt draws everything itself; the box stays ours, but
+   * buttons the program packs into its action area itself (GIMP's Help)
+   * go to Qt's button box when the dialog is shown */
+  else if (qw) g_signal_connect (d, "show", G_CALLBACK (file_dialog_take_actions), nullptr);
 }
 
 static void dialog_dispose (GObject *o)
@@ -177,6 +196,18 @@ void gtk_dialog_add_action_widget (GtkDialog *dialog, GtkWidget *child, gint res
       if (const char *label = gtk_button_get_label (GTK_BUTTON (child))) {
         QString text = g_str_has_prefix (label, "gtk-") ? gtkqt_stock_label (label) : gtkqt_mnemonic (label);
         fd->setLabelText (QFileDialog::Accept, text.remove ('&'));
+      }
+    } else if (response_id == GTK_RESPONSE_HELP) {
+      /* a button of its own (GIMP's file dialogs have Help): in the
+       * dialog's button box, apart at the start as GTK puts it */
+      auto *box = fd->findChild<QDialogButtonBox *> (QStringLiteral ("buttonBox"));
+      auto *qb = qobject_cast<QAbstractButton *> (gtkqt_qw (child));
+      if (box && qb) {
+        g_object_ref_sink (child);
+        g_object_set_data_full (G_OBJECT (dialog), "gtkqt-help-action", child, g_object_unref);
+        box->addButton (qb, QDialogButtonBox::HelpRole);
+        qb->setVisible (gtk_widget_get_visible (child));
+        return;
       }
     } else {
       g_object_set_data (G_OBJECT (dialog), "gtkqt-cancel-id", GINT_TO_POINTER (response_id));
