@@ -1001,9 +1001,29 @@ QFont gtkqt_monospace_font ()
   return f;
 }
 
+/* our own widget classes (not a program's) */
+static GQuark own_type_quark () { static GQuark q = g_quark_from_static_string ("gtkqt-own-type"); return q; }
+static void mark_own_type (gpointer klass) { g_type_set_qdata (G_TYPE_FROM_CLASS (klass), own_type_quark (), GINT_TO_POINTER (1)); }
+
 void gtkqt_set_create (GtkWidgetClass *klass, GtkQtCreateFunc create)
 {
   klass->gtkqt_create = (gpointer) create;
+  mark_own_type (klass);
+}
+
+/* is the container's add a program's (its container code calls
+ * gtk_widget_set_parent itself, as GIMP's wrap box does)? */
+static bool container_add_is_programs (GtkContainer *c)
+{
+  auto add = GTK_CONTAINER_GET_CLASS (c)->add;
+  GType t = G_OBJECT_TYPE (c);
+  while (t != GTK_TYPE_CONTAINER) {
+    GType p = g_type_parent (t);
+    auto *pk = (GtkContainerClass *) g_type_class_peek (p);
+    if (!pk || pk->add != add) break;
+    t = p;
+  }
+  return !g_type_get_qdata (t, own_type_quark ());
 }
 
 /* Program-defined widget classes that draw themselves (GTK 1/2 custom
@@ -2514,9 +2534,11 @@ GtkWidget *gtk_widget_get_parent (GtkWidget *widget) { return widget->parent; }
 
 void gtk_widget_set_parent (GtkWidget *widget, GtkWidget *parent)
 {
-  /* inside the container's add (a program's container, GTK 3): adopt it;
+  /* inside the container's add, or from a program's container code (its
+   * pack function, not through add): adopt it, as GTK only links it;
    * otherwise treat it like adding to the container */
-  if (GTK_IS_CONTAINER (parent) && g_object_get_data (G_OBJECT (parent), "gtkqt-adding") == widget)
+  if (GTK_IS_CONTAINER (parent) && (g_object_get_data (G_OBJECT (parent), "gtkqt-adding") == widget
+                                    || container_add_is_programs (GTK_CONTAINER (parent))))
     gtkqt_container_adopt (GTK_CONTAINER (parent), widget);
   else if (GTK_IS_CONTAINER (parent)) gtk_container_add (GTK_CONTAINER (parent), widget);
   else {
@@ -3067,6 +3089,7 @@ void gtkqt_set_place (GtkContainerClass *klass, GtkQtPlaceFunc place, GtkQtPlace
 {
   klass->gtkqt_place = (gpointer) place;
   klass->gtkqt_unplace = (gpointer) unplace;
+  mark_own_type (klass);
 }
 
 /* Default placement: append to the container QWidget's layout. */
