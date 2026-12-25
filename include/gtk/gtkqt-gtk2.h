@@ -1110,7 +1110,6 @@ void        gdk_window_get_root_coords (GdkWindow *window, gint x, gint y, gint 
 GdkPixmap  *gdk_offscreen_window_get_pixmap (GdkWindow *window);
 GdkRegion  *gdk_pango_layout_get_clip_region (PangoLayout *layout, gint x_origin, gint y_origin,
                                               const gint *index_ranges, gint n_ranges);
-void        gdk_notify_startup_complete (void);
 
 G_END_DECLS
 

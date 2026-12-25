@@ -345,7 +345,6 @@ void       gdk_window_shape_combine_region (GdkWindow *window, const cairo_regio
 void       gdk_window_input_shape_combine_region (GdkWindow *window, const cairo_region_t *shape_region, gint offset_x, gint offset_y);
 void       gtk_widget_shape_combine_region (GtkWidget *widget, cairo_region_t *region);
 void       gtk_widget_input_shape_combine_region (GtkWidget *widget, cairo_region_t *region);
-void       gdk_notify_startup_complete (void);
 void       gdk_notify_startup_complete_with_id (const gchar *startup_id);
 void       gdk_set_startup_id (const gchar *startup_id);
 void       gdk_window_unstick (GdkWindow *window);
