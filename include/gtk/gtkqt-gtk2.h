@@ -27,7 +27,99 @@ struct _GtkStyle {
   gint attach_count;
   gpointer priv;
 };
-typedef struct { GObjectClass parent_class; } GtkStyleClass;
+typedef struct _GtkSettings GtkSettings;
+typedef struct _GtkIconSource GtkIconSource;
+/* GtkRcStyle (GTK 2): a set of style settings, as a gtkrc style or a
+ * widget's modifier style (gtk_widget_modify_style) */
+typedef enum { GTK_RC_FG = 1 << 0, GTK_RC_BG = 1 << 1, GTK_RC_TEXT = 1 << 2, GTK_RC_BASE = 1 << 3 } GtkRcFlags;
+typedef struct _GtkRcStyle GtkRcStyle;
+typedef struct _GtkRcStyleClass GtkRcStyleClass;
+struct _GtkRcStyle {
+  GObject parent_instance;
+  gchar *name;
+  gchar *bg_pixmap_name[5];
+  PangoFontDescription *font_desc;
+  GtkRcFlags color_flags[5];
+  GdkColor fg[5];
+  GdkColor bg[5];
+  GdkColor text[5];
+  GdkColor base[5];
+  gint xthickness;
+  gint ythickness;
+  /*< private >*/
+  GArray *rc_properties;
+  GSList *rc_style_lists;
+  GSList *icon_factories;
+  guint engine_specified : 1;
+};
+struct _GtkRcStyleClass {
+  GObjectClass parent_class;
+  GtkRcStyle *(*create_rc_style) (GtkRcStyle *rc_style);
+  guint       (*parse)           (GtkRcStyle *rc_style, GtkSettings *settings, GScanner *scanner);
+  void        (*merge)           (GtkRcStyle *dest, GtkRcStyle *src);
+  GtkStyle   *(*create_style)    (GtkRcStyle *rc_style);
+  void (*_gtk_reserved1) (void);
+  void (*_gtk_reserved2) (void);
+  void (*_gtk_reserved3) (void);
+  void (*_gtk_reserved4) (void);
+};
+#define GTK_TYPE_RC_STYLE            (gtk_rc_style_get_type ())
+#define GTK_RC_STYLE(o)              (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RC_STYLE, GtkRcStyle))
+#define GTK_RC_STYLE_CLASS(k)        (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_RC_STYLE, GtkRcStyleClass))
+#define GTK_IS_RC_STYLE(o)           (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RC_STYLE))
+#define GTK_RC_STYLE_GET_CLASS(o)    (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_RC_STYLE, GtkRcStyleClass))
+GType       gtk_rc_style_get_type (void) G_GNUC_CONST;
+GtkRcStyle *gtk_rc_style_new (void);
+GtkRcStyle *gtk_rc_style_copy (GtkRcStyle *orig);
+void        gtk_rc_style_ref (GtkRcStyle *rc_style);
+void        gtk_rc_style_unref (GtkRcStyle *rc_style);
+void        gtk_widget_modify_style (GtkWidget *widget, GtkRcStyle *style);
+GtkRcStyle *gtk_widget_get_modifier_style (GtkWidget *widget);
+
+/* GtkStyleClass: GTK 2.24's, so programs set its drawing functions */
+typedef struct _GtkStyleClass {
+  GObjectClass parent_class;
+  void(*realize) (GtkStyle *style);
+  void(*unrealize) (GtkStyle *style);
+  void(*copy) (GtkStyle *style, GtkStyle *src);
+  GtkStyle *(*clone) (GtkStyle *style);
+  void(*init_from_rc) (GtkStyle *style, GtkRcStyle *rc_style);
+  void(*set_background) (GtkStyle *style, GdkWindow *window, GtkStateType state_type);
+  GdkPixbuf *(*render_icon) (GtkStyle *style, const GtkIconSource *source, GtkTextDirection direction, GtkStateType state, GtkIconSize size, GtkWidget *widget, const gchar *detail);
+  void(*draw_hline) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x1, gint x2, gint y);
+  void(*draw_vline) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint y1_, gint y2_, gint x);
+  void(*draw_shadow) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_polygon) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, GdkPoint *point, gint npoints, gboolean fill);
+  void(*draw_arrow) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, GtkArrowType arrow_type, gboolean fill, gint x, gint y, gint width, gint height);
+  void(*draw_diamond) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_string) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, const gchar *string);
+  void(*draw_box) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_flat_box) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_check) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_option) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_tab) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_shadow_gap) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkPositionType gap_side, gint gap_x, gint gap_width);
+  void(*draw_box_gap) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkPositionType gap_side, gint gap_x, gint gap_width);
+  void(*draw_extension) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkPositionType gap_side);
+  void(*draw_focus) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+  void(*draw_slider) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkOrientation orientation);
+  void(*draw_handle) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height, GtkOrientation orientation);
+  void(*draw_expander) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, GtkExpanderStyle expander_style);
+  void(*draw_layout) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, gboolean use_text, GdkRectangle *area, GtkWidget *widget, const gchar *detail, gint x, gint y, PangoLayout *layout);
+  void(*draw_resize_grip) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, GdkWindowEdge edge, gint x, gint y, gint width, gint height);
+  void(*draw_spinner) (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GdkRectangle *area, GtkWidget *widget, const gchar *detail, guint step, gint x, gint y, gint width, gint height);
+  void(*_gtk_reserved1) (void);
+  void(*_gtk_reserved2) (void);
+  void(*_gtk_reserved3) (void);
+  void(*_gtk_reserved4) (void);
+  void(*_gtk_reserved5) (void);
+  void(*_gtk_reserved6) (void);
+  void(*_gtk_reserved7) (void);
+  void(*_gtk_reserved8) (void);
+  void(*_gtk_reserved9) (void);
+  void(*_gtk_reserved10) (void);
+  void(*_gtk_reserved11) (void);
+} GtkStyleClass;
 #define GTK_TYPE_STYLE      (gtk_style_get_type ())
 #define GTK_STYLE(o)        (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_STYLE, GtkStyle))
 #define GTK_IS_STYLE(o)     (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_STYLE))
@@ -71,7 +163,6 @@ void gtk_paint_vline (GtkStyle *style, GdkWindow *window, GtkStateType state_typ
                       GtkWidget *widget, const gchar *detail, gint y1_, gint y2_, gint x);
 
 /* ---------- GtkSettings / resource files ---------- */
-typedef struct _GtkSettings GtkSettings;
 #define GTK_TYPE_SETTINGS (gtk_settings_get_type ())
 #define GTK_SETTINGS(o)   ((GtkSettings *) (o))
 GType        gtk_settings_get_type (void) G_GNUC_CONST;
@@ -98,6 +189,7 @@ gchar      **gtk_rc_get_default_files (void);
 gboolean     gtk_rc_reparse_all (void);
 void         gtk_rc_reset_styles (GtkSettings *settings);
 GOptionGroup *gtk_get_option_group (gboolean open_default_display);
+GOptionGroup *gtkqt_get_option_group (gboolean open_default_display, int api_version);
 
 /* ---------- stock items, icon factories, icon theme ---------- */
 typedef struct {
@@ -112,7 +204,6 @@ void     gtk_stock_add_static (const GtkStockItem *items, guint n_items);
 gboolean gtk_stock_lookup (const gchar *stock_id, GtkStockItem *item);
 
 typedef struct _GtkIconSet GtkIconSet;
-typedef struct _GtkIconSource GtkIconSource;
 typedef struct _GtkIconFactory GtkIconFactory;
 #define GTK_TYPE_ICON_FACTORY (gtk_icon_factory_get_type ())
 GType           gtk_icon_factory_get_type (void) G_GNUC_CONST;
@@ -124,6 +215,8 @@ void            gtk_icon_factory_remove_default (GtkIconFactory *factory);
 GtkIconSet     *gtk_icon_factory_lookup_default (const gchar *stock_id);
 GtkIconSet     *gtk_icon_set_new (void);
 GtkIconSet     *gtk_icon_set_new_from_pixbuf (GdkPixbuf *pixbuf);
+GType           gtk_icon_set_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_ICON_SET (gtk_icon_set_get_type ())
 GtkIconSet     *gtk_icon_set_ref (GtkIconSet *icon_set);
 void            gtk_icon_set_unref (GtkIconSet *icon_set);
 gboolean        gtk_icon_size_lookup (GtkIconSize size, gint *width, gint *height);
@@ -185,6 +278,7 @@ typedef gboolean (*GtkAccelGroupActivate) (GtkAccelGroup *accel_group, GObject *
 void     gtk_accel_group_connect (GtkAccelGroup *accel_group, guint accel_key, GdkModifierType accel_mods,
                                   guint accel_flags, GClosure *closure);
 gboolean gtk_accel_group_disconnect (GtkAccelGroup *accel_group, GClosure *closure);
+void     gtk_accel_group_connect_by_path (GtkAccelGroup *accel_group, const gchar *accel_path, GClosure *closure);
 GSList  *gtk_accel_groups_from_object (GObject *object);
 void     gtk_window_remove_accel_group (GtkWindow *window, GtkAccelGroup *accel_group);
 gboolean gtk_widget_remove_accelerator (GtkWidget *widget, GtkAccelGroup *accel_group, guint accel_key, GdkModifierType accel_mods);
@@ -360,7 +454,7 @@ typedef void (*GtkItemFactoryCallback) (void);
 #endif
 typedef void (*GtkItemFactoryCallback1) (gpointer callback_data, guint callback_action, GtkWidget *widget);
 typedef void (*GtkItemFactoryCallback2) (GtkWidget *widget, gpointer callback_data, guint callback_action);
-typedef gchar *(*GtkTranslateFunc) (const gchar *path, gpointer func_data);
+/* GtkTranslateFunc: gtkqt-menus.h */
 typedef struct {
   gchar *path;
   gchar *accelerator;
@@ -753,6 +847,107 @@ gboolean          gtk_recent_info_exists (GtkRecentInfo *info);
 gboolean          gtk_recent_info_match (GtkRecentInfo *info_a, GtkRecentInfo *info_b);
 GAppInfo         *gtk_recent_info_create_app_info (GtkRecentInfo *info, const gchar *app_name, GError **error);
 
+/* GtkRecentFilter and the GtkRecentChooser interface, with its widget,
+ * dialog and menu: lists of the recent manager's items */
+typedef struct _GtkRecentFilter GtkRecentFilter;
+typedef enum {
+  GTK_RECENT_FILTER_URI = 1 << 0, GTK_RECENT_FILTER_DISPLAY_NAME = 1 << 1, GTK_RECENT_FILTER_MIME_TYPE = 1 << 2,
+  GTK_RECENT_FILTER_APPLICATION = 1 << 3, GTK_RECENT_FILTER_GROUP = 1 << 4, GTK_RECENT_FILTER_AGE = 1 << 5
+} GtkRecentFilterFlags;
+typedef struct {
+  GtkRecentFilterFlags contains;
+  const gchar *uri;
+  const gchar *display_name;
+  const gchar *mime_type;
+  const gchar **applications;
+  const gchar **groups;
+  gint age;
+} GtkRecentFilterInfo;
+typedef gboolean (*GtkRecentFilterFunc) (const GtkRecentFilterInfo *filter_info, gpointer user_data);
+#define GTK_TYPE_RECENT_FILTER    (gtk_recent_filter_get_type ())
+#define GTK_RECENT_FILTER(o)      (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_FILTER, GtkRecentFilter))
+#define GTK_IS_RECENT_FILTER(o)   (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RECENT_FILTER))
+GType             gtk_recent_filter_get_type (void) G_GNUC_CONST;
+GtkRecentFilter  *gtk_recent_filter_new (void);
+void              gtk_recent_filter_set_name (GtkRecentFilter *filter, const gchar *name);
+const gchar      *gtk_recent_filter_get_name (GtkRecentFilter *filter);
+void              gtk_recent_filter_add_mime_type (GtkRecentFilter *filter, const gchar *mime_type);
+void              gtk_recent_filter_add_pattern (GtkRecentFilter *filter, const gchar *pattern);
+void              gtk_recent_filter_add_pixbuf_formats (GtkRecentFilter *filter);
+void              gtk_recent_filter_add_application (GtkRecentFilter *filter, const gchar *application);
+void              gtk_recent_filter_add_group (GtkRecentFilter *filter, const gchar *group);
+void              gtk_recent_filter_add_age (GtkRecentFilter *filter, gint days);
+void              gtk_recent_filter_add_custom (GtkRecentFilter *filter, GtkRecentFilterFlags needed, GtkRecentFilterFunc func,
+                                                gpointer data, GDestroyNotify data_destroy);
+GtkRecentFilterFlags gtk_recent_filter_get_needed (GtkRecentFilter *filter);
+gboolean          gtk_recent_filter_filter (GtkRecentFilter *filter, const GtkRecentFilterInfo *filter_info);
+
+typedef struct _GtkRecentChooser GtkRecentChooser;
+typedef struct { GTypeInterface base_iface; } GtkRecentChooserIface;
+typedef enum { GTK_RECENT_SORT_NONE, GTK_RECENT_SORT_MRU, GTK_RECENT_SORT_LRU, GTK_RECENT_SORT_CUSTOM } GtkRecentSortType;
+typedef gint (*GtkRecentSortFunc) (GtkRecentInfo *a, GtkRecentInfo *b, gpointer data);
+typedef enum { GTK_RECENT_CHOOSER_ERROR_NOT_FOUND, GTK_RECENT_CHOOSER_ERROR_INVALID_URI } GtkRecentChooserError;
+#define GTK_RECENT_CHOOSER_ERROR  (gtk_recent_chooser_error_quark ())
+#define GTK_TYPE_RECENT_CHOOSER   (gtk_recent_chooser_get_type ())
+#define GTK_RECENT_CHOOSER(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER, GtkRecentChooser))
+#define GTK_IS_RECENT_CHOOSER(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_RECENT_CHOOSER))
+GQuark            gtk_recent_chooser_error_quark (void);
+GType             gtk_recent_chooser_get_type (void) G_GNUC_CONST;
+void              gtk_recent_chooser_set_show_private (GtkRecentChooser *chooser, gboolean show_private);
+gboolean          gtk_recent_chooser_get_show_private (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_show_not_found (GtkRecentChooser *chooser, gboolean show_not_found);
+gboolean          gtk_recent_chooser_get_show_not_found (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_select_multiple (GtkRecentChooser *chooser, gboolean select_multiple);
+gboolean          gtk_recent_chooser_get_select_multiple (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_limit (GtkRecentChooser *chooser, gint limit);
+gint              gtk_recent_chooser_get_limit (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_local_only (GtkRecentChooser *chooser, gboolean local_only);
+gboolean          gtk_recent_chooser_get_local_only (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_show_tips (GtkRecentChooser *chooser, gboolean show_tips);
+gboolean          gtk_recent_chooser_get_show_tips (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_show_icons (GtkRecentChooser *chooser, gboolean show_icons);
+gboolean          gtk_recent_chooser_get_show_icons (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_sort_type (GtkRecentChooser *chooser, GtkRecentSortType sort_type);
+GtkRecentSortType gtk_recent_chooser_get_sort_type (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_sort_func (GtkRecentChooser *chooser, GtkRecentSortFunc sort_func, gpointer sort_data,
+                                                    GDestroyNotify data_destroy);
+gboolean          gtk_recent_chooser_set_current_uri (GtkRecentChooser *chooser, const gchar *uri, GError **error);
+gchar            *gtk_recent_chooser_get_current_uri (GtkRecentChooser *chooser);
+GtkRecentInfo    *gtk_recent_chooser_get_current_item (GtkRecentChooser *chooser);
+gboolean          gtk_recent_chooser_select_uri (GtkRecentChooser *chooser, const gchar *uri, GError **error);
+void              gtk_recent_chooser_unselect_uri (GtkRecentChooser *chooser, const gchar *uri);
+void              gtk_recent_chooser_select_all (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_unselect_all (GtkRecentChooser *chooser);
+GList            *gtk_recent_chooser_get_items (GtkRecentChooser *chooser);
+gchar           **gtk_recent_chooser_get_uris (GtkRecentChooser *chooser, gsize *length);
+void              gtk_recent_chooser_add_filter (GtkRecentChooser *chooser, GtkRecentFilter *filter);
+void              gtk_recent_chooser_remove_filter (GtkRecentChooser *chooser, GtkRecentFilter *filter);
+GSList           *gtk_recent_chooser_list_filters (GtkRecentChooser *chooser);
+void              gtk_recent_chooser_set_filter (GtkRecentChooser *chooser, GtkRecentFilter *filter);
+GtkRecentFilter  *gtk_recent_chooser_get_filter (GtkRecentChooser *chooser);
+
+GTKQT_SIMPLE_TYPE (GtkRecentChooserWidget, GtkVBox)
+GTKQT_SIMPLE_TYPE (GtkRecentChooserDialog, GtkDialog)
+GTKQT_SIMPLE_TYPE (GtkRecentChooserMenu, GtkMenu)
+#define GTK_TYPE_RECENT_CHOOSER_WIDGET (gtk_recent_chooser_widget_get_type ())
+#define GTK_TYPE_RECENT_CHOOSER_DIALOG (gtk_recent_chooser_dialog_get_type ())
+#define GTK_TYPE_RECENT_CHOOSER_MENU   (gtk_recent_chooser_menu_get_type ())
+#define GTK_RECENT_CHOOSER_WIDGET(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER_WIDGET, GtkRecentChooserWidget))
+#define GTK_RECENT_CHOOSER_DIALOG(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER_DIALOG, GtkRecentChooserDialog))
+#define GTK_RECENT_CHOOSER_MENU(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_RECENT_CHOOSER_MENU, GtkRecentChooserMenu))
+GType             gtk_recent_chooser_widget_get_type (void) G_GNUC_CONST;
+GType             gtk_recent_chooser_dialog_get_type (void) G_GNUC_CONST;
+GType             gtk_recent_chooser_menu_get_type (void) G_GNUC_CONST;
+GtkWidget        *gtk_recent_chooser_widget_new (void);
+GtkWidget        *gtk_recent_chooser_widget_new_for_manager (GtkRecentManager *manager);
+GtkWidget        *gtk_recent_chooser_dialog_new (const gchar *title, GtkWindow *parent, const gchar *first_button_text, ...);
+GtkWidget        *gtk_recent_chooser_dialog_new_for_manager (const gchar *title, GtkWindow *parent, GtkRecentManager *manager,
+                                                             const gchar *first_button_text, ...);
+GtkWidget        *gtk_recent_chooser_menu_new (void);
+GtkWidget        *gtk_recent_chooser_menu_new_for_manager (GtkRecentManager *manager);
+gboolean          gtk_recent_chooser_menu_get_show_numbers (GtkRecentChooserMenu *menu);
+void              gtk_recent_chooser_menu_set_show_numbers (GtkRecentChooserMenu *menu, gboolean show_numbers);
+
 /* GtkStatusIcon: a QSystemTrayIcon */
 typedef struct _GtkStatusIcon { GObject parent_instance; gpointer priv; } GtkStatusIcon;
 typedef struct _GtkStatusIconClass { GObjectClass parent_class; } GtkStatusIconClass;
@@ -822,6 +1017,101 @@ typedef struct _GtkBindingArg {
   GType arg_type;
   union { glong long_data; gdouble double_data; gchar *string_data; } d;
 } GtkBindingArg;
+
+/* ---------- more of GTK 2.24 (GIMP 2.10's calls) ---------- */
+/* icon sources: what an icon set is made of */
+GType          gtk_icon_source_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_ICON_SOURCE (gtk_icon_source_get_type ())
+GtkIconSource *gtk_icon_source_new (void);
+GtkIconSource *gtk_icon_source_copy (const GtkIconSource *source);
+void           gtk_icon_source_free (GtkIconSource *source);
+void           gtk_icon_source_set_filename (GtkIconSource *source, const gchar *filename);
+void           gtk_icon_source_set_icon_name (GtkIconSource *source, const gchar *icon_name);
+void           gtk_icon_source_set_pixbuf (GtkIconSource *source, GdkPixbuf *pixbuf);
+const gchar   *gtk_icon_source_get_filename (const GtkIconSource *source);
+const gchar   *gtk_icon_source_get_icon_name (const GtkIconSource *source);
+GdkPixbuf     *gtk_icon_source_get_pixbuf (const GtkIconSource *source);
+void           gtk_icon_source_set_direction (GtkIconSource *source, GtkTextDirection direction);
+void           gtk_icon_source_set_state (GtkIconSource *source, GtkStateType state);
+void           gtk_icon_source_set_size (GtkIconSource *source, GtkIconSize size);
+GtkTextDirection gtk_icon_source_get_direction (const GtkIconSource *source);
+GtkStateType   gtk_icon_source_get_state (const GtkIconSource *source);
+GtkIconSize    gtk_icon_source_get_size (const GtkIconSource *source);
+void           gtk_icon_source_set_direction_wildcarded (GtkIconSource *source, gboolean setting);
+void           gtk_icon_source_set_state_wildcarded (GtkIconSource *source, gboolean setting);
+void           gtk_icon_source_set_size_wildcarded (GtkIconSource *source, gboolean setting);
+gboolean       gtk_icon_source_get_direction_wildcarded (const GtkIconSource *source);
+gboolean       gtk_icon_source_get_state_wildcarded (const GtkIconSource *source);
+gboolean       gtk_icon_source_get_size_wildcarded (const GtkIconSource *source);
+void           gtk_icon_set_add_source (GtkIconSet *icon_set, const GtkIconSource *source);
+GtkIconSet    *gtk_icon_set_copy (GtkIconSet *icon_set);
+void           gtk_icon_set_get_sizes (GtkIconSet *icon_set, GtkIconSize **sizes, gint *n_sizes);
+GdkPixbuf     *gtk_icon_set_render_icon (GtkIconSet *icon_set, GtkStyle *style, GtkTextDirection direction, GtkStateType state,
+                                         GtkIconSize size, GtkWidget *widget, const gchar *detail);
+GdkPixbuf     *gtk_widget_render_icon (GtkWidget *widget, const gchar *stock_id, GtkIconSize size, const gchar *detail);
+GdkPixbuf     *gtk_widget_render_icon_pixbuf (GtkWidget *widget, const gchar *stock_id, GtkIconSize size);
+void           gtk_paint_arrow (GtkStyle *style, GdkWindow *window, GtkStateType state_type, GtkShadowType shadow_type,
+                                const GdkRectangle *area, GtkWidget *widget, const gchar *detail, GtkArrowType arrow_type,
+                                gboolean fill, gint x, gint y, gint width, gint height);
+void           gtk_paint_focus (GtkStyle *style, GdkWindow *window, GtkStateType state_type, const GdkRectangle *area,
+                                GtkWidget *widget, const gchar *detail, gint x, gint y, gint width, gint height);
+
+/* widgets */
+void       gtk_widget_map (GtkWidget *widget);
+void       gtk_widget_unmap (GtkWidget *widget);
+void       gtk_widget_push_composite_child (void);
+void       gtk_widget_pop_composite_child (void);
+void       gtk_widget_set_composite_name (GtkWidget *widget, const gchar *name);
+gchar     *gtk_widget_get_composite_name (GtkWidget *widget);
+void       gtk_widget_get_requisition (GtkWidget *widget, GtkRequisition *requisition);
+GdkWindow *gtk_widget_get_root_window (GtkWidget *widget);
+void       gtk_widget_reset_rc_styles (GtkWidget *widget);
+void       gtk_widget_set_colormap (GtkWidget *widget, GdkColormap *colormap);
+void       gtk_widget_style_attach (GtkWidget *widget);
+void       gtk_container_set_focus_chain (GtkContainer *container, GList *focusable_widgets);
+gboolean   gtk_container_get_focus_chain (GtkContainer *container, GList **focusable_widgets);
+void       gtk_container_unset_focus_chain (GtkContainer *container);
+void       gtk_container_propagate_expose (GtkContainer *container, GtkWidget *child, GdkEventExpose *event);
+void       gtk_alignment_get_padding (GtkAlignment *alignment, guint *padding_top, guint *padding_bottom,
+                                      guint *padding_left, guint *padding_right);
+void       gtk_misc_get_padding (GtkMisc *misc, gint *xpad, gint *ypad);
+GtkReliefStyle gtk_button_get_relief (GtkButton *button);
+gint       gtk_dialog_get_response_for_widget (GtkDialog *dialog, GtkWidget *widget);
+GdkWindow *gtk_entry_get_text_window (GtkEntry *entry);
+void       gtk_entry_set_icon_from_pixbuf (GtkEntry *entry, GtkEntryIconPosition icon_pos, GdkPixbuf *pixbuf);
+void       gtk_icon_view_set_orientation (GtkIconView *icon_view, GtkOrientation orientation);
+GtkOrientation gtk_icon_view_get_orientation (GtkIconView *icon_view);
+void       gtk_menu_reorder_child (GtkMenu *menu, GtkWidget *child, gint position);
+void       gtk_menu_shell_deactivate (GtkMenuShell *menu_shell);
+void       gtk_menu_shell_set_take_focus (GtkMenuShell *menu_shell, gboolean take_focus);
+gboolean   gtk_menu_shell_get_take_focus (GtkMenuShell *menu_shell);
+void       gtk_range_set_min_slider_size (GtkRange *range, gboolean min_size);
+gint       gtk_range_get_min_slider_size (GtkRange *range);
+gboolean   gtk_show_uri (GdkScreen *screen, const gchar *uri, guint32 timestamp, GError **error);
+gboolean   gtk_window_parse_geometry (GtkWindow *window, const gchar *geometry);
+void       gtk_window_reshow_with_initial_size (GtkWindow *window);
+void       gtk_accel_group_lock (GtkAccelGroup *accel_group);
+void       gtk_accel_group_unlock (GtkAccelGroup *accel_group);
+gboolean   gtk_accel_group_get_is_locked (GtkAccelGroup *accel_group);
+#define GTK_CONTAINER_WARN_INVALID_CHILD_PROPERTY_ID(object, property_id, pspec) \
+  G_OBJECT_WARN_INVALID_PSPEC ((object), "child property id", (property_id), (pspec))
+
+/* GDK 2: the display and screen */
+GdkDevice  *gdk_display_get_core_pointer (GdkDisplay *display);
+GList      *gdk_display_list_devices (GdkDisplay *display);
+void        gdk_display_get_pointer (GdkDisplay *display, GdkScreen **screen, gint *x, gint *y, GdkModifierType *mask);
+GdkWindow  *gdk_display_get_window_at_pointer (GdkDisplay *display, gint *win_x, gint *win_y);
+void        gdk_display_pointer_ungrab (GdkDisplay *display, guint32 time_);
+void        gdk_display_keyboard_ungrab (GdkDisplay *display, guint32 time_);
+void        gdk_display_warp_pointer (GdkDisplay *display, GdkScreen *screen, gint x, gint y);
+GdkColormap *gdk_screen_get_rgb_colormap (GdkScreen *screen);
+GdkColormap *gdk_screen_get_rgba_colormap (GdkScreen *screen);
+gboolean    gdk_screen_get_setting (GdkScreen *screen, const gchar *name, GValue *value);
+void        gdk_window_get_root_coords (GdkWindow *window, gint x, gint y, gint *root_x, gint *root_y);
+GdkPixmap  *gdk_offscreen_window_get_pixmap (GdkWindow *window);
+GdkRegion  *gdk_pango_layout_get_clip_region (PangoLayout *layout, gint x_origin, gint y_origin,
+                                              const gint *index_ranges, gint n_ranges);
+
 G_END_DECLS
 
 #endif

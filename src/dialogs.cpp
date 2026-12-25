@@ -156,9 +156,18 @@ void gtk_dialog_add_buttons (GtkDialog *dialog, const gchar *first_button_text, 
   va_end (ap);
 }
 
+/* the response the dialog gives for an action widget (GTK_RESPONSE_NONE: not one) */
+gint gtk_dialog_get_response_for_widget (GtkDialog *dialog, GtkWidget *widget)
+{
+  (void) dialog;
+  gpointer v = widget ? g_object_get_data (G_OBJECT (widget), response_key) : nullptr;
+  return v || (widget && g_object_get_data (G_OBJECT (widget), "gtkqt-has-response")) ? GPOINTER_TO_INT (v) : GTK_RESPONSE_NONE;
+}
+
 void gtk_dialog_add_action_widget (GtkDialog *dialog, GtkWidget *child, gint response_id)
 {
   g_object_set_data (G_OBJECT (child), response_key, GINT_TO_POINTER (response_id));
+  g_object_set_data (G_OBJECT (child), "gtkqt-has-response", GINT_TO_POINTER (1));
   if (GTK_IS_BUTTON (child)) g_signal_connect (child, "clicked", G_CALLBACK (action_clicked), dialog);
   if (auto *fd = gtkqt_q<QFileDialog> (GTK_WIDGET (dialog))) {
     /* QFileDialog has its own buttons; remember which response means "accept" */

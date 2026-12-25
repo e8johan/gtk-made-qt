@@ -51,7 +51,11 @@ Pango matches what Qt draws.
 
 GtkMenuBar/GtkMenu are QMenuBar/QMenu, items QActions; accelerators are
 QAction shortcuts adopted by the windows of the accel group. GtkItemFactory
-and GtkUIManager build on them. File choosers and GtkFileSelection are
+builds on them. GtkAction, GtkActionGroup and GtkUIManager (actions.cpp)
+follow GTK 2.24 with its public class structures, so programs subclass them:
+proxies track their action through GtkActivatable, the manager keeps GTK's
+merge tree (merge ids, placeholders, smart separators, menus hidden while
+empty) and builds widgets from it on idle or when asked. File choosers and GtkFileSelection are
 QFileDialogs (non-native, so extra widgets fit in), font selection a
 QFontDialog. GtkPrintOperation draws each page with cairo in points onto an
 image at the printer's resolution and gives it to QPrinter (print dialog,

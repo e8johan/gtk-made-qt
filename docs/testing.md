@@ -39,6 +39,14 @@ DISPLAY=:46 ./prog-real & sleep 3; DISPLAY=:46 import -window root real.png; con
   `GTKQT_DUMP_HINTS=1` adds its minimum and preferred sizes, and
   `GTKQT_DUMP_ALL=1` includes hidden widgets (marked `[hidden]`), such as
   the other pages of a notebook, whose minimum still counts.
+- These variables are for the program they are given to: it takes them out
+  of its environment once read, so programs it starts (GIMP's plug-ins,
+  each a GTK program with its own dialogs) do not replay its script, quit
+  on its timer or write over its screenshots. `GTKQT_CHILD_SCRIPT="..."`
+  becomes the next started program's `GTKQT_SCRIPT`, e.g. to see a GIMP
+  plug-in's dialog and press its OK:
+  `GTKQT_CHILD_SCRIPT="wait 4000; shot fog.png; key Return"
+  GTKQT_SCRIPT="...; key /; type Fog; key Return; wait 25000; shot after.png; quit"`
 
 ctest runs `tests/` at all API levels plus every example (`ctest --test-dir build`).
 

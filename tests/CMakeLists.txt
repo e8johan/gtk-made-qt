@@ -101,3 +101,42 @@ set_tests_properties(gtk3misc PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 gtkqt_add_program(test-gtk3menu ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk3menu.c 3)
 add_test(NAME gtk3menu COMMAND test-gtk3menu)
 set_tests_properties(gtk3menu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+# PyGObject over our typelibs (GIMP's Python plug-ins): only where a
+# Python with the gi module is found
+if(GTKQT_BUILD_SHARED AND TARGET gtkqt-typelibs)
+    set(gtkqt_pygi "")
+    foreach(py python3 python3.13 python3.12 python3.11 python3.10)
+        find_program(gtkqt_py_${py} ${py})
+        if(gtkqt_py_${py} AND NOT gtkqt_pygi)
+            execute_process(COMMAND ${gtkqt_py_${py}} -c "import gi" RESULT_VARIABLE r OUTPUT_QUIET ERROR_QUIET)
+            if(r EQUAL 0)
+                set(gtkqt_pygi ${gtkqt_py_${py}})
+            endif()
+        endif()
+    endforeach()
+    if(gtkqt_pygi)
+        add_test(NAME pygobject COMMAND ${gtkqt_pygi} ${CMAKE_CURRENT_SOURCE_DIR}/test-pygobject.py)
+        set_tests_properties(pygobject PROPERTIES TIMEOUT 60 ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;GI_TYPELIB_PATH=${CMAKE_BINARY_DIR}/girepository-1.0;LD_LIBRARY_PATH=$<TARGET_FILE_DIR:gtk-made-qt-shared>")
+    endif()
+endif()
+
+# vfunc signatures as GTK 3 has them (GCC 14+ makes a mismatch an error)
+gtkqt_add_program(test-vfuncs ${CMAKE_CURRENT_SOURCE_DIR}/test-vfuncs.c 3)
+target_compile_options(test-vfuncs PRIVATE -Werror=incompatible-pointer-types)
+add_test(NAME vfuncs COMMAND test-vfuncs)
+
+# GtkAction, GtkActionGroup and GtkUIManager as GIMP 2.10 uses them: class
+# structures subclassed, merges into placeholders and their removal, smart
+# separators, empty menus hidden, accelerators from the accel map
+gtkqt_add_program(test-gtk2actions ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk2actions.c 2)
+add_test(NAME gtk2actions COMMAND test-gtk2actions)
+set_tests_properties(gtk2actions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+
+# GTK 2 class hooks programs fill in: a container class's own child
+# properties and child-notify, the modifier style (GtkRcStyle), scale button
+# value_changed, show_all through the class, option menu fields, link hook
+gtkqt_add_program(test-gtk2classes ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk2classes.c 2)
+add_test(NAME gtk2classes COMMAND test-gtk2classes)
+set_tests_properties(gtk2classes PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

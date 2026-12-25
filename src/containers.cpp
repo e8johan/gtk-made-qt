@@ -125,6 +125,7 @@ static void gtk_window_finalize (GObject *o)
 
 static void gtk_window_init (GtkWindow *win)
 {
+  gtk_widget_set_has_window (GTK_WIDGET (win), TRUE);
   GTK_WIDGET (win)->priv->visible = false;
   GTK_WIDGET (win)->flags |= GTK_TOPLEVEL;
   g_object_ref_sink (win);
@@ -843,12 +844,10 @@ static bool child_wants_space (GtkWidget *child, Qt::Orientation o)
   if (o == Qt::Horizontal ? child->priv->hexpand : child->priv->vexpand) return true;
   QWidget *cw = gtkqt_qw (child);
   if (!cw || cw->isHidden ()) return false;
-  /* GTK 3/4: expand set on the child or on something inside it */
+  /* GTK 3/4: expand set on the child or on something inside it; GTK 1/2
+   * gives spare room only to children packed to expand, whatever is
+   * inside the others (GIMP's tool options stay at the top) */
   if (gtkqt_api >= 3) return gtk_widget_compute_expand (child, o == Qt::Horizontal ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
-  QSizePolicy sp = cw->sizePolicy ();
-  if (o == Qt::Horizontal ? (sp.horizontalPolicy () & QSizePolicy::ExpandFlag) : (sp.verticalPolicy () & QSizePolicy::ExpandFlag))
-    return true;
-  if (cw->layout ()) return cw->layout ()->expandingDirections () & (o == Qt::Horizontal ? Qt::Horizontal : Qt::Vertical);
   return false;
 }
 
@@ -972,7 +971,7 @@ G_DEFINE_TYPE (GtkHBox, gtk_hbox, GTK_TYPE_BOX)
 G_DEFINE_TYPE (GtkVBox, gtk_vbox, GTK_TYPE_BOX)
 G_DEFINE_TYPE (GtkButtonBox, gtk_button_box, GTK_TYPE_BOX)
 
-static void gtk_box_init (GtkBox *) {}
+static void gtk_box_init (GtkBox *b) { gtk_widget_set_has_window (GTK_WIDGET (b), FALSE); }
 static void gtk_box_class_init (GtkBoxClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), box_create);
@@ -1267,7 +1266,7 @@ static void grid_add (GtkContainer *c, GtkWidget *child)
 
 G_DEFINE_TYPE (GtkGrid, gtk_grid, GTK_TYPE_CONTAINER)
 G_DEFINE_TYPE (GtkTable, gtk_table, GTK_TYPE_CONTAINER)
-static void gtk_grid_init (GtkGrid *) {}
+static void gtk_grid_init (GtkGrid *g) { gtk_widget_set_has_window (GTK_WIDGET (g), FALSE); }
 static void gtk_grid_class_init (GtkGridClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), grid_create);
@@ -1284,7 +1283,7 @@ static void gtk_grid_class_init (GtkGridClass *klass)
   gtkqt_prop (klass, g_param_spec_enum ("orientation", nullptr, nullptr, gtk_orientation_get_type (), GTK_ORIENTATION_HORIZONTAL, RW),
               [] (GObject *, const GValue *) {}, nullptr);
 }
-static void gtk_table_init (GtkTable *) {}
+static void gtk_table_init (GtkTable *t) { gtk_widget_set_has_window (GTK_WIDGET (t), FALSE); }
 static void gtk_table_class_init (GtkTableClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), grid_create);
@@ -1474,7 +1473,7 @@ static void fixed_place (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkFixed, gtk_fixed, GTK_TYPE_CONTAINER)
-static void gtk_fixed_init (GtkFixed *) {}
+static void gtk_fixed_init (GtkFixed *f) { gtk_widget_set_has_window (GTK_WIDGET (f), FALSE); }
 static void gtk_fixed_class_init (GtkFixedClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), fixed_create);
@@ -1588,7 +1587,7 @@ static void frame_unplace (GtkContainer *c, GtkWidget *child)
   if (unplace) unplace (c, child);
 }
 
-static void gtk_frame_init (GtkFrame *) {}
+static void gtk_frame_init (GtkFrame *f) { gtk_widget_set_has_window (GTK_WIDGET (f), FALSE); }
 static void gtk_frame_class_init (GtkFrameClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), frame_create);
@@ -1625,7 +1624,7 @@ static void alignment_place (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkAlignment, gtk_alignment, GTK_TYPE_BIN)
-static void gtk_alignment_init (GtkAlignment *) {}
+static void gtk_alignment_init (GtkAlignment *a) { gtk_widget_set_has_window (GTK_WIDGET (a), FALSE); }
 static void gtk_alignment_class_init (GtkAlignmentClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), alignment_create);
@@ -1633,7 +1632,7 @@ static void gtk_alignment_class_init (GtkAlignmentClass *klass)
 }
 
 G_DEFINE_TYPE (GtkEventBox, gtk_event_box, GTK_TYPE_BIN)
-static void gtk_event_box_init (GtkEventBox *) {}
+static void gtk_event_box_init (GtkEventBox *b) { gtk_widget_set_has_window (GTK_WIDGET (b), TRUE); }
 static void gtk_event_box_class_init (GtkEventBoxClass *klass)
 {
   gtkqt_prop (klass, g_param_spec_boolean ("visible-window", nullptr, nullptr, TRUE, RW),
@@ -1645,7 +1644,7 @@ static void gtk_event_box_class_init (GtkEventBoxClass *klass)
 }
 
 G_DEFINE_TYPE (GtkViewport, gtk_viewport, GTK_TYPE_BIN)
-static void gtk_viewport_init (GtkViewport *) {}
+static void gtk_viewport_init (GtkViewport *v) { gtk_widget_set_has_window (GTK_WIDGET (v), TRUE); }
 static void gtk_viewport_class_init (GtkViewportClass *) {}
 
 extern "C" {
@@ -1794,11 +1793,24 @@ void gtk_alignment_set_padding (GtkAlignment *alignment, guint top, guint bottom
   if (QWidget *qw = gtkqt_qw (GTK_WIDGET (alignment))) qw->layout ()->setContentsMargins (left, top, right, bottom);
 }
 
+void gtk_alignment_get_padding (GtkAlignment *alignment, guint *top, guint *bottom, guint *left, guint *right)
+{
+  QMargins m;
+  if (QWidget *qw = gtkqt_qw (GTK_WIDGET (alignment)); qw && qw->layout ()) m = qw->layout ()->contentsMargins ();
+  if (top) *top = m.top ();
+  if (bottom) *bottom = m.bottom ();
+  if (left) *left = m.left ();
+  if (right) *right = m.right ();
+}
+
 GtkWidget *gtk_event_box_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_EVENT_BOX, nullptr); }
 /* an invisible window: the box draws no background of its own */
 void gtk_event_box_set_visible_window (GtkEventBox *box, gboolean visible)
 {
   g_object_set_data (G_OBJECT (box), "gtkqt-invisible", GINT_TO_POINTER (visible ? 0 : 1));
+  /* GTK: the box then draws on its parent's window (it keeps an input
+   * window for events) */
+  gtk_widget_set_has_window (GTK_WIDGET (box), visible);
   if (QWidget *qw = gtkqt_qw (GTK_WIDGET (box))) {
     qw->setAutoFillBackground (visible && qw->autoFillBackground ());
     qw->setAttribute (Qt::WA_NoSystemBackground, !visible);
@@ -1840,9 +1852,8 @@ public:
 
 static QObject *paned_create (GtkWidget *w)
 {
-  auto *s = new GtkQtSplitter (Qt::Horizontal);
+  auto *s = new GtkQtSplitter (GTK_IS_VPANED (w) ? Qt::Vertical : Qt::Horizontal);
   s->setChildrenCollapsible (false);
-  (void) w;
   return s;
 }
 
@@ -1857,7 +1868,13 @@ static void paned_place (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkPaned, gtk_paned, GTK_TYPE_CONTAINER)
-static void gtk_paned_init (GtkPaned *) {}
+G_DEFINE_TYPE (GtkHPaned, gtk_hpaned, GTK_TYPE_PANED)
+G_DEFINE_TYPE (GtkVPaned, gtk_vpaned, GTK_TYPE_PANED)
+static void gtk_hpaned_init (GtkHPaned *) {}
+static void gtk_hpaned_class_init (GtkHPanedClass *) {}
+static void gtk_vpaned_init (GtkVPaned *) {}
+static void gtk_vpaned_class_init (GtkVPanedClass *) {}
+static void gtk_paned_init (GtkPaned *p) { gtk_widget_set_has_window (GTK_WIDGET (p), FALSE); }
 static void gtk_paned_class_init (GtkPanedClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), paned_create);
@@ -1896,8 +1913,8 @@ GtkWidget *gtk_paned_new (GtkOrientation orientation)
   gtk_orientable_set_orientation ((GtkOrientable *) w, orientation);
   return w;
 }
-GtkWidget *gtk_hpaned_new (void) { return gtk_paned_new (GTK_ORIENTATION_HORIZONTAL); }
-GtkWidget *gtk_vpaned_new (void) { return gtk_paned_new (GTK_ORIENTATION_VERTICAL); }
+GtkWidget *gtk_hpaned_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_HPANED, nullptr); }
+GtkWidget *gtk_vpaned_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_VPANED, nullptr); }
 void gtk_paned_add1 (GtkPaned *paned, GtkWidget *child) { paned_set (paned, child, 0, FALSE); }
 void gtk_paned_add2 (GtkPaned *paned, GtkWidget *child) { paned_set (paned, child, 1, TRUE); }
 void gtk_paned_pack1 (GtkPaned *paned, GtkWidget *child, gboolean resize, gboolean) { paned_set (paned, child, 0, resize); }
@@ -2045,8 +2062,22 @@ public:
     bool horiz = shape () == RoundedNorth || shape () == RoundedSouth || shape () == TriangularNorth || shape () == TriangularSouth;
     if (!horiz || !nb || !nb->priv || nb->priv->destroyed) return nullptr;
     const GtkQtCssBox &box = box_cache.get (nb, { "header", "tabs", "tab" });
-    return box.set ? &box : nullptr;
+    if (box.set) return &box;
+    /* GTK 2's tab-hborder / tab-vborder: the space around the label,
+     * inside the tab's frame (the style's thickness) */
+    if (!g_object_get_data (G_OBJECT (nb), "gtkqt-tab-borders")) return nullptr;
+    int hb = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (nb), "gtkqt-tab-hborder")) - 1;
+    int vb = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (nb), "gtkqt-tab-vborder")) - 1;
+    int xt = nb->style ? nb->style->xthickness : 2, yt = nb->style ? nb->style->ythickness : 2;
+    gtk2_box = GtkQtCssBox ();
+    gtk2_box.padding[0] = gtk2_box.padding[2] = vb;
+    gtk2_box.padding[1] = gtk2_box.padding[3] = hb;
+    gtk2_box.border[0] = gtk2_box.border[2] = yt;
+    gtk2_box.border[1] = gtk2_box.border[3] = xt;
+    gtk2_box.set = true;
+    return &gtk2_box;
   }
+  mutable GtkQtCssBox gtk2_box;
   mutable GtkQtCssBoxCache box_cache;
   QSize css_tab_size (int index) const
   {
@@ -2329,10 +2360,42 @@ static void notebook_add (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkNotebook, gtk_notebook, GTK_TYPE_CONTAINER)
-static void gtk_notebook_init (GtkNotebook *n) { n->tab_pos = GTK_POS_TOP; n->show_tabs = 1; n->show_border = 1; }
+static void gtk_notebook_init (GtkNotebook *n) { gtk_widget_set_has_window (GTK_WIDGET (n), FALSE); n->tab_pos = GTK_POS_TOP; n->show_tabs = 1; n->show_border = 1; }
+/* GTK 2: tab-border sets both; stored +1 so 0 differs from unset */
+static void notebook_tab_border (GObject *o, const char *which, guint v)
+{
+  if (!g_object_get_data (o, "gtkqt-tab-borders")) {
+    g_object_set_data (o, "gtkqt-tab-hborder", GINT_TO_POINTER (3));
+    g_object_set_data (o, "gtkqt-tab-vborder", GINT_TO_POINTER (3));
+    g_object_set_data (o, "gtkqt-tab-borders", GINT_TO_POINTER (1));
+  }
+  g_object_set_data (o, which, GINT_TO_POINTER (v + 1));
+  if (auto *tw = gtkqt_q<QTabWidget> (GTK_WIDGET (o))) {
+    QTabBar *bar = tw->tabBar ();
+    for (int i = 0; i < bar->count (); i++) bar->setTabText (i, bar->tabText (i));   /* Qt measures the tabs again */
+    bar->updateGeometry ();
+  }
+}
+static guint notebook_get_tab_border (GObject *o, const char *which)
+{
+  gint v = GPOINTER_TO_INT (g_object_get_data (o, which));
+  return v ? v - 1 : 2;
+}
+
 static void gtk_notebook_class_init (GtkNotebookClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), notebook_create);
+  gtkqt_prop (klass, g_param_spec_uint ("tab-border", nullptr, nullptr, 0, G_MAXUINT, 2, G_PARAM_WRITABLE),
+              [] (GObject *o, const GValue *v) {
+                notebook_tab_border (o, "gtkqt-tab-hborder", g_value_get_uint (v));
+                notebook_tab_border (o, "gtkqt-tab-vborder", g_value_get_uint (v));
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_uint ("tab-hborder", nullptr, nullptr, 0, G_MAXUINT, 2, RW),
+              [] (GObject *o, const GValue *v) { notebook_tab_border (o, "gtkqt-tab-hborder", g_value_get_uint (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, notebook_get_tab_border (o, "gtkqt-tab-hborder")); });
+  gtkqt_prop (klass, g_param_spec_uint ("tab-vborder", nullptr, nullptr, 0, G_MAXUINT, 2, RW),
+              [] (GObject *o, const GValue *v) { notebook_tab_border (o, "gtkqt-tab-vborder", g_value_get_uint (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, notebook_get_tab_border (o, "gtkqt-tab-vborder")); });
   gtkqt_set_place (GTK_CONTAINER_CLASS (klass), notebook_place, notebook_unplace);
   GTK_CONTAINER_CLASS (klass)->add = notebook_add;
   GTK_WIDGET_CLASS (klass)->drag_motion = notebook_drag_motion;
@@ -3042,7 +3105,7 @@ static gboolean scrolled_scroll_child (GtkScrolledWindow *sw, GtkScrollType scro
 }
 
 G_DEFINE_TYPE (GtkScrolledWindow, gtk_scrolled_window, GTK_TYPE_BIN)
-static void gtk_scrolled_window_init (GtkScrolledWindow *) {}
+static void gtk_scrolled_window_init (GtkScrolledWindow *s) { gtk_widget_set_has_window (GTK_WIDGET (s), FALSE); }
 static void gtk_scrolled_window_class_init (GtkScrolledWindowClass *klass)
 {
   klass->scrollbar_spacing = -1;
@@ -3210,7 +3273,7 @@ static QObject *expander_create (GtkWidget *w)
 }
 
 G_DEFINE_TYPE (GtkExpander, gtk_expander, GTK_TYPE_BIN)
-static void gtk_expander_init (GtkExpander *) {}
+static void gtk_expander_init (GtkExpander *e) { gtk_widget_set_has_window (GTK_WIDGET (e), FALSE); }
 /* the label widget is a child too, as in GTK (show_all reaches it) */
 static void expander_forall (GtkContainer *c, gboolean include_internals, GtkCallback cb, gpointer data)
 {
@@ -3497,7 +3560,7 @@ static QObject *separator_create (GtkWidget *)
 }
 
 G_DEFINE_TYPE (GtkSeparator, gtk_separator, GTK_TYPE_WIDGET)
-static void gtk_separator_init (GtkSeparator *) {}
+static void gtk_separator_init (GtkSeparator *s) { gtk_widget_set_has_window (GTK_WIDGET (s), FALSE); }
 static void gtk_separator_class_init (GtkSeparatorClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), separator_create);

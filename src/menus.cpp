@@ -701,6 +701,49 @@ void gtk_menu_shell_insert (GtkMenuShell *menu_shell, GtkWidget *child, gint pos
 }
 
 void gtk_menu_shell_append (GtkMenuShell *menu_shell, GtkWidget *child) { gtk_menu_shell_insert (menu_shell, child, -1); }
+
+/* moves a menu's item to position (-1: the end) */
+void gtk_menu_reorder_child (GtkMenu *menu, GtkWidget *child, gint position)
+{
+  g_return_if_fail (GTK_IS_MENU (menu) && GTK_IS_WIDGET (child) && child->parent == GTK_WIDGET (menu));
+  GtkWidgetPrivate *p = GTK_WIDGET (menu)->priv;
+  p->children = g_list_remove (p->children, child);
+  p->children = g_list_insert (p->children, child, position);
+  gtkqt_sync_public_children (GTK_WIDGET (menu));
+  auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu));
+  auto *a = gtkqt_q<QAction> (child);
+  if (!m || !a) return;
+  m->removeAction (a);
+  GList *next = g_list_find (p->children, child)->next;
+  QAction *before = nullptr;
+  for (; next && !before; next = next->next) before = gtkqt_q<QAction> ((GtkWidget *) next->data);
+  if (before && m->actions ().contains (before)) m->insertAction (before, a);
+  else m->addAction (a);
+}
+
+/* pops the menu (or the menu bar's open menu) down; "deactivate" follows */
+void gtk_menu_shell_deactivate (GtkMenuShell *menu_shell)
+{
+  g_return_if_fail (GTK_IS_MENU_SHELL (menu_shell));
+  if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu_shell))) {
+    if (m->isVisible ()) m->hide ();
+    return;
+  }
+  if (auto *bar = gtkqt_q<QMenuBar> (GTK_WIDGET (menu_shell))) {
+    if (QAction *a = bar->activeAction (); a && a->menu ()) a->menu ()->hide ();
+  }
+  g_signal_emit_by_name (menu_shell, "deactivate");
+}
+
+/* Qt's menus take the keyboard while they are up; the setting is kept */
+void gtk_menu_shell_set_take_focus (GtkMenuShell *menu_shell, gboolean take_focus)
+{
+  g_object_set_data (G_OBJECT (menu_shell), "gtkqt-no-take-focus", GINT_TO_POINTER (!take_focus));
+}
+gboolean gtk_menu_shell_get_take_focus (GtkMenuShell *menu_shell)
+{
+  return !g_object_get_data (G_OBJECT (menu_shell), "gtkqt-no-take-focus");
+}
 void gtk_menu_shell_prepend (GtkMenuShell *menu_shell, GtkWidget *child) { gtk_menu_shell_insert (menu_shell, child, 0); }
 void gtk_menu_append (GtkMenu *menu, GtkWidget *child) { gtk_menu_shell_append (GTK_MENU_SHELL (menu), child); }
 void gtk_menu_prepend (GtkMenu *menu, GtkWidget *child) { gtk_menu_shell_prepend (GTK_MENU_SHELL (menu), child); }
@@ -1012,8 +1055,8 @@ static void menu_item_unplace (GtkContainer *, GtkWidget *) {}
 
 static void menu_item_dispose (GObject *o);
 
-G_DEFINE_TYPE (GtkMenuItem, gtk_menu_item, GTK_TYPE_ITEM)
-static void gtk_menu_item_init (GtkMenuItem *) {}
+G_DEFINE_TYPE_WITH_CODE (GtkMenuItem, gtk_menu_item, GTK_TYPE_ITEM, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
+static void gtk_menu_item_init (GtkMenuItem *m) { gtk_widget_set_has_window (GTK_WIDGET (m), FALSE); }
 static void gtk_menu_item_class_init (GtkMenuItemClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = menu_item_dispose;
@@ -1032,11 +1075,7 @@ static void gtk_menu_item_class_init (GtkMenuItemClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_menu_item_get_submenu (GTK_MENU_ITEM (o))); });
   gtkqt_prop (klass, g_param_spec_string ("action-name", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_actionable_set_action_name ((GtkActionable *) o, g_value_get_string (v)); }, nullptr);
-  /* GtkActivatable (GTK 2.16-3): Glade writes these; the GtkAction link is not kept */
-  gtkqt_prop (klass, g_param_spec_boolean ("use-action-appearance", nullptr, nullptr, TRUE, RW),
-              [] (GObject *, const GValue *) {}, nullptr);
-  gtkqt_prop (klass, g_param_spec_object ("related-action", nullptr, nullptr, G_TYPE_OBJECT, RW),
-              [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_activatable_install_props (klass);
 }
 static void menu_item_dispose (GObject *o)
 {
@@ -1073,6 +1112,12 @@ static void gtk_check_menu_item_class_init (GtkCheckMenuItemClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("active", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_check_menu_item_set_active (GTK_CHECK_MENU_ITEM (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("draw-as-radio", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_check_menu_item_set_draw_as_radio (GTK_CHECK_MENU_ITEM (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_check_menu_item_get_draw_as_radio (GTK_CHECK_MENU_ITEM (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("inconsistent", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_check_menu_item_set_inconsistent (GTK_CHECK_MENU_ITEM (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_check_menu_item_get_inconsistent (GTK_CHECK_MENU_ITEM (o))); });
 }
 
 G_DEFINE_TYPE (GtkRadioMenuItem, gtk_radio_menu_item, GTK_TYPE_CHECK_MENU_ITEM)
@@ -1276,6 +1321,15 @@ void gtk_check_menu_item_set_draw_as_radio (GtkCheckMenuItem *item, gboolean dra
     delete qa->actionGroup ();
   }
 }
+/* Qt menus draw no third state; the setting is kept and reported back */
+void gtk_check_menu_item_set_inconsistent (GtkCheckMenuItem *item, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (item), "gtkqt-inconsistent", GINT_TO_POINTER (setting != FALSE));
+}
+gboolean gtk_check_menu_item_get_inconsistent (GtkCheckMenuItem *item)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (item), "gtkqt-inconsistent"));
+}
 gboolean gtk_check_menu_item_get_draw_as_radio (GtkCheckMenuItem *item) { return g_object_get_data (G_OBJECT (item), "gtkqt-draw-as-radio") != nullptr; }
 
 static void radio_menu_join (GtkWidget *w, GSList *group)
@@ -1398,6 +1452,16 @@ void gtk_image_menu_item_set_image (GtkImageMenuItem *item, GtkWidget *image)
   else if (!pm.isNull ()) a->setIcon (QIcon (pm));
 }
 
+/* Qt menus show every item's icon; the setting is kept for programs that ask */
+void gtk_image_menu_item_set_always_show_image (GtkImageMenuItem *item, gboolean always_show)
+{
+  g_object_set_data (G_OBJECT (item), "gtkqt-always-show-image", GINT_TO_POINTER (always_show != FALSE));
+}
+gboolean gtk_image_menu_item_get_always_show_image (GtkImageMenuItem *item)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (item), "gtkqt-always-show-image"));
+}
+
 GtkWidget *gtk_image_menu_item_get_image (GtkImageMenuItem *item)
 {
   return (GtkWidget *) g_object_get_data (G_OBJECT (item), "gtkqt-image");
@@ -1450,16 +1514,29 @@ void gtk_option_menu_set_menu (GtkOptionMenu *option_menu, GtkWidget *menu)
   auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (option_menu));
   auto *m = gtkqt_q<QMenu> (menu);
   if (!b || !m) return;
+  if (option_menu->menu == menu) return;
+  if (option_menu->menu) gtk_option_menu_remove_menu (option_menu);
   g_object_ref_sink (menu);
+  /* the public fields GTK 2 programs read (GTK_OPTION_MENU (w)->menu) */
+  option_menu->menu = menu;
   g_object_set_data_full (G_OBJECT (option_menu), "gtkqt-menu", menu, [] (gpointer p) {
     gtk_widget_destroy ((GtkWidget *) p);
     g_object_unref (p);
   });
+  g_signal_connect_object (menu, "destroy", G_CALLBACK (+[] (GtkWidget *menu, GtkOptionMenu *om) {
+    if (om->menu != menu) return;
+    om->menu = nullptr;
+    om->menu_item = nullptr;
+    if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (om))) b->setMenu (nullptr);
+    g_object_steal_data (G_OBJECT (om), "gtkqt-menu");
+    g_object_unref (menu);
+  }), option_menu, (GConnectFlags) 0);
   b->setMenu (m);
   GtkWidget *om = GTK_WIDGET (option_menu);
   auto update = [om, b, m] (QAction *chosen) {
     if (chosen) option_menu_show (om, chosen->text ());
     b->setProperty ("_gtkqt_history", m->actions ().indexOf (chosen));
+    GTK_OPTION_MENU (om)->menu_item = chosen ? gtkqt_from_qobject (chosen) : nullptr;
   };
   QList<QAction *> acts = m->actions ();
   for (QAction *a : acts) if (a->isVisible () && !a->isSeparator ()) { update (a); break; }
@@ -1469,7 +1546,23 @@ void gtk_option_menu_set_menu (GtkOptionMenu *option_menu, GtkWidget *menu)
   });
 }
 
-GtkWidget *gtk_option_menu_get_menu (GtkOptionMenu *option_menu) { return (GtkWidget *) g_object_get_data (G_OBJECT (option_menu), "gtkqt-menu"); }
+GtkWidget *gtk_option_menu_get_menu (GtkOptionMenu *option_menu) { return option_menu->menu; }
+
+void gtk_option_menu_remove_menu (GtkOptionMenu *option_menu)
+{
+  GtkWidget *menu = option_menu->menu;
+  if (!menu) return;
+  if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (option_menu))) {
+    b->setMenu (nullptr);
+    if (auto *m = gtkqt_q<QMenu> (menu)) QObject::disconnect (m, &QMenu::triggered, b, nullptr);
+  }
+  g_signal_handlers_disconnect_by_data (menu, option_menu);
+  option_menu->menu = nullptr;
+  option_menu->menu_item = nullptr;
+  /* GTK unrefs (does not destroy) the menu it took */
+  g_object_steal_data (G_OBJECT (option_menu), "gtkqt-menu");
+  g_object_unref (menu);
+}
 
 void gtk_option_menu_set_history (GtkOptionMenu *option_menu, guint index_)
 {
@@ -1503,7 +1596,7 @@ static QObject *popover_menu_create (GtkWidget *) { return new QMenu; }
 
 G_DEFINE_TYPE (GtkPopover, gtk_popover, GTK_TYPE_BIN)
 G_DEFINE_TYPE (GtkPopoverMenu, gtk_popover_menu, GTK_TYPE_POPOVER)
-static void gtk_popover_init (GtkPopover *p) { GTK_WIDGET (p)->priv->visible = false; }
+static void gtk_popover_init (GtkPopover *p) { GTK_WIDGET (p)->priv->visible = false; gtk_widget_set_has_window (GTK_WIDGET (p), TRUE); }
 static void gtk_popover_class_init (GtkPopoverClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), popover_create);
@@ -1788,13 +1881,13 @@ static QObject *separator_tool_create (GtkWidget *)
 }
 
 G_DEFINE_TYPE (GtkToolbar, gtk_toolbar, GTK_TYPE_CONTAINER)
-G_DEFINE_TYPE (GtkToolItem, gtk_tool_item, GTK_TYPE_BIN)
+G_DEFINE_TYPE_WITH_CODE (GtkToolItem, gtk_tool_item, GTK_TYPE_BIN, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
 G_DEFINE_TYPE (GtkToolButton, gtk_tool_button, GTK_TYPE_TOOL_ITEM)
 G_DEFINE_TYPE (GtkToggleToolButton, gtk_toggle_tool_button, GTK_TYPE_TOOL_BUTTON)
 G_DEFINE_TYPE (GtkSeparatorToolItem, gtk_separator_tool_item, GTK_TYPE_TOOL_ITEM)
 G_DEFINE_TYPE (GtkRadioToolButton, gtk_radio_tool_button, GTK_TYPE_TOGGLE_TOOL_BUTTON)
 
-static void gtk_toolbar_init (GtkToolbar *) {}
+static void gtk_toolbar_init (GtkToolbar *t) { gtk_widget_set_has_window (GTK_WIDGET (t), FALSE); }
 static void gtk_toolbar_class_init (GtkToolbarClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), toolbar_create);
@@ -1807,10 +1900,11 @@ static void gtk_toolbar_class_init (GtkToolbarClass *klass)
               [] (GObject *o, const GValue *v) { gtk_toolbar_set_icon_size (GTK_TOOLBAR (o), (GtkIconSize) g_value_get_enum (v)); },
               [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_toolbar_get_icon_size (GTK_TOOLBAR (o))); });
 }
-static void gtk_tool_item_init (GtkToolItem *) {}
+static void gtk_tool_item_init (GtkToolItem *t) { gtk_widget_set_has_window (GTK_WIDGET (t), FALSE); }
 static void gtk_tool_item_class_init (GtkToolItemClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), tool_item_create);
+  gtkqt_activatable_install_props (klass);
   gtkqt_prop (klass, g_param_spec_boolean ("visible-horizontal", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_tool_item_set_visible_horizontal (GTK_TOOL_ITEM (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tool_item_get_visible_horizontal (GTK_TOOL_ITEM (o))); });
@@ -1859,13 +1953,11 @@ static void gtk_tool_button_class_init (GtkToolButtonClass *klass)
               [] (GObject *o, const GValue *v) { gtk_tool_button_set_label (GTK_TOOL_BUTTON (o), g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_tool_button_get_label (GTK_TOOL_BUTTON (o))); });
   gtkqt_prop (klass, g_param_spec_string ("icon-name", nullptr, nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) { gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (o), g_value_get_string (v)); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_tool_button_get_icon_name (GTK_TOOL_BUTTON (o))); });
   gtkqt_prop (klass, g_param_spec_string ("stock-id", nullptr, nullptr, nullptr, RW),
-              [] (GObject *o, const GValue *v) {
-                const char *id = g_value_get_string (v);
-                gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (o), id);
-                gtk_tool_button_set_label (GTK_TOOL_BUTTON (o), gtkqt_stock_label (id).remove ('&').toUtf8 ().constData ());
-              }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_tool_button_set_stock_id (GTK_TOOL_BUTTON (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_tool_button_get_stock_id (GTK_TOOL_BUTTON (o))); });
 }
 static void gtk_toggle_tool_button_init (GtkToggleToolButton *) {}
 static void gtk_toggle_tool_button_class_init (GtkToggleToolButtonClass *klass)
@@ -1967,10 +2059,40 @@ GtkToolItem *gtk_tool_button_new_from_stock (const gchar *stock_id)
   return item;
 }
 
+/* the name is kept: the icon is looked up again when the theme changes */
 void gtk_tool_button_set_icon_name (GtkToolButton *button, const gchar *icon_name)
 {
+  g_object_set_data_full (G_OBJECT (button), "gtkqt-tool-icon-name", g_strdup (icon_name), g_free);
   if (auto *b = gtkqt_q<QToolButton> (GTK_WIDGET (button))) b->setIcon (gtkqt_icon (icon_name));
 }
+const gchar *gtk_tool_button_get_icon_name (GtkToolButton *button)
+{
+  return g_object_get_data (G_OBJECT (button), "gtkqt-tool-stock") ? nullptr
+         : (const gchar *) g_object_get_data (G_OBJECT (button), "gtkqt-tool-icon-name");
+}
+void gtk_tool_button_set_stock_id (GtkToolButton *button, const gchar *stock_id)
+{
+  gtk_tool_button_set_icon_name (button, stock_id);
+  g_object_set_data (G_OBJECT (button), "gtkqt-tool-stock", GINT_TO_POINTER (stock_id != nullptr));
+  if (stock_id && !g_object_get_data (G_OBJECT (button), "gtkqt-label"))
+    gtk_tool_button_set_label (button, gtkqt_stock_label (stock_id).remove ('&').toUtf8 ().constData ());
+}
+const gchar *gtk_tool_button_get_stock_id (GtkToolButton *button)
+{
+  return g_object_get_data (G_OBJECT (button), "gtkqt-tool-stock")
+         ? (const gchar *) g_object_get_data (G_OBJECT (button), "gtkqt-tool-icon-name") : nullptr;
+}
+
+} /* extern "C" */
+
+/* the icon theme changed: look the named icon up again */
+void gtkqt_tool_button_reload_icon (GtkWidget *w)
+{
+  const char *name = (const char *) g_object_get_data (G_OBJECT (w), "gtkqt-tool-icon-name");
+  if (auto *b = gtkqt_q<QToolButton> (w); b && name) b->setIcon (gtkqt_icon (name));
+}
+
+extern "C" {
 
 /* a toolbar button's label never has a mnemonic in GTK: with
  * use-underline the underscores are just dropped ("__" stays "_"); the

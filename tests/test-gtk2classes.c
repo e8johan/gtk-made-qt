@@ -1,0 +1,338 @@
+/* GTK 2 class hooks programs fill in: a container class's own child
+ * properties (set_child_property / get_child_property, child-notify held
+ * back while frozen), the widget's modifier style (GtkRcStyle), the
+ * scale button's value_changed, show_all through the class, the option
+ * menu's public menu field and the link button URI hook. */
+#include <gtk/gtk.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(c) do { if (!(c)) { fprintf (stderr, "%s:%d: FAILED: %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
+
+/* a box with a "weight" child property of its own */
+typedef struct { GtkVBox parent; } MyBox;
+typedef struct { GtkVBoxClass parent_class; } MyBoxClass;
+G_DEFINE_TYPE (MyBox, my_box, GTK_TYPE_VBOX)
+enum { CHILD_PROP_0, CHILD_PROP_WEIGHT };
+static void my_box_set_child_property (GtkContainer *c, GtkWidget *child, guint id, const GValue *v, GParamSpec *ps)
+{
+  (void) c; (void) ps;
+  if (id == CHILD_PROP_WEIGHT) g_object_set_data (G_OBJECT (child), "weight", GINT_TO_POINTER (g_value_get_int (v)));
+}
+static void my_box_get_child_property (GtkContainer *c, GtkWidget *child, guint id, GValue *v, GParamSpec *ps)
+{
+  (void) c; (void) ps;
+  if (id == CHILD_PROP_WEIGHT) g_value_set_int (v, GPOINTER_TO_INT (g_object_get_data (G_OBJECT (child), "weight")));
+}
+static int show_all_calls;
+static void my_box_show_all (GtkWidget *w)
+{
+  show_all_calls++;
+  gtk_widget_show (w);   /* only itself, not its children */
+}
+static void my_box_class_init (MyBoxClass *k)
+{
+  GtkContainerClass *cc = GTK_CONTAINER_CLASS (k);
+  cc->set_child_property = my_box_set_child_property;
+  cc->get_child_property = my_box_get_child_property;
+  GTK_WIDGET_CLASS (k)->show_all = my_box_show_all;
+  gtk_container_class_install_child_property (cc, CHILD_PROP_WEIGHT,
+      g_param_spec_int ("weight", "Weight", "", 0, 100, 0, G_PARAM_READWRITE));
+}
+static void my_box_init (MyBox *b) { (void) b; }
+
+static int notifies;
+static void child_notify_cb (GtkWidget *w, GParamSpec *ps, gpointer d)
+{
+  (void) w; (void) d;
+  if (!strcmp (ps->name, "weight")) notifies++;
+}
+
+/* value_changed class closure of a scale button subclass */
+typedef struct { GtkScaleButton parent; } MyScale;
+typedef struct { GtkScaleButtonClass parent_class; } MyScaleClass;
+G_DEFINE_TYPE (MyScale, my_scale, GTK_TYPE_SCALE_BUTTON)
+static double last_value = -1;
+static void my_scale_value_changed (GtkScaleButton *b, gdouble v) { (void) b; last_value = v; }
+static void my_scale_class_init (MyScaleClass *k) { GTK_SCALE_BUTTON_CLASS (k)->value_changed = my_scale_value_changed; }
+static void my_scale_init (MyScale *s) { (void) s; }
+
+static char *hooked_uri;
+static void uri_hook (GtkLinkButton *b, const gchar *link, gpointer d)
+{
+  (void) b; (void) d;
+  g_free (hooked_uri);
+  hooked_uri = g_strdup (link);
+}
+
+int main (int argc, char **argv)
+{
+  gtk_init (&argc, &argv);
+
+  /* child properties */
+  GtkWidget *box = g_object_new (my_box_get_type (), NULL);
+  GtkWidget *label = gtk_label_new ("x");
+  g_signal_connect (label, "child-notify", G_CALLBACK (child_notify_cb), NULL);
+  gtk_container_add_with_properties (GTK_CONTAINER (box), label, "weight", 7, "expand", FALSE, NULL);
+  int weight = 0;
+  gboolean expand = TRUE;
+  gtk_container_child_get (GTK_CONTAINER (box), label, "weight", &weight, "expand", &expand, NULL);
+  CHECK (weight == 7);
+  CHECK (!expand);
+  CHECK (notifies == 1);
+  gtk_widget_freeze_child_notify (label);
+  gtk_container_child_set (GTK_CONTAINER (box), label, "weight", 9, NULL);
+  gtk_container_child_set (GTK_CONTAINER (box), label, "weight", 10, NULL);
+  CHECK (notifies == 1);
+  gtk_widget_thaw_child_notify (label);
+  CHECK (notifies == 2);   /* once, after the thaw */
+  GValue v = G_VALUE_INIT;
+  g_value_init (&v, G_TYPE_INT);
+  gtk_container_child_get_property (GTK_CONTAINER (box), label, "weight", &v);
+  CHECK (g_value_get_int (&v) == 10);
+  g_value_set_int (&v, 3);
+  gtk_container_child_set_property (GTK_CONTAINER (box), label, "weight", &v);
+  CHECK (GPOINTER_TO_INT (g_object_get_data (G_OBJECT (label), "weight")) == 3);
+  CHECK (gtk_container_class_find_child_property (G_OBJECT_GET_CLASS (box), "weight") != NULL);
+  CHECK (gtk_container_class_find_child_property (G_OBJECT_GET_CLASS (box), "nonesuch") == NULL);
+  guint n = 0;
+  GParamSpec **list = gtk_container_class_list_child_properties (G_OBJECT_GET_CLASS (box), &n);
+  CHECK (n >= 1);
+  g_free (list);
+
+  /* show_all through the class */
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  gtk_container_add (GTK_CONTAINER (win), box);
+  gtk_widget_show_all (win);
+  CHECK (show_all_calls == 1);
+  CHECK (gtk_widget_get_visible (box));
+  CHECK (!gtk_widget_get_visible (label));
+
+  /* the modifier style */
+  GtkWidget *entry = gtk_entry_new ();
+  gtk_container_add (GTK_CONTAINER (box), entry);
+  GtkRcStyle *rc = gtk_widget_get_modifier_style (entry);
+  CHECK (GTK_IS_RC_STYLE (rc));
+  CHECK (rc == gtk_widget_get_modifier_style (entry));
+  CHECK (rc->font_desc == NULL);
+  rc->font_desc = pango_font_description_from_string ("Sans Italic 14");
+  gtk_widget_modify_style (entry, rc);
+  CHECK (entry->style->font_desc != NULL);
+  CHECK (pango_font_description_get_style (entry->style->font_desc) == PANGO_STYLE_ITALIC);
+  CHECK (pango_font_description_get_size (entry->style->font_desc) == 14 * PANGO_SCALE);
+  GdkColor red = { 0, 0xffff, 0, 0 };
+  gtk_widget_modify_base (entry, GTK_STATE_NORMAL, &red);
+  CHECK (rc->color_flags[GTK_STATE_NORMAL] & GTK_RC_BASE);
+  CHECK (rc->base[GTK_STATE_NORMAL].red == 0xffff);
+  GtkRcStyle *copy = gtk_rc_style_copy (rc);
+  CHECK (copy->font_desc && pango_font_description_equal (copy->font_desc, rc->font_desc));
+  g_object_unref (copy);
+  /* a fresh style replaces the settings (GTK keeps a copy; the old one goes) */
+  GtkRcStyle *other = gtk_rc_style_new ();
+  other->color_flags[GTK_STATE_NORMAL] = GTK_RC_TEXT;
+  other->text[GTK_STATE_NORMAL] = red;
+  gtk_widget_modify_style (entry, other);
+  CHECK (gtk_widget_get_modifier_style (entry) != other);
+  CHECK (entry->style->text[GTK_STATE_NORMAL].red == 0xffff);
+  CHECK (gtk_widget_get_modifier_style (entry)->font_desc == NULL);
+  g_object_unref (other);
+
+  /* the scale button's class closure */
+  GtkWidget *scale = g_object_new (my_scale_get_type (), NULL);
+  gtk_scale_button_set_adjustment (GTK_SCALE_BUTTON (scale), GTK_ADJUSTMENT (gtk_adjustment_new (0, 0, 10, 1, 1, 0)));
+  gtk_scale_button_set_value (GTK_SCALE_BUTTON (scale), 4);
+  CHECK (last_value == 4);
+  gtk_widget_destroy (scale);
+
+  /* the option menu's public fields */
+  GtkWidget *om = gtk_option_menu_new ();
+  GtkWidget *menu = gtk_menu_new ();
+  GtkWidget *item = gtk_menu_item_new_with_label ("One");
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_menu_item_new_with_label ("Two"));
+  gtk_option_menu_set_menu (GTK_OPTION_MENU (om), menu);
+  CHECK (GTK_OPTION_MENU (om)->menu == menu);
+  CHECK (g_list_length (GTK_MENU_SHELL (GTK_OPTION_MENU (om)->menu)->children) == 2);
+  g_object_ref (menu);
+  gtk_option_menu_remove_menu (GTK_OPTION_MENU (om));
+  CHECK (GTK_OPTION_MENU (om)->menu == NULL);
+  CHECK (G_IS_OBJECT (menu));   /* unreffed, not destroyed */
+  g_object_unref (menu);
+  gtk_widget_destroy (om);
+
+  /* the link button hook */
+  gtk_link_button_set_uri_hook (uri_hook, NULL, NULL);
+  GtkWidget *link = gtk_link_button_new ("http://example.org/");
+  gtk_container_add (GTK_CONTAINER (box), link);
+  gtk_widget_show (link);
+  gtk_button_clicked (GTK_BUTTON (link));   /* the hook runs from the clicked class closure */
+  CHECK (hooked_uri && !strcmp (hooked_uri, "http://example.org/"));
+
+  /* a cell view shows one row of its model */
+  GtkListStore *store = gtk_list_store_new (1, G_TYPE_STRING);
+  GtkTreeIter it;
+  gtk_list_store_insert_with_values (store, &it, -1, 0, "short", -1);
+  gtk_list_store_insert_with_values (store, &it, -1, 0, "a much longer row of text", -1);
+  GtkWidget *cv = gtk_cell_view_new ();
+  CHECK (GTK_IS_CELL_VIEW (cv));
+  GtkCellRenderer *text = gtk_cell_renderer_text_new ();
+  gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (cv), text, TRUE);
+  gtk_cell_layout_add_attribute (GTK_CELL_LAYOUT (cv), text, "text", 0);
+  gtk_cell_view_set_model (GTK_CELL_VIEW (cv), GTK_TREE_MODEL (store));
+  GtkTreePath *p0 = gtk_tree_path_new_from_string ("0"), *p1 = gtk_tree_path_new_from_string ("1");
+  GtkRequisition r0, r1;
+  CHECK (gtk_cell_view_get_size_of_row (GTK_CELL_VIEW (cv), p0, &r0));
+  CHECK (gtk_cell_view_get_size_of_row (GTK_CELL_VIEW (cv), p1, &r1));
+  CHECK (r1.width > r0.width && r0.height > 0);
+  gtk_cell_view_set_displayed_row (GTK_CELL_VIEW (cv), p1);
+  GtkTreePath *shown = gtk_cell_view_get_displayed_row (GTK_CELL_VIEW (cv));
+  CHECK (shown && gtk_tree_path_compare (shown, p1) == 0);
+  gtk_tree_path_free (shown);
+  gtk_tree_path_free (p0);
+  gtk_tree_path_free (p1);
+  gtk_container_add (GTK_CONTAINER (box), cv);
+  g_object_unref (store);
+
+  /* GTK 2: a combo box's face is a cell view, its bin child, with the
+   * combo's cells; the program may give it others */
+  GtkListStore *cstore = gtk_list_store_new (1, G_TYPE_STRING);
+  gtk_list_store_insert_with_values (cstore, &it, -1, 0, "first", -1);
+  GtkWidget *combo = gtk_combo_box_new_with_model (GTK_TREE_MODEL (cstore));
+  g_object_unref (cstore);
+  GtkCellRenderer *ct = gtk_cell_renderer_text_new ();
+  gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (combo), ct, TRUE);
+  gtk_cell_layout_set_attributes (GTK_CELL_LAYOUT (combo), ct, "text", 0, NULL);
+  GtkWidget *face = gtk_bin_get_child (GTK_BIN (combo));
+  CHECK (GTK_IS_CELL_VIEW (face));
+  GList *fcells = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (face));
+  CHECK (g_list_length (fcells) == 1 && fcells->data == ct);
+  g_list_free (fcells);
+  gtk_cell_layout_clear (GTK_CELL_LAYOUT (face));
+  gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (face), gtk_cell_renderer_pixbuf_new (), FALSE);
+  fcells = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (combo));
+  CHECK (g_list_length (fcells) == 1 && fcells->data == ct);   /* the popup's cells stay */
+  g_list_free (fcells);
+  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 0);
+  gtk_container_add (GTK_CONTAINER (box), combo);
+
+  /* a stock icon whose source names a themed icon is looked up when it
+   * is drawn: an icon the theme gets later (GIMP sets its theme after
+   * registering its stock icons) shows once the theme changes */
+  GtkIconFactory *lf = gtk_icon_factory_new ();
+  GtkIconSource *ls = gtk_icon_source_new ();
+  gtk_icon_source_set_icon_name (ls, "gtkqt-test-late");
+  GtkIconSet *lset = gtk_icon_set_new ();
+  gtk_icon_set_add_source (lset, ls);
+  gtk_icon_source_free (ls);
+  gtk_icon_factory_add (lf, "gtkqt-test-late-stock", lset);
+  gtk_icon_set_unref (lset);
+  gtk_icon_factory_add_default (lf);
+  GdkPixbuf *late = gtk_widget_render_icon (box, "gtkqt-test-late-stock", GTK_ICON_SIZE_MENU, NULL);
+  CHECK (late == NULL);
+  GdkPixbuf *dot = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
+  gdk_pixbuf_fill (dot, 0xff0000ff);
+  gtk_icon_theme_add_builtin_icon ("gtkqt-test-late", 16, dot);
+  g_object_unref (dot);
+  g_signal_emit_by_name (gtk_icon_theme_get_default (), "changed");
+  late = gtk_widget_render_icon (box, "gtkqt-test-late-stock", GTK_ICON_SIZE_MENU, NULL);
+  CHECK (late != NULL);
+  if (late) g_object_unref (late);
+
+  /* which widgets have a window of their own, as in GTK */
+  {
+    GtkWidget *nw[] = { gtk_hbox_new (FALSE, 0), gtk_frame_new (NULL), gtk_alignment_new (0, 0, 1, 1), gtk_button_new (),
+                        gtk_label_new (""), gtk_scrolled_window_new (NULL, NULL), gtk_notebook_new () };
+    for (guint k = 0; k < G_N_ELEMENTS (nw); k++) {
+      CHECK (!gtk_widget_get_has_window (nw[k]));
+      g_object_ref_sink (nw[k]);
+      gtk_widget_destroy (nw[k]);
+      g_object_unref (nw[k]);
+    }
+    GtkWidget *vp = gtk_viewport_new (NULL, NULL);
+    CHECK (gtk_widget_get_has_window (vp));
+    g_object_ref_sink (vp);
+    gtk_widget_destroy (vp);
+    g_object_unref (vp);
+    CHECK (gtk_widget_get_has_window (win));
+  }
+
+  /* an event box with an invisible window has none for drawing */
+  GtkWidget *evb = gtk_event_box_new ();
+  CHECK (gtk_widget_get_has_window (evb));
+  gtk_event_box_set_visible_window (GTK_EVENT_BOX (evb), FALSE);
+  CHECK (!gtk_widget_get_has_window (evb));
+  g_object_ref_sink (evb);
+  gtk_widget_destroy (evb);
+  g_object_unref (evb);
+
+  /* tool buttons keep their icon name or stock id */
+  GtkToolItem *tbi = gtk_tool_button_new (NULL, NULL);
+  gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (tbi), "document-open");
+  CHECK (!g_strcmp0 (gtk_tool_button_get_icon_name (GTK_TOOL_BUTTON (tbi)), "document-open"));
+  CHECK (gtk_tool_button_get_stock_id (GTK_TOOL_BUTTON (tbi)) == NULL);
+  gtk_tool_button_set_stock_id (GTK_TOOL_BUTTON (tbi), GTK_STOCK_SAVE);
+  CHECK (!g_strcmp0 (gtk_tool_button_get_stock_id (GTK_TOOL_BUTTON (tbi)), GTK_STOCK_SAVE));
+  g_object_ref_sink (tbi);
+  g_object_unref (tbi);
+
+  /* icon sources make up an icon set */
+  GdkPixbuf *pb = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
+  gdk_pixbuf_fill (pb, 0xff0000ff);
+  GtkIconSource *src = gtk_icon_source_new ();
+  gtk_icon_source_set_pixbuf (src, pb);
+  gtk_icon_source_set_size (src, GTK_ICON_SIZE_MENU);
+  gtk_icon_source_set_size_wildcarded (src, FALSE);
+  CHECK (gtk_icon_source_get_pixbuf (src) == pb);
+  GtkIconSet *set = gtk_icon_set_new ();
+  gtk_icon_set_add_source (set, src);
+  gtk_icon_source_free (src);
+  GtkIconSize *sizes = NULL;
+  gint n_sizes = 0;
+  gtk_icon_set_get_sizes (set, &sizes, &n_sizes);
+  CHECK (n_sizes == 1 && sizes[0] == GTK_ICON_SIZE_MENU);
+  g_free (sizes);
+  GdkPixbuf *drawn = gtk_icon_set_render_icon (set, NULL, GTK_TEXT_DIR_NONE, GTK_STATE_NORMAL, GTK_ICON_SIZE_MENU, NULL, NULL);
+  CHECK (drawn && gdk_pixbuf_get_width (drawn) == 16);
+  g_object_unref (drawn);
+  GtkIconFactory *factory = gtk_icon_factory_new ();
+  gtk_icon_factory_add (factory, "my-red", set);
+  gtk_icon_factory_add_default (factory);
+  gtk_icon_set_unref (set);
+  GdkPixbuf *byname = gtk_widget_render_icon (entry, "my-red", GTK_ICON_SIZE_MENU, NULL);
+  CHECK (byname != NULL);
+  g_object_unref (byname);
+  g_object_unref (pb);
+
+  /* -geometry strings */
+  GtkWidget *gw = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  CHECK (gtk_window_parse_geometry (GTK_WINDOW (gw), "300x200+10+20"));
+  gint dw = 0, dh = 0;
+  gtk_window_get_default_size (GTK_WINDOW (gw), &dw, &dh);
+  CHECK (dw == 300 && dh == 200);
+  CHECK (!gtk_window_parse_geometry (GTK_WINDOW (gw), "junk"));
+  gtk_widget_destroy (gw);
+
+  /* a locked group's paths keep their keys */
+  GtkAccelGroup *ag = gtk_accel_group_new ();
+  gtk_accel_map_add_entry ("<Test>/Locked", GDK_KEY_l, GDK_CONTROL_MASK);
+  gtk_accel_group_connect_by_path (ag, "<Test>/Locked", g_cclosure_new (G_CALLBACK (gtk_true), NULL, NULL));
+  gtk_accel_group_lock (ag);
+  CHECK (gtk_accel_group_get_is_locked (ag));
+  CHECK (!gtk_accel_map_change_entry ("<Test>/Locked", GDK_KEY_m, GDK_CONTROL_MASK, TRUE));
+  gtk_accel_group_unlock (ag);
+  CHECK (gtk_accel_map_change_entry ("<Test>/Locked", GDK_KEY_m, GDK_CONTROL_MASK, TRUE));
+  g_object_unref (ag);
+
+  /* a menu's items reordered */
+  GtkWidget *m2 = gtk_menu_new ();
+  GtkWidget *ia = gtk_menu_item_new_with_label ("A"), *ib = gtk_menu_item_new_with_label ("B");
+  gtk_menu_shell_append (GTK_MENU_SHELL (m2), ia);
+  gtk_menu_shell_append (GTK_MENU_SHELL (m2), ib);
+  gtk_menu_reorder_child (GTK_MENU (m2), ib, 0);
+  CHECK (GTK_MENU_SHELL (m2)->children->data == ib);
+  gtk_widget_destroy (m2);
+
+  gtk_widget_destroy (win);
+  printf ("ok\n");
+  return 0;
+}

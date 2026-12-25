@@ -22,6 +22,9 @@ A build-time package. Installed layout (`libdir` is `/usr/lib` on Arch,
 <libdir>/gtk-made-qt/shared/                the same for the shared library
                                             (gtk-made-qt-env --shared)
 <libdir>/libgtk-made-qt.so.0                the shared library (programs with plugins)
+<libdir>/gtk-made-qt-girepository-1.0/      Gtk-3.0, Gdk-3.0, GdkPixbuf-2.0 typelibs for
+                                            the shared library (PyGObject plug-ins)
+/usr/share/gtk-made-qt/gir-1.0/             the GIR files they are made from
 <libdir>/pkgconfig/gtk-made-qt.pc           found without extra settings
 /usr/share/doc/gtk-made-qt/
 ```
@@ -37,6 +40,11 @@ Rules for the library package:
   Programs built with `--shared` need `libgtk-made-qt.so.0`; a distribution
   may split it into a small runtime package (`gtk-made-qt-libs`), or the
   application package depends on `gtk-made-qt`.
+- The typelibs go with the shared library (a program's Python plug-ins
+  load them at run time); they need `g-ir-compiler` (gobject-introspection)
+  at build time and are skipped without it. A program whose plug-ins use
+  PyGObject sets `GI_TYPELIB_PATH=<libdir>/gtk-made-qt-girepository-1.0`
+  before it starts them, so they find our Gtk-3.0 before the real one.
 - Keep the static library: on Arch `options=(staticlibs !lto)`.
 - Do not strip the `.so` link scripts (they are text).
 

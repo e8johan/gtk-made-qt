@@ -333,6 +333,13 @@ static void run_steps (QStringList steps)
 void gtkqt_script_start ()
 {
   QString script = qEnvironmentVariable ("GTKQT_SCRIPT");
+  /* the script is this program's: programs it starts (GIMP's plug-ins
+     are programs with dialogs of their own) get GTKQT_CHILD_SCRIPT, if
+     given, or none, instead of replaying this one */
+  QByteArray child = qgetenv ("GTKQT_CHILD_SCRIPT");
+  if (!child.isEmpty ()) qputenv ("GTKQT_SCRIPT", child);
+  else qunsetenv ("GTKQT_SCRIPT");
+  qunsetenv ("GTKQT_CHILD_SCRIPT");
   if (script.isEmpty ()) return;
   QStringList steps = script.split (';');
   QTimer::singleShot (0, qApp, [steps] { run_steps (steps); });

@@ -88,6 +88,7 @@ void         gtk_button_set_label (GtkButton *button, const gchar *label);
 const gchar *gtk_button_get_label (GtkButton *button);
 void         gtk_button_set_use_underline (GtkButton *button, gboolean use_underline);
 void         gtk_button_set_use_stock (GtkButton *button, gboolean use_stock);
+gboolean     gtk_button_get_use_stock (GtkButton *button);
 void         gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name);
 void         gtk_button_set_image (GtkButton *button, GtkWidget *image);
 GtkWidget   *gtk_button_get_image (GtkButton *button);
@@ -159,7 +160,17 @@ void       gtk_radio_button_set_group (GtkRadioButton *radio_button, GSList *gro
 void       gtk_radio_button_join_group (GtkRadioButton *radio_button, GtkRadioButton *group_source);
 
 /* GtkScaleButton / GtkVolumeButton: an icon button that pops up a slider */
-GTKQT_SIMPLE_TYPE (GtkScaleButton, GtkButton)
+typedef struct _GtkScaleButton { GtkButton parent; GtkWidget *plus_button; GtkWidget *minus_button; gpointer priv; } GtkScaleButton;
+typedef struct _GtkScaleButtonClass {
+  GtkButtonClass parent_class;
+  void (*value_changed) (GtkScaleButton *button, gdouble value);
+  void (*_gtk_reserved1) (void);
+  void (*_gtk_reserved2) (void);
+  void (*_gtk_reserved3) (void);
+  void (*_gtk_reserved4) (void);
+} GtkScaleButtonClass;
+#define GTK_SCALE_BUTTON_CLASS(k) (G_TYPE_CHECK_CLASS_CAST ((k), GTK_TYPE_SCALE_BUTTON, GtkScaleButtonClass))
+#define GTK_SCALE_BUTTON_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GTK_TYPE_SCALE_BUTTON, GtkScaleButtonClass))
 GTKQT_SIMPLE_TYPE (GtkVolumeButton, GtkScaleButton)
 #define GTK_TYPE_SCALE_BUTTON (gtk_scale_button_get_type ())
 #define GTK_SCALE_BUTTON(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_SCALE_BUTTON, GtkScaleButton))
@@ -189,6 +200,8 @@ GtkWidget *gtk_link_button_new (const gchar *uri);
 GtkWidget *gtk_link_button_new_with_label (const gchar *uri, const gchar *label);
 void       gtk_link_button_set_uri (GtkLinkButton *link_button, const gchar *uri);
 const gchar *gtk_link_button_get_uri (GtkLinkButton *link_button);
+typedef void (*GtkLinkButtonUriFunc) (GtkLinkButton *button, const gchar *link_, gpointer user_data);
+GtkLinkButtonUriFunc gtk_link_button_set_uri_hook (GtkLinkButtonUriFunc func, gpointer data, GDestroyNotify destroy);
 void       gtk_link_button_set_visited (GtkLinkButton *link_button, gboolean visited);
 gboolean   gtk_link_button_get_visited (GtkLinkButton *link_button);
 
@@ -488,6 +501,23 @@ GtkEventController *gtk_event_controller_focus_new (void);
 GtkWidget *gtk_event_controller_get_widget (GtkEventController *controller);
 void       gtk_gesture_single_set_button (GtkGestureSingle *gesture, guint button);
 guint      gtk_gesture_single_get_current_button (GtkGestureSingle *gesture);
+GType      gtk_gesture_click_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_drag_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_key_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_motion_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_scroll_get_type (void) G_GNUC_CONST;
+GType      gtk_event_controller_focus_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_zoom_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_rotate_get_type (void) G_GNUC_CONST;
+GType      gtk_gesture_long_press_get_type (void) G_GNUC_CONST;
+GType      gtk_pad_controller_get_type (void) G_GNUC_CONST;
+#define GTK_TYPE_GESTURE_DRAG             (gtk_gesture_drag_get_type ())
+#define GTK_TYPE_EVENT_CONTROLLER_KEY     (gtk_event_controller_key_get_type ())
+#define GTK_TYPE_EVENT_CONTROLLER_MOTION  (gtk_event_controller_motion_get_type ())
+#define GTK_TYPE_EVENT_CONTROLLER_SCROLL  (gtk_event_controller_scroll_get_type ())
+#define GTK_TYPE_GESTURE_ZOOM             (gtk_gesture_zoom_get_type ())
+#define GTK_TYPE_GESTURE_ROTATE           (gtk_gesture_rotate_get_type ())
+#define GTK_TYPE_GESTURE_LONG_PRESS       (gtk_gesture_long_press_get_type ())
 gboolean   gtk_gesture_drag_get_start_point (GtkGestureDrag *gesture, double *x, double *y);
 gboolean   gtk_gesture_drag_get_offset (GtkGestureDrag *gesture, double *x, double *y);
 /* GTK 3 gestures: made for a widget, owned by the program */

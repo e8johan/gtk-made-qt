@@ -539,8 +539,10 @@ void rc_parse_data (const QByteArray &data, const QString &dir, int depth)
       if (f.kind != Tok::String) continue;
       QString p = QString::fromUtf8 (f.text);
       if (QDir::isRelativePath (p) && !dir.isEmpty ()) p = dir + "/" + p;
-      /* a theme's gtkrc is the theme's look: only key themes are read */
-      if (p.contains ("/themes/") && !p.contains ("-key/")) continue;
+      /* a desktop theme's gtkrc (THEME/gtk-2.0/gtkrc) is the desktop's look,
+       * which stays Qt's: only key themes are read; a theme the program
+       * ships as its own look (GIMP's themes/Dark/gtkrc) is read */
+      if (p.contains ("/gtk-2.0/") || p.contains ("/gtk-1.2/")) continue;
       rc_parse_file (p, depth + 1);
       continue;
     }
@@ -1764,7 +1766,7 @@ void gtk_style_context_remove_provider_for_display (GdkDisplay *, gpointer provi
 /* a widget's own provider applies to that widget only, as in GTK 3 */
 void gtk_style_context_add_provider (GtkStyleContext *context, gpointer provider, guint priority)
 {
-  auto *w = (GtkWidget *) context;
+  auto *w = gtkqt_ctx_widget (context);
   if (!w || !provider || !G_IS_OBJECT (provider) || !g_type_is_a (G_OBJECT_TYPE (provider), gtk_css_provider_get_type ())) return;
   QList<ProviderRef> *l = widget_providers (w);
   if (!l) {
@@ -1785,7 +1787,7 @@ void gtk_style_context_add_provider (GtkStyleContext *context, gpointer provider
 
 void gtk_style_context_remove_provider (GtkStyleContext *context, gpointer provider)
 {
-  auto *w = (GtkWidget *) context;
+  auto *w = gtkqt_ctx_widget (context);
   QList<ProviderRef> *l = w ? widget_providers (w) : nullptr;
   if (!l) return;
   for (int i = 0; i < l->size (); i++)
@@ -1798,7 +1800,7 @@ void gtk_style_context_reset_widgets (GdkScreen *) { gtkqt_rc_restyle_all (); }
 gboolean gtk_style_context_lookup_color (GtkStyleContext *context, const gchar *color_name, GdkRGBA *color)
 {
   QHash<QByteArray, GdkRGBA> local;
-  if (auto *w = (GtkWidget *) context) {
+  if (auto *w = gtkqt_ctx_widget (context)) {
     if (QList<ProviderRef> *l = widget_providers (w))
       for (const ProviderRef &r : *l) {
         CssData *d = css_data (r.provider);

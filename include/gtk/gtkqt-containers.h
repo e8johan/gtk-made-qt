@@ -333,6 +333,16 @@ gboolean   gtk_event_box_get_above_child (GtkEventBox *event_box);
 
 /* GtkPaned */
 GTKQT_SIMPLE_TYPE (GtkPaned, GtkContainer)
+GTKQT_SIMPLE_TYPE (GtkHPaned, GtkPaned)   /* GTK 2/3 */
+GTKQT_SIMPLE_TYPE (GtkVPaned, GtkPaned)
+#define GTK_TYPE_HPANED   (gtk_hpaned_get_type ())
+#define GTK_HPANED(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_HPANED, GtkHPaned))
+#define GTK_IS_HPANED(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_HPANED))
+#define GTK_TYPE_VPANED   (gtk_vpaned_get_type ())
+#define GTK_VPANED(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_VPANED, GtkVPaned))
+#define GTK_IS_VPANED(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_VPANED))
+GType      gtk_hpaned_get_type (void) G_GNUC_CONST;
+GType      gtk_vpaned_get_type (void) G_GNUC_CONST;
 #define GTK_TYPE_PANED (gtk_paned_get_type ())
 #define GTK_PANED(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_PANED, GtkPaned))
 #define GTK_IS_PANED(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_PANED))
@@ -357,15 +367,16 @@ gint       gtk_paned_get_position (GtkPaned *paned);
 
 /* GtkNotebook; GTK 2's "switch-page" passes a GtkNotebookPage, which programs don't look into */
 typedef struct _GtkNotebookPage GtkNotebookPage;
+typedef enum { GTK_NOTEBOOK_TAB_FIRST, GTK_NOTEBOOK_TAB_LAST } GtkNotebookTab;
 typedef struct _GtkNotebook { GtkContainer parent_instance; GtkPositionType tab_pos; guint show_tabs : 1, show_border : 1, scrollable : 1; } GtkNotebook;
 typedef struct _GtkNotebookClass {
   GtkContainerClass parent_class;
   void (*switch_page)    (GtkNotebook *notebook, GtkWidget *page, guint page_num);
   gboolean (*select_page) (GtkNotebook *notebook, gboolean move_focus);
-  gboolean (*focus_tab)  (GtkNotebook *notebook, gint type);
+  gboolean (*focus_tab)  (GtkNotebook *notebook, GtkNotebookTab type);
   gboolean (*change_current_page) (GtkNotebook *notebook, gint offset);
-  void (*move_focus_out) (GtkNotebook *notebook, gint direction);
-  gboolean (*reorder_tab) (GtkNotebook *notebook, gint direction, gboolean move_to_last);
+  void (*move_focus_out) (GtkNotebook *notebook, GtkDirectionType direction);
+  gboolean (*reorder_tab) (GtkNotebook *notebook, GtkDirectionType direction, gboolean move_to_last);
   gint (*insert_page)    (GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label, GtkWidget *menu_label, gint position);
   GtkNotebook *(*create_window) (GtkNotebook *notebook, GtkWidget *page, gint x, gint y);
   void (*page_reordered) (GtkNotebook *notebook, GtkWidget *child, guint page_num);

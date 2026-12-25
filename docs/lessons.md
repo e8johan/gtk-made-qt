@@ -440,3 +440,49 @@ Things that cost time once; check here before debugging something similar.
   receive posted events after the GtkWidget is finalized.
 - A button's label child carries the mnemonic and names the button as
   its mnemonic widget (gtk_widget_list_mnemonic_labels); GIMP checks it.
+- A window holding the keyboard grab passes keys it leaves to its focus
+  widget; when that widget ignores the key too (Shift alone), Qt
+  propagates it back up to the window, which passes it on again until
+  the stack overflows. GTK delivers it once: the forwarding window
+  swallows a key that comes back to it (GIMP's "/" search popup).
+
+## GObject introspection (PyGObject plug-ins)
+
+- Running g-ir-scanner on our headers does not work (no annotations,
+  duplicate prototypes): we ship GTK 3.24's own GIR files, docs stripped,
+  with shared-library pointing at libgtk-made-qt.so.0. A function the
+  library lacks fails only when it is called ("Could not locate ...").
+- PyGObject needs a real GType for every class or interface it touches,
+  and for every interface a class lists in the GIR: GdkWindow cannot be
+  a GdkDrawable alias, GtkStyleContext cannot be the widget itself
+  (Python checks the instance type and calls GTK's
+  get_property (name, state), not GObject's). src/girtypes.c, generated
+  from the GIRs, registers the enums, flags and interfaces we lack and
+  adds the interfaces to their classes at load time, before any class
+  is initialized (adding one after class_init only warns).
+- Class and interface members must have GTK's exact parameter types
+  (GtkDirectionType, GtkTextDirection, GtkStateFlags, not gint/guint):
+  GCC 14 and later reject assigning a program's override with the real
+  types (GIMP 3 on Ubuntu 26.04). GdkRectangle in GTK 3 is
+  cairo_rectangle_int_t: programs pass it to cairo_region_*. tests/
+  test-vfuncs.c is built with -Werror=incompatible-pointer-types.
+
+## Test variables leak into child programs
+
+GTKQT_SCRIPT, GTKQT_AUTOQUIT and GTKQT_SCREENSHOT used to stay in the
+environment, so every GIMP plug-in (a separate GTK program) replayed the
+main program's whole script: it pressed Escape at the parent's moment,
+closing its own dialog before it was seen, and looked like a broken
+plug-in. They are now removed once read; GTKQT_CHILD_SCRIPT is passed on as
+the children's script.
+
+
+## An action's key in two places fires neither
+
+A GtkAction's accelerator is a closure in the UI manager's accel group, and
+its menu item shows the same key through its accel path. Both became
+QAction shortcuts in the same window, and Qt treats a key two actions claim
+as ambiguous: it fires neither. A proxy menu item now keeps its shortcut
+for the open menu only (Qt::WidgetShortcut) when its action's closure owns
+the key; the window answers through the closure. tests/test-gtk2actions.c
+presses the key and counts one activation.

@@ -209,7 +209,7 @@ static void label_refresh (GtkWidget *w)
 }
 
 G_DEFINE_TYPE (GtkLabel, gtk_label, GTK_TYPE_WIDGET)
-static void gtk_label_init (GtkLabel *) {}
+static void gtk_label_init (GtkLabel *l) { gtk_widget_set_has_window (GTK_WIDGET (l), FALSE); }
 static void gtk_label_class_init (GtkLabelClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), label_create);
@@ -535,7 +535,15 @@ void gtk_misc_set_alignment (GtkMisc *misc, gfloat xalign, gfloat yalign)
 
 void gtk_misc_set_padding (GtkMisc *misc, gint xpad, gint ypad)
 {
+  g_object_set_data (G_OBJECT (misc), "gtkqt-xpad", GINT_TO_POINTER (xpad));
+  g_object_set_data (G_OBJECT (misc), "gtkqt-ypad", GINT_TO_POINTER (ypad));
   if (QWidget *qw = gtkqt_qw (misc)) qw->setContentsMargins (xpad, ypad, xpad, ypad);
+}
+
+void gtk_misc_get_padding (GtkMisc *misc, gint *xpad, gint *ypad)
+{
+  if (xpad) *xpad = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (misc), "gtkqt-xpad"));
+  if (ypad) *ypad = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (misc), "gtkqt-ypad"));
 }
 
 } /* extern "C" */
@@ -759,8 +767,8 @@ static void button_place (GtkContainer *c, GtkWidget *child)
   cw->setAttribute (Qt::WA_TransparentForMouseEvents);
 }
 
-G_DEFINE_TYPE (GtkButton, gtk_button, GTK_TYPE_BIN)
-static void gtk_button_init (GtkButton *) {}
+G_DEFINE_TYPE_WITH_CODE (GtkButton, gtk_button, GTK_TYPE_BIN, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
+static void gtk_button_init (GtkButton *b) { gtk_widget_set_has_window (GTK_WIDGET (b), FALSE); }
 static void gtk_button_class_init (GtkButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), button_create);
@@ -807,9 +815,7 @@ static void gtk_button_class_init (GtkButtonClass *klass)
   gtkqt_prop (klass, g_param_spec_string ("action-name", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_actionable_set_action_name ((GtkActionable *) o, g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_actionable_get_action_name ((GtkActionable *) o)); });
-  /* GtkActivatable (GTK 2.16-3): Glade writes these; the GtkAction link is not kept */
-  gtkqt_prop (klass, g_param_spec_boolean ("use-action-appearance", nullptr, nullptr, TRUE, RW), [] (GObject *, const GValue *) {}, nullptr);
-  gtkqt_prop (klass, g_param_spec_object ("related-action", nullptr, nullptr, G_TYPE_OBJECT, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_activatable_install_props (klass);
   gtkqt_prop (klass, g_param_spec_variant ("action-target", nullptr, nullptr, G_VARIANT_TYPE_ANY, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_actionable_set_action_target_value ((GtkActionable *) o, g_value_get_variant (v)); }, nullptr);
 }
@@ -932,6 +938,11 @@ static void gtk_radio_button_init (GtkRadioButton *) {}
 static void gtk_radio_button_class_init (GtkRadioButtonClass *klass) { gtkqt_set_create (GTK_WIDGET_CLASS (klass), radio_create); }
 
 /* GtkLinkButton */
+/* GTK 2.x: one program-wide function opens every link button's URI */
+static GtkLinkButtonUriFunc link_uri_hook;
+static gpointer link_uri_hook_data;
+static GDestroyNotify link_uri_hook_destroy;
+
 static QObject *link_create (GtkWidget *w)
 {
   auto *b = new QPushButton;
@@ -943,15 +954,22 @@ static QObject *link_create (GtkWidget *w)
   QFont f = b->font ();
   f.setUnderline (true);
   b->setFont (f);
-  gtkqt_connect (w, b, &QAbstractButton::clicked, [] (GtkWidget *bw, bool) {
-    g_signal_emit_by_name (bw, "clicked");
-    gboolean handled = FALSE;
-    g_signal_emit_by_name (bw, "activate-link", &handled);
-    if (!handled)
-      QDesktopServices::openUrl (QUrl (gtkqt_str ((const char *) g_object_get_data (G_OBJECT (bw), "gtkqt-uri"))));
-    gtk_link_button_set_visited (GTK_LINK_BUTTON (bw), TRUE);
-  });
+  gtkqt_connect (w, b, &QAbstractButton::clicked, [] (GtkWidget *bw, bool) { g_signal_emit_by_name (bw, "clicked"); });
   return b;
+}
+
+/* GTK opens the link from the "clicked" class closure, so gtk_button_clicked
+ * and handlers that stop the emission behave as there */
+static void link_clicked (GtkButton *button)
+{
+  const char *uri = (const char *) g_object_get_data (G_OBJECT (button), "gtkqt-uri");
+  if (link_uri_hook) link_uri_hook (GTK_LINK_BUTTON (button), uri, link_uri_hook_data);
+  else {
+    gboolean handled = FALSE;
+    g_signal_emit_by_name (button, "activate-link", &handled);
+    if (!handled) QDesktopServices::openUrl (QUrl (gtkqt_str (uri)));
+  }
+  gtk_link_button_set_visited (GTK_LINK_BUTTON (button), TRUE);
 }
 
 G_DEFINE_TYPE (GtkLinkButton, gtk_link_button, GTK_TYPE_BUTTON)
@@ -959,6 +977,7 @@ static void gtk_link_button_init (GtkLinkButton *) {}
 static void gtk_link_button_class_init (GtkLinkButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), link_create);
+  GTK_BUTTON_CLASS (klass)->clicked = link_clicked;
   g_signal_new ("activate-link", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, g_signal_accumulator_true_handled,
                 nullptr, nullptr, G_TYPE_BOOLEAN, 0);
   gtkqt_prop (klass, g_param_spec_string ("uri", nullptr, nullptr, nullptr, RW),
@@ -1082,6 +1101,11 @@ void gtk_button_set_use_stock (GtkButton *button, gboolean use_stock)
   button_update_text (button);
 }
 
+gboolean gtk_button_get_use_stock (GtkButton *button)
+{
+  return g_object_get_data (G_OBJECT (button), "gtkqt-use-stock") != nullptr;
+}
+
 void gtk_button_set_icon_name (GtkButton *button, const gchar *icon_name)
 {
   if (auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (button))) {
@@ -1139,8 +1163,14 @@ GtkPositionType gtk_button_get_image_position (GtkButton *button)
   return (GtkPositionType) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "gtkqt-image-position"));
 }
 
+GtkReliefStyle gtk_button_get_relief (GtkButton *button)
+{
+  return (GtkReliefStyle) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "gtkqt-relief"));
+}
+
 void gtk_button_set_relief (GtkButton *button, GtkReliefStyle relief)
 {
+  g_object_set_data (G_OBJECT (button), "gtkqt-relief", GINT_TO_POINTER (relief));
   if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (button))) b->setFlat (relief == GTK_RELIEF_NONE);
   else if (auto *tb = gtkqt_q<QToolButton> (GTK_WIDGET (button))) tb->setAutoRaise (relief == GTK_RELIEF_NONE);
 }
@@ -1420,6 +1450,16 @@ void gtk_radio_button_set_group (GtkRadioButton *radio_button, GSList *group)
 void gtk_radio_button_join_group (GtkRadioButton *radio_button, GtkRadioButton *group_source)
 {
   radio_join (GTK_WIDGET (radio_button), group_source ? radio_group_of (GTK_WIDGET (group_source)) : nullptr);
+}
+
+GtkLinkButtonUriFunc gtk_link_button_set_uri_hook (GtkLinkButtonUriFunc func, gpointer data, GDestroyNotify destroy)
+{
+  GtkLinkButtonUriFunc old = link_uri_hook;
+  if (link_uri_hook_destroy) link_uri_hook_destroy (link_uri_hook_data);
+  link_uri_hook = func;
+  link_uri_hook_data = data;
+  link_uri_hook_destroy = destroy;
+  return old;
 }
 
 void gtk_link_button_set_uri (GtkLinkButton *link_button, const gchar *uri)
@@ -2005,7 +2045,21 @@ void gtk_entry_set_icon_from_stock (GtkEntry *entry, GtkEntryIconPosition icon_p
   gtk_entry_set_icon_from_icon_name (entry, icon_pos, stock_id);
 }
 
+static void entry_set_icon (GtkEntry *entry, GtkEntryIconPosition icon_pos, const QIcon &icon, bool remove);
 void gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition icon_pos, const gchar *icon_name)
+{
+  entry_set_icon (entry, icon_pos, icon_name ? gtkqt_icon (icon_name) : QIcon (), !icon_name);
+}
+
+void gtk_entry_set_icon_from_pixbuf (GtkEntry *entry, GtkEntryIconPosition icon_pos, GdkPixbuf *pixbuf)
+{
+  entry_set_icon (entry, icon_pos, pixbuf ? QIcon (QPixmap::fromImage (gtkqt_pixbuf_image (pixbuf))) : QIcon (), !pixbuf);
+}
+
+/* GTK 2: the window the text is drawn in; ours is the entry's own */
+GdkWindow *gtk_entry_get_text_window (GtkEntry *entry) { return gtk_widget_get_window (GTK_WIDGET (entry)); }
+
+static void entry_set_icon (GtkEntry *entry, GtkEntryIconPosition icon_pos, const QIcon &icon, bool remove)
 {
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
   if (!l) return;
@@ -2016,8 +2070,8 @@ void gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition ic
     delete old;
     g_object_set_data (G_OBJECT (entry), key, nullptr);
   }
-  if (!icon_name) return;
-  QAction *a = l->addAction (gtkqt_icon (icon_name), icon_pos == GTK_ENTRY_ICON_PRIMARY ? QLineEdit::LeadingPosition : QLineEdit::TrailingPosition);
+  if (remove) return;
+  QAction *a = l->addAction (icon, icon_pos == GTK_ENTRY_ICON_PRIMARY ? QLineEdit::LeadingPosition : QLineEdit::TrailingPosition);
   g_object_set_data (G_OBJECT (entry), key, a);
   gtkqt_connect ((GtkWidget *) entry, a, &QAction::triggered, [icon_pos] (GtkWidget *e, bool) {
     GdkEvent ev = {};
@@ -2366,6 +2420,7 @@ static void combo_make_entry (GtkWidget *w)
   if (g_object_get_data (G_OBJECT (w), "gtkqt-entry")) return;
   auto *c = gtkqt_q<QComboBox> (w);
   if (!c) return;
+  gtkqt_combo_drop_cell_view (w);
   c->setEditable (true);
   gtkqt_entry_adopt_begin (c->lineEdit ());
   GtkWidget *entry = gtk_entry_new ();
@@ -2389,10 +2444,17 @@ G_DEFINE_TYPE (GtkComboBoxText, gtk_combo_box_text, GTK_TYPE_COMBO_BOX)
 static void combo_dispose (GObject *o)
 {
   g_object_set_data (o, "gtkqt-entry", nullptr);
+  gtkqt_combo_drop_cell_view ((GtkWidget *) o);
   if (GTK_IS_BIN (o)) GTK_BIN (o)->child = nullptr;
   G_OBJECT_CLASS (gtk_combo_box_parent_class)->dispose (o);
 }
-static void gtk_combo_box_init (GtkComboBox *) {}
+/* GTK 2: the face is a GtkCellView, the bin child from the start
+ * (subclasses repack it in their init); an entry replaces it */
+static void gtk_combo_box_init (GtkComboBox *combo)
+{
+  gtk_widget_set_has_window (GTK_WIDGET (combo), FALSE);
+  if (gtkqt_api <= 2) gtkqt_combo_make_cell_view (GTK_WIDGET (combo));
+}
 static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = combo_dispose;
@@ -2870,7 +2932,7 @@ static QObject *image_create (GtkWidget *)
 }
 
 G_DEFINE_TYPE (GtkImage, gtk_image, GTK_TYPE_WIDGET)
-static void gtk_image_init (GtkImage *) {}
+static void gtk_image_init (GtkImage *i) { gtk_widget_set_has_window (GTK_WIDGET (i), FALSE); }
 static void gtk_image_class_init (GtkImageClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), image_create);
@@ -2926,6 +2988,13 @@ static void image_show_icon (GtkImage *image)
   if (icon.isNull ()) { l->clear (); l->setMinimumSize (px, px); }
   else l->setPixmap (icon.pixmap (px, px));
   image_owner_update (image);
+}
+
+/* the icon theme changed: a named or stock image looks its icon up again */
+void gtkqt_image_reload_icon (GtkWidget *w)
+{
+  int st = gtk_image_get_storage_type (GTK_IMAGE (w));
+  if (st == GTK_IMAGE_ICON_NAME || st == GTK_IMAGE_STOCK) image_show_icon (GTK_IMAGE (w));
 }
 
 extern "C" {
@@ -3223,7 +3292,7 @@ protected:
 static QObject *spinner_create (GtkWidget *) { return new GtkQtSpinner; }
 
 G_DEFINE_TYPE (GtkSpinner, gtk_spinner, GTK_TYPE_WIDGET)
-static void gtk_spinner_init (GtkSpinner *) {}
+static void gtk_spinner_init (GtkSpinner *s) { gtk_widget_set_has_window (GTK_WIDGET (s), FALSE); }
 static void gtk_spinner_class_init (GtkSpinnerClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), spinner_create);
@@ -3278,7 +3347,7 @@ protected:
 static QObject *arrow_create (GtkWidget *) { return new GtkQtArrow; }
 
 G_DEFINE_TYPE (GtkArrow, gtk_arrow, GTK_TYPE_WIDGET)
-static void gtk_arrow_init (GtkArrow *a) { a->arrow_type = GTK_ARROW_RIGHT; a->shadow_type = GTK_SHADOW_OUT; }
+static void gtk_arrow_init (GtkArrow *a) { gtk_widget_set_has_window (GTK_WIDGET (a), FALSE); a->arrow_type = GTK_ARROW_RIGHT; a->shadow_type = GTK_SHADOW_OUT; }
 static void gtk_arrow_class_init (GtkArrowClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), arrow_create);
@@ -3477,7 +3546,8 @@ static void gtk_scale_button_class_init (GtkScaleButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), scale_button_create);
   GType t = G_TYPE_FROM_CLASS (klass);
-  g_signal_new ("value-changed", t, G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_DOUBLE);
+  g_signal_new ("value-changed", t, G_SIGNAL_RUN_LAST, G_STRUCT_OFFSET (GtkScaleButtonClass, value_changed), nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 1, G_TYPE_DOUBLE);
   g_signal_new ("popup", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   g_signal_new ("popdown", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_ACTION), 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
   gtkqt_prop (klass, g_param_spec_double ("value", nullptr, nullptr, -G_MAXDOUBLE, G_MAXDOUBLE, 0, RW),

@@ -458,6 +458,17 @@ void gtk_range_set_slider_size_fixed (GtkRange *range, gboolean size_fixed)
 {
   g_object_set_data (G_OBJECT (range), "gtkqt-slider-fixed", GINT_TO_POINTER (size_fixed));
 }
+/* GTK 2: the slider's shortest length. Qt's style decides that
+ * (PM_ScrollBarSliderMin); the value is kept for the program */
+void gtk_range_set_min_slider_size (GtkRange *range, gboolean min_size)
+{
+  g_object_set_data (G_OBJECT (range), "gtkqt-min-slider", GINT_TO_POINTER (min_size));
+}
+gint gtk_range_get_min_slider_size (GtkRange *range)
+{
+  if (gint v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-min-slider"))) return v;
+  return QApplication::style ()->pixelMetric (QStyle::PM_ScrollBarSliderMin, nullptr, gtkqt_qw (GTK_WIDGET (range)));
+}
 gboolean gtk_range_get_slider_size_fixed (GtkRange *range) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-slider-fixed")); }
 
 static void slider_option (QAbstractSlider *sl, QStyleOptionSlider *opt)
@@ -1034,11 +1045,27 @@ static QObject *progress_create (GtkWidget *)
   return p;
 }
 
+/* where the text sits in the bar (GTK 2 text-xalign / text-yalign) */
+static void progress_text_align (GtkProgressBar *pb)
+{
+  auto *p = gtkqt_q<QProgressBar> (GTK_WIDGET (pb));
+  if (!p) return;
+  Qt::Alignment h = pb->x_align < 0.25 ? Qt::AlignLeft : pb->x_align > 0.75 ? Qt::AlignRight : Qt::AlignHCenter;
+  Qt::Alignment v = pb->y_align < 0.25 ? Qt::AlignTop : pb->y_align > 0.75 ? Qt::AlignBottom : Qt::AlignVCenter;
+  p->setAlignment (h | v);
+}
+
 G_DEFINE_TYPE (GtkProgressBar, gtk_progress_bar, GTK_TYPE_WIDGET)
-static void gtk_progress_bar_init (GtkProgressBar *) {}
+static void gtk_progress_bar_init (GtkProgressBar *pb) { pb->x_align = pb->y_align = 0.5f; }
 static void gtk_progress_bar_class_init (GtkProgressBarClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), progress_create);
+  gtkqt_prop (klass, g_param_spec_float ("text-xalign", nullptr, nullptr, 0, 1, 0.5, RW),
+              [] (GObject *o, const GValue *v) { GTK_PROGRESS_BAR (o)->x_align = g_value_get_float (v); progress_text_align (GTK_PROGRESS_BAR (o)); },
+              [] (GObject *o, GValue *v) { g_value_set_float (v, GTK_PROGRESS_BAR (o)->x_align); });
+  gtkqt_prop (klass, g_param_spec_float ("text-yalign", nullptr, nullptr, 0, 1, 0.5, RW),
+              [] (GObject *o, const GValue *v) { GTK_PROGRESS_BAR (o)->y_align = g_value_get_float (v); progress_text_align (GTK_PROGRESS_BAR (o)); },
+              [] (GObject *o, GValue *v) { g_value_set_float (v, GTK_PROGRESS_BAR (o)->y_align); });
   gtkqt_prop (klass, g_param_spec_double ("fraction", nullptr, nullptr, 0, 1, 0, RW),
               [] (GObject *o, const GValue *v) { gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (o), g_value_get_double (v)); },
               [] (GObject *o, GValue *v) { g_value_set_double (v, gtk_progress_bar_get_fraction (GTK_PROGRESS_BAR (o))); });

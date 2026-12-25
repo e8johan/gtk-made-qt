@@ -48,9 +48,32 @@ static void gdk_drawable_class_init (GdkDrawableClass *klass)
                 G_TYPE_POINTER, G_TYPE_POINTER, G_TYPE_BOOLEAN, G_TYPE_BOOLEAN);
 }
 
+/* Windows and pixmaps are GdkDrawables underneath (GDK_TYPE_WINDOW and
+ * GDK_TYPE_PIXMAP check for that), but each has a GType of its own with
+ * GDK's name, which language bindings map to Gdk.Window */
+static GType drawable_subtype (const char *name)
+{
+  GTypeQuery q;
+  g_type_query (gdk_drawable_get_type (), &q);
+  return g_type_register_static_simple (gdk_drawable_get_type (), g_intern_static_string (name),
+                                        q.class_size, nullptr, q.instance_size, nullptr, (GTypeFlags) 0);
+}
+extern "C" GType gdk_window_get_type (void)
+{
+  static gsize id = 0;
+  if (g_once_init_enter (&id)) g_once_init_leave (&id, drawable_subtype ("GdkWindow"));
+  return id;
+}
+extern "C" GType gdk_pixmap_get_type (void)
+{
+  static gsize id = 0;
+  if (g_once_init_enter (&id)) g_once_init_leave (&id, drawable_subtype ("GdkPixmap"));
+  return id;
+}
+
 GdkWindow *gtkqt_drawable_new (int kind, GtkWidget *widget)
 {
-  auto *d = (GdkWindow *) g_object_new (gdk_drawable_get_type (), nullptr);
+  auto *d = (GdkWindow *) g_object_new (kind == GTKQT_DRAWABLE_PIXMAP ? gdk_pixmap_get_type () : gdk_window_get_type (), nullptr);
   d->kind = kind;
   d->widget = widget;
   d->depth = 24;
@@ -1058,8 +1081,14 @@ void gtkqt_style_rc_font (GtkWidget *w, const PangoFontDescription *font_desc)
 
 extern "C" {
 
+static GtkRcStyle *modifier_style (GtkWidget *w, bool create);
+
 void gtk_widget_modify_font (GtkWidget *widget, PangoFontDescription *font_desc)
 {
+  if (GtkRcStyle *rc = modifier_style (widget, font_desc != nullptr)) {
+    if (rc->font_desc) pango_font_description_free (rc->font_desc);
+    rc->font_desc = font_desc ? pango_font_description_copy (font_desc) : nullptr;
+  }
   mark_program_style (widget, 20, font_desc);
   style_font (widget, font_desc);
   if (!font_desc) gtkqt_rc_program_reset (widget);
@@ -1068,6 +1097,12 @@ void gtk_widget_modify_font (GtkWidget *widget, PangoFontDescription *font_desc)
 static void modify_color (GtkWidget *w, int kind, GtkStateType state, const GdkColor *c)
 {
   if (state < GTK_STATE_NORMAL || state > GTK_STATE_INSENSITIVE) return;
+  static const GtkRcFlags flag[] = { GTK_RC_FG, GTK_RC_BG, GTK_RC_TEXT, GTK_RC_BASE };
+  if (GtkRcStyle *rc = modifier_style (w, c != nullptr)) {
+    GdkColor *slot = kind == 0 ? rc->fg : kind == 1 ? rc->bg : kind == 2 ? rc->text : rc->base;
+    if (c) { slot[state] = *c; rc->color_flags[state] = (GtkRcFlags) (rc->color_flags[state] | flag[kind]); }
+    else rc->color_flags[state] = (GtkRcFlags) (rc->color_flags[state] & ~flag[kind]);
+  }
   mark_program_style (w, kind * 5 + state, c);
   style_color (w, kind, state, c);
   if (!c) gtkqt_rc_program_reset (w);
@@ -1076,6 +1111,131 @@ void gtk_widget_modify_fg (GtkWidget *w, GtkStateType state, const GdkColor *c) 
 void gtk_widget_modify_bg (GtkWidget *w, GtkStateType state, const GdkColor *c) { modify_color (w, 1, state, c); }
 void gtk_widget_modify_text (GtkWidget *w, GtkStateType state, const GdkColor *c) { modify_color (w, 2, state, c); }
 void gtk_widget_modify_base (GtkWidget *w, GtkStateType state, const GdkColor *c) { modify_color (w, 3, state, c); }
+
+/* ---------- GtkRcStyle ----------
+ * A set of style settings. Here only as a widget's modifier style: the
+ * settings gtk_widget_modify_* made, which gtk_widget_modify_style changes
+ * in one go. Our gtkrc parser keeps its own records (rcstyle.cpp). */
+G_DEFINE_TYPE (GtkRcStyle, gtk_rc_style, G_TYPE_OBJECT)
+
+static void gtk_rc_style_init (GtkRcStyle *rc)
+{
+  rc->xthickness = rc->ythickness = -1;
+}
+
+static void rc_style_finalize (GObject *o)
+{
+  GtkRcStyle *rc = GTK_RC_STYLE (o);
+  g_free (rc->name);
+  for (gchar *&n : rc->bg_pixmap_name) g_free (n);
+  if (rc->font_desc) pango_font_description_free (rc->font_desc);
+  if (rc->rc_properties) g_array_free (rc->rc_properties, TRUE);
+  g_slist_free_full (rc->icon_factories, g_object_unref);
+  G_OBJECT_CLASS (gtk_rc_style_parent_class)->finalize (o);
+}
+
+static GtkRcStyle *rc_style_real_create (GtkRcStyle *rc) { return (GtkRcStyle *) g_object_new (G_OBJECT_TYPE (rc), nullptr); }
+
+/* GTK's merge: dest takes what src sets and dest does not */
+static void rc_style_real_merge (GtkRcStyle *dest, GtkRcStyle *src)
+{
+  for (int i = 0; i < 5; i++) {
+    if (!dest->bg_pixmap_name[i] && src->bg_pixmap_name[i]) dest->bg_pixmap_name[i] = g_strdup (src->bg_pixmap_name[i]);
+    guint f = src->color_flags[i];
+    if (!(dest->color_flags[i] & GTK_RC_FG) && (f & GTK_RC_FG)) dest->fg[i] = src->fg[i];
+    if (!(dest->color_flags[i] & GTK_RC_BG) && (f & GTK_RC_BG)) dest->bg[i] = src->bg[i];
+    if (!(dest->color_flags[i] & GTK_RC_TEXT) && (f & GTK_RC_TEXT)) dest->text[i] = src->text[i];
+    if (!(dest->color_flags[i] & GTK_RC_BASE) && (f & GTK_RC_BASE)) dest->base[i] = src->base[i];
+    dest->color_flags[i] = (GtkRcFlags) (dest->color_flags[i] | f);
+  }
+  if (dest->xthickness < 0 && src->xthickness >= 0) dest->xthickness = src->xthickness;
+  if (dest->ythickness < 0 && src->ythickness >= 0) dest->ythickness = src->ythickness;
+  if (src->font_desc) {
+    if (!dest->font_desc) dest->font_desc = pango_font_description_copy (src->font_desc);
+    else pango_font_description_merge (dest->font_desc, src->font_desc, FALSE);
+  }
+}
+
+static void gtk_rc_style_class_init (GtkRcStyleClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = rc_style_finalize;
+  klass->create_rc_style = rc_style_real_create;
+  klass->merge = rc_style_real_merge;
+}
+
+GtkRcStyle *gtk_rc_style_new (void) { return (GtkRcStyle *) g_object_new (GTK_TYPE_RC_STYLE, nullptr); }
+
+GtkRcStyle *gtk_rc_style_copy (GtkRcStyle *orig)
+{
+  g_return_val_if_fail (GTK_IS_RC_STYLE (orig), nullptr);
+  GtkRcStyle *style = GTK_RC_STYLE_GET_CLASS (orig)->create_rc_style (orig);
+  GTK_RC_STYLE_GET_CLASS (style)->merge (style, orig);
+  style->name = g_strdup (orig->name);
+  return style;
+}
+
+void gtk_rc_style_ref (GtkRcStyle *rc_style) { g_object_ref (rc_style); }
+void gtk_rc_style_unref (GtkRcStyle *rc_style) { g_object_unref (rc_style); }
+
+/* the widget's modifier style; gtk_widget_modify_* write into it too */
+static GtkRcStyle *modifier_style (GtkWidget *w, bool create)
+{
+  auto *rc = (GtkRcStyle *) g_object_get_data (G_OBJECT (w), "gtk-rc-style");
+  if (!rc && create) {
+    rc = gtk_rc_style_new ();
+    g_object_set_data_full (G_OBJECT (w), "gtk-rc-style", rc, g_object_unref);
+  }
+  return rc;
+}
+
+GtkRcStyle *gtk_widget_get_modifier_style (GtkWidget *widget)
+{
+  g_return_val_if_fail (GTK_IS_WIDGET (widget), nullptr);
+  return modifier_style (widget, true);
+}
+
+static const GtkRcFlags rc_flag_of_kind[] = { GTK_RC_FG, GTK_RC_BG, GTK_RC_TEXT, GTK_RC_BASE };
+
+/* puts the modifier style on the widget: what it sets, the program set;
+ * what it no longer sets goes back to the theme */
+static void apply_modifier_style (GtkWidget *w, GtkRcStyle *rc)
+{
+  bool unset = false;
+  for (int kind = 0; kind < 4; kind++)
+    for (int st = 0; st < 5; st++) {
+      bool set = rc->color_flags[st] & rc_flag_of_kind[kind];
+      bool was = program_style_bits (w) & (1u << (kind * 5 + st));
+      if (!set && !was) continue;
+      const GdkColor *c = nullptr;
+      if (set) c = kind == 0 ? &rc->fg[st] : kind == 1 ? &rc->bg[st] : kind == 2 ? &rc->text[st] : &rc->base[st];
+      else unset = true;
+      mark_program_style (w, kind * 5 + st, set);
+      style_color (w, kind, (GtkStateType) st, c);
+    }
+  bool had_font = program_style_bits (w) & (1u << 20);
+  if (rc->font_desc || had_font) {
+    mark_program_style (w, 20, rc->font_desc);
+    style_font (w, rc->font_desc);
+    if (!rc->font_desc) unset = true;
+  }
+  GtkStyle *s = w->style;
+  if (s && rc->xthickness >= 0) s->xthickness = rc->xthickness;
+  if (s && rc->ythickness >= 0) s->ythickness = rc->ythickness;
+  if (unset) gtkqt_rc_program_reset (w);
+}
+
+void gtk_widget_modify_style (GtkWidget *widget, GtkRcStyle *style)
+{
+  g_return_if_fail (GTK_IS_WIDGET (widget) && GTK_IS_RC_STYLE (style));
+  GtkRcStyle *rc = modifier_style (widget, false);
+  if (style != rc) {
+    /* GTK keeps a copy: later changes to the caller's style do nothing */
+    GtkRcStyle *copy = gtk_rc_style_copy (style);
+    g_object_set_data_full (G_OBJECT (widget), "gtk-rc-style", copy, g_object_unref);
+    rc = copy;
+  }
+  apply_modifier_style (widget, rc);
+}
 
 GtkStateType gtk_widget_get_state (GtkWidget *widget)
 {
@@ -1159,6 +1319,55 @@ void gtk_paint_box (GtkStyle *style, GdkWindow *window, GtkStateType state, GtkS
   gdk_draw_line (window, in ? style->dark_gc[state] : style->light_gc[state], x, y, x, y + height - 1);
   gdk_draw_line (window, in ? style->light_gc[state] : style->dark_gc[state], x, y + height - 1, x + width - 1, y + height - 1);
   gdk_draw_line (window, in ? style->light_gc[state] : style->dark_gc[state], x + width - 1, y, x + width - 1, y + height - 1);
+}
+
+/* a filled triangle pointing arrow_type, in the style's foreground */
+void gtk_paint_arrow (GtkStyle *style, GdkWindow *window, GtkStateType state, GtkShadowType, const GdkRectangle *area,
+                      GtkWidget *, const gchar *, GtkArrowType arrow_type, gboolean fill, gint x, gint y, gint width, gint height)
+{
+  cairo_surface_t *target = gtkqt_drawable_target (window);
+  if (!target || !style || arrow_type == GTK_ARROW_NONE) return;
+  if (width < 0 || height < 0) { int w, h; gdk_drawable_get_size (window, &w, &h); if (width < 0) width = w; if (height < 0) height = h; }
+  cairo_t *cr = cairo_create (target);
+  if (area) { gdk_cairo_rectangle (cr, area); cairo_clip (cr); }
+  gdk_cairo_set_source_color (cr, &style->fg[state]);
+  /* GTK's arrow: a triangle of base 2n-1 in the middle of the box */
+  bool vertical = arrow_type == GTK_ARROW_UP || arrow_type == GTK_ARROW_DOWN;
+  int extent = vertical ? qMin (width, 2 * height) : qMin (height, 2 * width);
+  int half = qMax (1, extent / 2);
+  double cx = x + width / 2.0, cy = y + height / 2.0;
+  switch (arrow_type) {
+  case GTK_ARROW_UP:
+    cairo_move_to (cr, cx - half, cy + half / 2.0); cairo_line_to (cr, cx + half, cy + half / 2.0); cairo_line_to (cr, cx, cy - half / 2.0); break;
+  case GTK_ARROW_DOWN:
+    cairo_move_to (cr, cx - half, cy - half / 2.0); cairo_line_to (cr, cx + half, cy - half / 2.0); cairo_line_to (cr, cx, cy + half / 2.0); break;
+  case GTK_ARROW_LEFT:
+    cairo_move_to (cr, cx + half / 2.0, cy - half); cairo_line_to (cr, cx + half / 2.0, cy + half); cairo_line_to (cr, cx - half / 2.0, cy); break;
+  default:
+    cairo_move_to (cr, cx - half / 2.0, cy - half); cairo_line_to (cr, cx - half / 2.0, cy + half); cairo_line_to (cr, cx + half / 2.0, cy); break;
+  }
+  cairo_close_path (cr);
+  if (fill) cairo_fill (cr);
+  else { cairo_set_line_width (cr, 1); cairo_stroke (cr); }
+  cairo_destroy (cr);
+}
+
+/* the dotted rectangle around the focused part */
+void gtk_paint_focus (GtkStyle *style, GdkWindow *window, GtkStateType state, const GdkRectangle *area, GtkWidget *,
+                      const gchar *, gint x, gint y, gint width, gint height)
+{
+  cairo_surface_t *target = gtkqt_drawable_target (window);
+  if (!target || !style) return;
+  if (width < 0 || height < 0) { int w, h; gdk_drawable_get_size (window, &w, &h); if (width < 0) width = w; if (height < 0) height = h; }
+  cairo_t *cr = cairo_create (target);
+  if (area) { gdk_cairo_rectangle (cr, area); cairo_clip (cr); }
+  gdk_cairo_set_source_color (cr, &style->fg[state]);
+  static const double dash[] = { 1.0, 1.0 };
+  cairo_set_dash (cr, dash, 2, 0);
+  cairo_set_line_width (cr, 1);
+  cairo_rectangle (cr, x + 0.5, y + 0.5, width - 1, height - 1);
+  cairo_stroke (cr);
+  cairo_destroy (cr);
 }
 
 void gtk_paint_hline (GtkStyle *style, GdkWindow *window, GtkStateType state, const GdkRectangle *, GtkWidget *, const gchar *,
@@ -1324,10 +1533,25 @@ void gtk_settings_set_long_property (GtkSettings *s, const gchar *name, glong v,
   if (g_object_class_find_property (G_OBJECT_GET_CLASS (s), name)) g_object_set (s, name, (gint) v, nullptr);
 }
 
-GOptionGroup *gtk_get_option_group (gboolean)
+/* GTK's options: after the command line is parsed, GTK is initialised
+ * (when the program asked for the display), for the program's GTK
+ * generation; widgets made before that already follow it */
+GOptionGroup *gtkqt_get_option_group (gboolean open_default_display, int api_version)
 {
-  return g_option_group_new ("gtk", "GTK+ Options", "Show GTK+ Options", nullptr, nullptr);
+  if (api_version >= 1 && api_version <= 4) gtkqt_api = api_version;
+  GOptionGroup *g = g_option_group_new ("gtk", "GTK+ Options", "Show GTK+ Options",
+                                        GINT_TO_POINTER ((api_version & 0xff) | (open_default_display ? 0x100 : 0)), nullptr);
+  g_option_group_set_parse_hooks (g, nullptr, [] (GOptionContext *, GOptionGroup *, gpointer data, GError **error) -> gboolean {
+    int v = GPOINTER_TO_INT (data);
+    if (!(v & 0x100)) return TRUE;
+    if (gtkqt_init_check (nullptr, nullptr, v & 0xff)) return TRUE;
+    g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_FAILED, "Cannot open display");
+    return FALSE;
+  });
+  return g;
 }
+
+GOptionGroup *gtk_get_option_group (gboolean open_default_display) { return gtkqt_get_option_group (open_default_display, 0); }
 
 /* ======================================================================
  * Stock items, icon factories, icon theme, window icons
@@ -1358,7 +1582,23 @@ gboolean gtk_stock_lookup (const gchar *stock_id, GtkStockItem *item)
 
 } /* extern "C" */
 
-struct _GtkIconSet { int ref; QIcon icon; };
+struct _GtkIconSource {
+  gchar *filename = nullptr;
+  gchar *icon_name = nullptr;
+  GdkPixbuf *pixbuf = nullptr;
+  GtkTextDirection direction = GTK_TEXT_DIR_NONE;
+  GtkStateType state = GTK_STATE_NORMAL;
+  GtkIconSize size = GTK_ICON_SIZE_INVALID;
+  bool any_direction = true, any_state = true, any_size = true;
+};
+/* an icon set: its sources folded into one QIcon */
+/* a set with themed sources is resolved again after the icon theme
+ * changes (generation), as GTK looks them up when they are drawn */
+struct _GtkIconSet { int ref; QIcon icon; QList<GtkIconSource *> sources; int generation = -1; };
+static int icon_theme_generation = 0;
+static QIcon icon_set_icon (GtkIconSet *set);
+/* the default factories' sets, by stock id (what gtkqt_icon finds) */
+static QHash<QString, GtkIconSet *> &default_icon_sets () { static QHash<QString, GtkIconSet *> h; return h; }
 struct _GtkIconFactory { GObject parent_instance; QHash<QString, GtkIconSet *> *sets; };
 typedef struct { GObjectClass parent_class; } GtkIconFactoryClass;
 G_DEFINE_TYPE (GtkIconFactory, gtk_icon_factory, G_TYPE_OBJECT)
@@ -1386,18 +1626,25 @@ GtkIconSet *gtk_icon_factory_lookup (GtkIconFactory *f, const gchar *stock_id) {
 void gtk_icon_factory_add_default (GtkIconFactory *f)
 {
   if (!f) return;
-  for (auto it = f->sets->begin (); it != f->sets->end (); ++it) gtkqt_user_icons.insert (it.key (), it.value ()->icon);
+  for (auto it = f->sets->begin (); it != f->sets->end (); ++it) {
+    gtk_icon_set_ref (it.value ());
+    if (GtkIconSet *old = default_icon_sets ().take (it.key ())) gtk_icon_set_unref (old);
+    default_icon_sets ().insert (it.key (), it.value ());
+    gtkqt_user_icons.remove (it.key ());
+  }
 }
 void gtk_icon_factory_remove_default (GtkIconFactory *f)
 {
   if (!f) return;
-  for (auto it = f->sets->begin (); it != f->sets->end (); ++it) gtkqt_user_icons.remove (it.key ());
+  for (auto it = f->sets->begin (); it != f->sets->end (); ++it)
+    if (default_icon_sets ().value (it.key ()) == it.value ()) gtk_icon_set_unref (default_icon_sets ().take (it.key ()));
 }
 GtkIconSet *gtk_icon_factory_lookup_default (const gchar *stock_id)
 {
   /* GTK returns a borrowed set; keep one per id */
   static QHash<QString, GtkIconSet *> cache;
   QString id = QString::fromUtf8 (stock_id ? stock_id : "");
+  if (GtkIconSet *own = default_icon_sets ().value (id)) return own;
   if (!cache.contains (id)) {
     GtkIconSet *s = gtk_icon_set_new ();
     s->icon = gtkqt_icon (stock_id);
@@ -1413,7 +1660,187 @@ GtkIconSet *gtk_icon_set_new_from_pixbuf (GdkPixbuf *pixbuf)
   return s;
 }
 GtkIconSet *gtk_icon_set_ref (GtkIconSet *s) { if (s) s->ref++; return s; }
-void gtk_icon_set_unref (GtkIconSet *s) { if (s && --s->ref == 0) delete s; }
+void gtk_icon_set_unref (GtkIconSet *s)
+{
+  if (!s || --s->ref) return;
+  for (GtkIconSource *src : s->sources) gtk_icon_source_free (src);
+  delete s;
+}
+
+GtkIconSource *gtk_icon_source_new (void) { return new GtkIconSource; }
+GtkIconSource *gtk_icon_source_copy (const GtkIconSource *source)
+{
+  g_return_val_if_fail (source, nullptr);
+  auto *c = new GtkIconSource (*source);
+  c->filename = g_strdup (source->filename);
+  c->icon_name = g_strdup (source->icon_name);
+  if (c->pixbuf) g_object_ref (c->pixbuf);
+  return c;
+}
+void gtk_icon_source_free (GtkIconSource *source)
+{
+  if (!source) return;
+  g_free (source->filename);
+  g_free (source->icon_name);
+  if (source->pixbuf) g_object_unref (source->pixbuf);
+  delete source;
+}
+G_DEFINE_BOXED_TYPE (GtkIconSource, gtk_icon_source, gtk_icon_source_copy, gtk_icon_source_free)
+
+/* a source has one of a file, an icon name or a pixbuf */
+static void icon_source_clear (GtkIconSource *s)
+{
+  g_clear_pointer (&s->filename, g_free);
+  g_clear_pointer (&s->icon_name, g_free);
+  g_clear_object (&s->pixbuf);
+}
+void gtk_icon_source_set_filename (GtkIconSource *s, const gchar *filename) { icon_source_clear (s); s->filename = g_strdup (filename); }
+void gtk_icon_source_set_icon_name (GtkIconSource *s, const gchar *icon_name) { icon_source_clear (s); s->icon_name = g_strdup (icon_name); }
+void gtk_icon_source_set_pixbuf (GtkIconSource *s, GdkPixbuf *pixbuf)
+{
+  icon_source_clear (s);
+  s->pixbuf = pixbuf ? (GdkPixbuf *) g_object_ref (pixbuf) : nullptr;
+}
+const gchar *gtk_icon_source_get_filename (const GtkIconSource *s) { return s->filename; }
+const gchar *gtk_icon_source_get_icon_name (const GtkIconSource *s) { return s->icon_name; }
+GdkPixbuf *gtk_icon_source_get_pixbuf (const GtkIconSource *s) { return s->pixbuf; }
+void gtk_icon_source_set_direction (GtkIconSource *s, GtkTextDirection d) { s->direction = d; }
+void gtk_icon_source_set_state (GtkIconSource *s, GtkStateType st) { s->state = st; }
+void gtk_icon_source_set_size (GtkIconSource *s, GtkIconSize size) { s->size = size; }
+GtkTextDirection gtk_icon_source_get_direction (const GtkIconSource *s) { return s->direction; }
+GtkStateType gtk_icon_source_get_state (const GtkIconSource *s) { return s->state; }
+GtkIconSize gtk_icon_source_get_size (const GtkIconSource *s) { return s->size; }
+void gtk_icon_source_set_direction_wildcarded (GtkIconSource *s, gboolean setting) { s->any_direction = setting; }
+void gtk_icon_source_set_state_wildcarded (GtkIconSource *s, gboolean setting) { s->any_state = setting; }
+void gtk_icon_source_set_size_wildcarded (GtkIconSource *s, gboolean setting) { s->any_size = setting; }
+gboolean gtk_icon_source_get_direction_wildcarded (const GtkIconSource *s) { return s->any_direction; }
+gboolean gtk_icon_source_get_state_wildcarded (const GtkIconSource *s) { return s->any_state; }
+gboolean gtk_icon_source_get_size_wildcarded (const GtkIconSource *s) { return s->any_size; }
+
+static const GtkIconSize icon_sizes[] = { GTK_ICON_SIZE_MENU, GTK_ICON_SIZE_SMALL_TOOLBAR, GTK_ICON_SIZE_LARGE_TOOLBAR,
+                                          GTK_ICON_SIZE_BUTTON, GTK_ICON_SIZE_DND, GTK_ICON_SIZE_DIALOG };
+
+/* the source's pictures go into the set's QIcon: a pixbuf or file at the
+ * size it was made for, an icon name at every size the theme has */
+void gtk_icon_set_add_source (GtkIconSet *set, const GtkIconSource *source)
+{
+  g_return_if_fail (set && source);
+  if (!source->filename && !source->icon_name && !source->pixbuf) {
+    g_warning ("Useless empty GtkIconSource");
+    return;
+  }
+  set->sources << gtk_icon_source_copy (source);
+  set->generation = -1;   /* built again, from all sources, when shown */
+}
+
+/* the set's picture from its sources, themed ones looked up in the icon
+ * theme as it is now */
+static void icon_set_add_picture (GtkIconSet *set, const GtkIconSource *source)
+{
+  QIcon::Mode mode = source->any_state ? QIcon::Normal
+                   : source->state == GTK_STATE_INSENSITIVE ? QIcon::Disabled
+                   : source->state == GTK_STATE_PRELIGHT || source->state == GTK_STATE_SELECTED ? QIcon::Active : QIcon::Normal;
+  if (source->icon_name) {
+    QIcon themed = gtkqt_icon (source->icon_name);
+    if (set->icon.isNull () && source->any_size) { set->icon = themed; return; }
+    for (GtkIconSize sz : icon_sizes) {
+      if (!source->any_size && sz != source->size) continue;
+      int px = gtkqt_icon_size_px (sz);
+      set->icon.addPixmap (themed.pixmap (px, px), mode);
+    }
+  } else if (source->pixbuf) {
+    set->icon.addPixmap (QPixmap::fromImage (gtkqt_pixbuf_image (source->pixbuf)), mode);
+  } else {
+    set->icon.addFile (QString::fromLocal8Bit (source->filename), QSize (), mode);
+  }
+}
+
+} /* extern "C" */
+
+/* a source naming the set's own stock id (GIMP's) is the theme's icon,
+ * not the set again */
+static QIcon icon_set_icon (GtkIconSet *set)
+{
+  if (set->sources.isEmpty () || set->generation == icon_theme_generation) return set->icon;
+  static QSet<GtkIconSet *> building;
+  if (building.contains (set)) return set->icon;
+  building.insert (set);
+  set->icon = QIcon ();
+  for (GtkIconSource *src : set->sources) icon_set_add_picture (set, src);
+  set->generation = icon_theme_generation;
+  building.remove (set);
+  return set->icon;
+}
+
+/* gtkqt_icon: a stock id the program's default factories hold */
+bool gtkqt_icon_set_lookup (const QString &id, QIcon *out)
+{
+  GtkIconSet *set = default_icon_sets ().value (id);
+  if (!set) return false;
+  static QSet<QString> resolving;   /* a source with the id as its icon name: the theme's */
+  if (resolving.contains (id)) return false;
+  resolving.insert (id);
+  *out = icon_set_icon (set);
+  resolving.remove (id);
+  return true;
+}
+
+extern "C" {
+
+GtkIconSet *gtk_icon_set_copy (GtkIconSet *set)
+{
+  GtkIconSet *c = gtk_icon_set_new ();
+  c->icon = set->icon;
+  c->generation = set->generation;
+  for (GtkIconSource *s : set->sources) c->sources << gtk_icon_source_copy (s);
+  return c;
+}
+
+/* the sizes the set has pictures for; a source for any size gives them all */
+void gtk_icon_set_get_sizes (GtkIconSet *set, GtkIconSize **sizes, gint *n_sizes)
+{
+  QList<GtkIconSize> out;
+  bool all = set->sources.isEmpty ();
+  for (GtkIconSource *s : set->sources) {
+    if (s->any_size) all = true;
+    else if (!out.contains (s->size)) out << s->size;
+  }
+  if (all) { out.clear (); for (GtkIconSize sz : icon_sizes) out << sz; }
+  if (n_sizes) *n_sizes = out.size ();
+  if (sizes) {
+    *sizes = g_new (GtkIconSize, out.size ());
+    for (int k = 0; k < out.size (); k++) (*sizes)[k] = out[k];
+  }
+}
+
+static GdkPixbuf *icon_pixbuf (const QIcon &icon, GtkIconSize size, GtkStateType state)
+{
+  if (icon.isNull ()) return nullptr;
+  int px = (int) size == -1 ? 48 : gtkqt_icon_size_px (size);
+  QPixmap pm = icon.pixmap (px, px, state == GTK_STATE_INSENSITIVE ? QIcon::Disabled : QIcon::Normal);
+  return pm.isNull () ? nullptr : gtkqt_pixbuf_from_image (pm.toImage ());
+}
+
+GdkPixbuf *gtk_icon_set_render_icon (GtkIconSet *set, GtkStyle *, GtkTextDirection, GtkStateType state, GtkIconSize size,
+                                     GtkWidget *, const gchar *)
+{
+  g_return_val_if_fail (set, nullptr);
+  return icon_pixbuf (icon_set_icon (set), size, state);
+}
+
+/* a stock icon at an icon size, as the widget would show it */
+GdkPixbuf *gtk_widget_render_icon (GtkWidget *widget, const gchar *stock_id, GtkIconSize size, const gchar *detail)
+{
+  (void) detail;
+  g_return_val_if_fail (stock_id, nullptr);
+  GtkStateType state = widget && !gtk_widget_is_sensitive (widget) ? GTK_STATE_INSENSITIVE : GTK_STATE_NORMAL;
+  return icon_pixbuf (gtkqt_icon (stock_id), size, state);
+}
+GdkPixbuf *gtk_widget_render_icon_pixbuf (GtkWidget *widget, const gchar *stock_id, GtkIconSize size)
+{
+  return gtk_widget_render_icon (widget, stock_id, size, nullptr);
+}
+G_DEFINE_BOXED_TYPE (GtkIconSet, gtk_icon_set, gtk_icon_set_ref, gtk_icon_set_unref)
 
 gboolean gtk_icon_size_lookup (GtkIconSize size, gint *width, gint *height)
 {
@@ -1431,9 +1858,32 @@ struct _GtkIconTheme { GObject parent_instance; };
 typedef struct { GObjectClass parent_class; } GtkIconThemeClass;
 G_DEFINE_TYPE (GtkIconTheme, gtk_icon_theme, G_TYPE_OBJECT)
 static void gtk_icon_theme_init (GtkIconTheme *) {}
+
+/* GTK looks icons up again when the theme or its search path changes
+ * (GIMP 2.10 sets its theme after making the toolbox): widgets showing a
+ * named icon reload it, once the changes of this turn are done */
+static void icon_theme_changed (GtkIconTheme *theme)
+{
+  if (theme != gtk_icon_theme_get_default ()) return;
+  icon_theme_generation++;   /* icon sets look their themed sources up again */
+  static bool pending = false;
+  if (pending || !QCoreApplication::instance ()) return;
+  pending = true;
+  QTimer::singleShot (0, qApp, [] {
+    pending = false;
+    for (QWidget *q : QApplication::allWidgets ()) {
+      GtkWidget *w = gtkqt_from_qobject (q);
+      if (!w || !w->priv || w->priv->destroyed || gtkqt_qw (w) != q) continue;
+      if (GTK_IS_IMAGE (w)) gtkqt_image_reload_icon (w);
+      else if (GTK_IS_TOOL_BUTTON (w)) gtkqt_tool_button_reload_icon (w);
+    }
+  });
+}
+
 static void gtk_icon_theme_class_init (GtkIconThemeClass *klass)
 {
-  g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new_class_handler ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, G_CALLBACK (icon_theme_changed),
+                              nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
 }
 
 struct _GtkIconInfo {
@@ -1880,13 +2330,43 @@ void gtk_accel_group_connect (GtkAccelGroup *group, guint key, GdkModifierType m
   QObject::connect (act, &QObject::destroyed, [closure] { g_closure_unref (closure); });
   g_object_weak_ref (G_OBJECT (group), [] (gpointer a, GObject *) { delete static_cast<QAction *> (a); }, act);
   gtkqt_accel_group_add_action (group, act);
+  gtkqt_accel_group_changed (group, key, mods, closure);
 }
 
-gboolean gtk_accel_group_disconnect (GtkAccelGroup *, GClosure *closure)
+/* the closure's actions keep existing (the group holds them) but answer no key */
+gboolean gtk_accel_group_disconnect (GtkAccelGroup *group, GClosure *closure)
 {
+  gboolean found = FALSE;
+  guint key = 0;
+  GdkModifierType mods = (GdkModifierType) 0;
+  if (GtkAccelKey *k = group && closure ? gtk_accel_group_find (group, [] (GtkAccelKey *, GClosure *c, gpointer d) -> gboolean {
+        return c == (GClosure *) d; }, closure) : nullptr) {
+    key = k->accel_key;
+    mods = k->accel_mods;
+  }
   for (QAction *a : qApp->findChildren<QAction *> (QString (), Qt::FindDirectChildrenOnly))
-    if (a->property ("gtkqt-closure").value<void *> () == (void *) closure) { a->setShortcut (QKeySequence ()); return TRUE; }
-  return FALSE;
+    if (a->property ("gtkqt-closure").value<void *> () == (void *) closure) {
+      a->setShortcut (QKeySequence ());
+      a->setProperty ("gtkqt-closure", QVariant::fromValue<void *> (nullptr));
+      found = TRUE;
+    }
+  if (found) gtkqt_accel_group_changed (group, key, mods, closure);
+  return found;
+}
+
+/* a closure connected by accel path takes the path's new key */
+void gtkqt_accel_closure_rebind (GClosure *closure, guint key, GdkModifierType mods)
+{
+  GtkAccelGroup *group = gtk_accel_group_from_accel_closure (closure);
+  gchar *name = gtk_accelerator_name (key, mods);
+  QKeySequence seq = key ? gtkqt_accel_to_keyseq (name) : QKeySequence ();
+  g_free (name);
+  for (QAction *a : qApp->findChildren<QAction *> (QString (), Qt::FindDirectChildrenOnly))
+    if (a->property ("gtkqt-closure").value<void *> () == (void *) closure) {
+      a->setShortcut (seq);
+      gtkqt_accel_set_info (a, closure, group, key, mods);
+    }
+  gtkqt_accel_group_changed (group, key, mods, closure);
 }
 
 gboolean gtk_widget_remove_accelerator (GtkWidget *widget, GtkAccelGroup *, guint key, GdkModifierType mods)
@@ -5037,12 +5517,12 @@ gboolean gtk_accel_map_change_entry (const gchar *path, guint key, GdkModifierTy
 {
   QByteArray p (path);
   AccelEntry &e = accel_map ()[p];
-  if (e.locked) return FALSE;
+  if (e.locked || gtkqt_accel_path_group_locked (path)) return FALSE;
   mods = (GdkModifierType) (mods & GDK_MODIFIER_MASK);
   if (key) {
     for (auto it = accel_map ().begin (); it != accel_map ().end (); ++it)
       if (it.key () != p && it->key == key && it->mods == (guint) mods) {
-        if (!replace || it->locked) return FALSE;
+        if (!replace || it->locked || gtkqt_accel_path_group_locked (it.key ().constData ())) return FALSE;
         it->key = 0;
         it->mods = 0;
         it->changed = true;
@@ -5184,7 +5664,7 @@ GtkIconSet *gtk_style_lookup_icon_set (GtkStyle *, const gchar *stock_id)
   /* only registered stock ids: GTK's own and those programs add */
   if (!stock_id || (!g_str_has_prefix (stock_id, "gtk-") && !gtkqt_user_icons.contains (QString::fromUtf8 (stock_id)))) return nullptr;
   GtkIconSet *set = gtk_icon_factory_lookup_default (stock_id);
-  return set && !set->icon.isNull () ? set : nullptr;
+  return set && !icon_set_icon (set).isNull () ? set : nullptr;
 }
 
 void gtk_tool_item_set_homogeneous (GtkToolItem *, gboolean) {}
@@ -5243,6 +5723,8 @@ static GdkRectangle grect (const QRect &r) { return { r.x (), r.y (), r.width ()
 extern "C" {
 
 GdkRegion *gdk_region_new (void) { return new GdkRegion; }
+/* GTK 2 expose events carry the exposed area as a region too */
+GdkRegion *gtkqt_region_new (const QRegion &r) { auto *g = new GdkRegion; g->r = r; return g; }
 GdkRegion *gdk_region_copy (const GdkRegion *region) { return new GdkRegion { region ? region->r : QRegion () }; }
 GdkRegion *gdk_region_rectangle (const GdkRectangle *rectangle)
 {
@@ -5371,6 +5853,168 @@ gboolean gtk_show_uri_on_window (GtkWindow *, const char *uri, guint32, GError *
   return FALSE;
 }
 
+gboolean gtk_show_uri (GdkScreen *, const gchar *uri, guint32 timestamp, GError **error)
+{
+  return gtk_show_uri_on_window (nullptr, uri, timestamp, error);
+}
+
+/* ---------- GDK 2 display and screen calls (one display, one screen) ---------- */
+GdkDevice *gdk_display_get_core_pointer (GdkDisplay *) { return gtkqt_core_pointer (); }
+GList *gdk_display_list_devices (GdkDisplay *) { return gdk_devices_list (); }
+
+void gdk_display_get_pointer (GdkDisplay *, GdkScreen **screen, gint *x, gint *y, GdkModifierType *mask)
+{
+  gtkqt_ensure_app ();
+  QPoint p = QCursor::pos ();
+  if (screen) *screen = gdk_screen_get_default ();
+  if (x) *x = p.x ();
+  if (y) *y = p.y ();
+  if (mask) *mask = (GdkModifierType) gtkqt_qt_mods_to_gdk (QGuiApplication::queryKeyboardModifiers (), QGuiApplication::mouseButtons ());
+}
+
+GdkWindow *gdk_display_get_window_at_pointer (GdkDisplay *, gint *win_x, gint *win_y)
+{
+  return gdk_device_get_window_at_position (gtkqt_core_pointer (), win_x, win_y);
+}
+
+void gdk_display_pointer_ungrab (GdkDisplay *, guint32 time_) { gdk_pointer_ungrab (time_); }
+void gdk_display_keyboard_ungrab (GdkDisplay *, guint32 time_) { gdk_keyboard_ungrab (time_); }
+void gdk_display_warp_pointer (GdkDisplay *, GdkScreen *, gint x, gint y) { QCursor::setPos (x, y); }
+
+/* Qt draws in true colour (with alpha where the window has it): the
+ * system colormap stands for both */
+GdkColormap *gdk_screen_get_rgb_colormap (GdkScreen *) { return gdk_colormap_get_system (); }
+GdkColormap *gdk_screen_get_rgba_colormap (GdkScreen *) { return gdk_colormap_get_system (); }
+
+/* the XSETTINGS GTK 2 reads: the GtkSettings property of that name */
+gboolean gdk_screen_get_setting (GdkScreen *screen, const gchar *name, GValue *value)
+{
+  g_return_val_if_fail (name && value, FALSE);
+  GObject *settings = G_OBJECT (gtk_settings_get_for_screen (screen));
+  GParamSpec *ps = g_object_class_find_property (G_OBJECT_GET_CLASS (settings), name);
+  if (!ps) return FALSE;
+  GValue tmp = G_VALUE_INIT;
+  g_value_init (&tmp, ps->value_type);
+  g_object_get_property (settings, name, &tmp);
+  gboolean ok = G_VALUE_TYPE (value) == ps->value_type ? (g_value_copy (&tmp, value), TRUE) : g_value_transform (&tmp, value);
+  g_value_unset (&tmp);
+  return ok;
+}
+
+void gdk_window_get_root_coords (GdkWindow *window, gint x, gint y, gint *root_x, gint *root_y)
+{
+  gint ox = 0, oy = 0;
+  gdk_window_get_origin (window, &ox, &oy);
+  if (root_x) *root_x = ox + x;
+  if (root_y) *root_y = oy + y;
+}
+
+/* an offscreen window's pixels as a pixmap (borrowed, as in GTK) */
+GdkPixmap *gdk_offscreen_window_get_pixmap (GdkWindow *window)
+{
+  cairo_surface_t *s = gdk_offscreen_window_get_surface (window);
+  if (!s) return nullptr;
+  auto *p = (GdkPixmap *) g_object_get_data (G_OBJECT (window), "gtkqt-offscreen-pixmap");
+  if (!p || p->surface != s) {
+    p = gtkqt_drawable_new (GTKQT_DRAWABLE_PIXMAP, nullptr);
+    p->width = cairo_image_surface_get_width (s);
+    p->height = cairo_image_surface_get_height (s);
+    p->depth = 32;
+    p->surface = cairo_surface_reference (s);
+    g_object_set_data_full (G_OBJECT (window), "gtkqt-offscreen-pixmap", p, g_object_unref);
+  }
+  return p;
+}
+
+/* the area the characters in index_ranges (start/end byte pairs) cover */
+GdkRegion *gdk_pango_layout_get_clip_region (PangoLayout *layout, gint x_origin, gint y_origin, const gint *index_ranges, gint n_ranges)
+{
+  GdkRegion *region = gdk_region_new ();
+  g_return_val_if_fail (PANGO_IS_LAYOUT (layout) && index_ranges, region);
+  PangoLayoutIter *iter = pango_layout_get_iter (layout);
+  do {
+    PangoLayoutLine *line = pango_layout_iter_get_line_readonly (iter);
+    PangoRectangle logical;
+    pango_layout_iter_get_line_extents (iter, nullptr, &logical);
+    for (int k = 0; k < n_ranges; k++) {
+      gint *ranges = nullptr, n = 0;
+      pango_layout_line_get_x_ranges (line, index_ranges[k * 2], index_ranges[k * 2 + 1], &ranges, &n);
+      for (int j = 0; j < n; j++) {
+        GdkRectangle r;
+        r.x = x_origin + PANGO_PIXELS (ranges[j * 2]);
+        r.y = y_origin + PANGO_PIXELS (logical.y);
+        r.width = PANGO_PIXELS (ranges[j * 2 + 1] - ranges[j * 2]);
+        r.height = PANGO_PIXELS (logical.height);
+        gdk_region_union_with_rect (region, &r);
+      }
+      g_free (ranges);
+    }
+  } while (pango_layout_iter_next_line (iter));
+  pango_layout_iter_free (iter);
+  return region;
+}
+
+/* X geometry strings ("=WxH+X-Y", as -geometry takes them): GTK sets the
+ * default size and moves the window; negative offsets count from the
+ * screen's right / bottom edge */
+gboolean gtk_window_parse_geometry (GtkWindow *window, const gchar *geometry)
+{
+  g_return_val_if_fail (GTK_IS_WINDOW (window) && geometry, FALSE);
+  const char *s = geometry;
+  if (*s == '=') s++;
+  bool have_size = false, have_pos = false;
+  long w = 0, h = 0, x = 0, y = 0;
+  bool xneg = false, yneg = false;
+  char *end;
+  if (g_ascii_isdigit (*s)) {
+    w = strtol (s, &end, 10);
+    if (*end != 'x' && *end != 'X') return FALSE;
+    s = end + 1;
+    if (!g_ascii_isdigit (*s)) return FALSE;
+    h = strtol (s, &end, 10);
+    s = end;
+    have_size = true;
+  }
+  if (*s == '+' || *s == '-') {
+    xneg = *s == '-';
+    x = strtol (s + 1, &end, 10);
+    if (end == s + 1 || (*end != '+' && *end != '-')) return FALSE;
+    s = end;
+    yneg = *s == '-';
+    y = strtol (s + 1, &end, 10);
+    if (end == s + 1) return FALSE;
+    s = end;
+    have_pos = true;
+  }
+  if (*s || (!have_size && !have_pos)) return FALSE;
+  if (have_size) gtk_window_set_default_size (window, (gint) w, (gint) h);
+  if (have_pos) {
+    gint dw = 0, dh = 0;
+    gtk_window_get_default_size (window, &dw, &dh);
+    if (have_size) { dw = (gint) w; dh = (gint) h; }
+    QRect screen = QGuiApplication::primaryScreen () ? QGuiApplication::primaryScreen ()->geometry () : QRect ();
+    gint px = xneg ? screen.right () + 1 - (gint) x - qMax (dw, 0) : (gint) x;
+    gint py = yneg ? screen.bottom () + 1 - (gint) y - qMax (dh, 0) : (gint) y;
+    gtk_window_move (window, px, py);
+  }
+  return TRUE;
+}
+
+/* hidden, back at its default size, and shown again */
+void gtk_window_reshow_with_initial_size (GtkWindow *window)
+{
+  g_return_if_fail (GTK_IS_WINDOW (window));
+  GtkWidget *w = GTK_WIDGET (window);
+  gtk_widget_hide (w);
+  gint dw = -1, dh = -1;
+  gtk_window_get_default_size (window, &dw, &dh);
+  if (QWidget *qw = gtkqt_qw (w)) {
+    QSize hint = qw->sizeHint ();
+    qw->resize (dw > 0 ? dw : hint.width (), dh > 0 ? dh : hint.height ());
+  }
+  gtk_widget_show (w);
+}
+
 /* GTK asks the window manager for attention */
 void gtk_window_set_urgency_hint (GtkWindow *window, gboolean setting)
 {
@@ -5382,7 +6026,7 @@ gboolean gtk_window_get_urgency_hint (GtkWindow *window) { return GPOINTER_TO_IN
 /* the widget's colours from its Qt palette */
 static QColor context_color (GtkStyleContext *context, GtkStateFlags state, bool background)
 {
-  QWidget *qw = context ? gtkqt_qw ((GtkWidget *) context) : nullptr;
+  QWidget *qw = context ? gtkqt_qw (gtkqt_ctx_widget (context)) : nullptr;
   QPalette pal = qw ? qw->palette () : QApplication::palette ();
   QPalette::ColorGroup g = (state & GTK_STATE_FLAG_INSENSITIVE) ? QPalette::Disabled
                            : (state & GTK_STATE_FLAG_BACKDROP) ? QPalette::Inactive : QPalette::Active;
@@ -5446,14 +6090,14 @@ void gtk_widget_unset_state_flags (GtkWidget *w, GtkStateFlags flags)
   if (gtk_widget_get_state_flags (w) != old) g_signal_emit_by_name (w, "state-flags-changed", old);
 }
 
-/* ---------- GtkStyleContext (the widget): saved states, properties ---------- */
+/* ---------- GtkStyleContext (its state is on the widget): saved states, properties ---------- */
 struct CtxFrame { QStringList classes; int state; };
 static QList<CtxFrame> *ctx_stack (GtkStyleContext *c, bool make)
 {
-  auto *l = static_cast<QList<CtxFrame> *> (g_object_get_data (G_OBJECT (c), "gtkqt-style-stack"));
+  auto *l = static_cast<QList<CtxFrame> *> (g_object_get_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-stack"));
   if (!l && make) {
     l = new QList<CtxFrame>;
-    g_object_set_data_full (G_OBJECT (c), "gtkqt-style-stack", l, [] (gpointer p) { delete static_cast<QList<CtxFrame> *> (p); });
+    g_object_set_data_full (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-stack", l, [] (gpointer p) { delete static_cast<QList<CtxFrame> *> (p); });
   }
   return l;
 }
@@ -5464,7 +6108,7 @@ bool gtkqt_style_context_saved (GtkStyleContext *c)
 }
 void gtk_style_context_save (GtkStyleContext *c)
 {
-  GtkWidget *w = (GtkWidget *) c;
+  GtkWidget *w = gtkqt_ctx_widget (c);
   ctx_stack (c, true)->append ({ w->priv->css_classes, (int) gtk_style_context_get_state (c) });
 }
 void gtk_style_context_restore (GtkStyleContext *c)
@@ -5472,49 +6116,49 @@ void gtk_style_context_restore (GtkStyleContext *c)
   QList<CtxFrame> *l = ctx_stack (c, false);
   if (!l || l->isEmpty ()) { g_warning ("gtk_style_context_restore: no saved state"); return; }
   CtxFrame f = l->takeLast ();
-  ((GtkWidget *) c)->priv->css_classes = f.classes;
-  if (l->isEmpty ()) g_object_set_data (G_OBJECT (c), "gtkqt-style-state", nullptr);
-  else g_object_set_data (G_OBJECT (c), "gtkqt-style-state", GINT_TO_POINTER (f.state | 0x40000000));
+  (gtkqt_ctx_widget (c))->priv->css_classes = f.classes;
+  if (l->isEmpty ()) g_object_set_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state", nullptr);
+  else g_object_set_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state", GINT_TO_POINTER (f.state | 0x40000000));
 }
 void gtk_style_context_set_state (GtkStyleContext *c, GtkStateFlags flags)
 {
-  g_object_set_data (G_OBJECT (c), "gtkqt-style-state", GINT_TO_POINTER ((int) flags | 0x40000000));
+  g_object_set_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state", GINT_TO_POINTER ((int) flags | 0x40000000));
 }
 GtkStateFlags gtk_style_context_get_state (GtkStyleContext *c)
 {
-  int v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (c), "gtkqt-style-state"));
+  int v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-state"));
   if (v & 0x40000000) return (GtkStateFlags) (v & ~0x40000000);
-  return gtk_widget_get_state_flags ((GtkWidget *) c);
+  return gtk_widget_get_state_flags (gtkqt_ctx_widget (c));
 }
 void gtk_style_context_invalidate (GtkStyleContext *c)
 {
   if (gtkqt_style_context_saved (c)) return;
-  gtkqt_rc_style_widget ((GtkWidget *) c, true);
+  gtkqt_rc_style_widget (gtkqt_ctx_widget (c), true);
 }
-GtkWidget *gtk_style_context_get_widget (GtkStyleContext *c) { return (GtkWidget *) c; }
+GtkWidget *gtk_style_context_get_widget (GtkStyleContext *c) { return gtkqt_ctx_widget (c); }
 void gtk_style_context_set_scale (GtkStyleContext *, gint) {}
 gint gtk_style_context_get_scale (GtkStyleContext *c)
 {
-  QWidget *qw = gtkqt_qw ((GtkWidget *) c);
+  QWidget *qw = gtkqt_qw (gtkqt_ctx_widget (c));
   return qw ? qMax (1, qCeil (qw->devicePixelRatioF ())) : 1;
 }
 
 static QFont ctx_font (GtkStyleContext *c)
 {
-  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  QWidget *qw = c ? gtkqt_qw (gtkqt_ctx_widget (c)) : nullptr;
   return qw ? qw->font () : QApplication::font ();
 }
 const PangoFontDescription *gtk_style_context_get_font (GtkStyleContext *c, GtkStateFlags)
 {
   /* kept with the context, as GTK does */
   PangoFontDescription *d = gtkqt_pango_from_font (ctx_font (c));
-  g_object_set_data_full (G_OBJECT (c), "gtkqt-style-font", d, (GDestroyNotify) pango_font_description_free);
+  g_object_set_data_full (G_OBJECT (gtkqt_ctx_widget (c)), "gtkqt-style-font", d, (GDestroyNotify) pango_font_description_free);
   return d;
 }
 static void border_of (GtkStyleContext *c, const char *what, GtkBorder *b)
 {
   *b = GtkBorder {};
-  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  QWidget *qw = c ? gtkqt_qw (gtkqt_ctx_widget (c)) : nullptr;
   if (!qw) return;
   if (!strcmp (what, "border-width")) {
     if (auto *f = qobject_cast<QFrame *> (qw)) { gint16 v = (gint16) f->frameWidth (); *b = GtkBorder { v, v, v, v }; }
@@ -5528,7 +6172,7 @@ void gtk_style_context_get_padding (GtkStyleContext *c, GtkStateFlags, GtkBorder
 void gtk_style_context_get_margin (GtkStyleContext *c, GtkStateFlags, GtkBorder *b) { border_of (c, "margin", b); }
 void gtk_style_context_get_border_color (GtkStyleContext *c, GtkStateFlags state, GdkRGBA *color)
 {
-  QWidget *qw = c ? gtkqt_qw ((GtkWidget *) c) : nullptr;
+  QWidget *qw = c ? gtkqt_qw (gtkqt_ctx_widget (c)) : nullptr;
   QColor q = (qw ? qw->palette () : QApplication::palette ()).color ((state & GTK_STATE_FLAG_INSENSITIVE) ? QPalette::Disabled : QPalette::Active, QPalette::Mid);
   if (color) *color = GdkRGBA { q.redF (), q.greenF (), q.blueF (), q.alphaF () };
 }

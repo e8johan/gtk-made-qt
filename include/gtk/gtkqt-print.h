@@ -26,6 +26,7 @@ typedef enum { GTK_PRINT_ERROR_GENERAL, GTK_PRINT_ERROR_INTERNAL_ERROR, GTK_PRIN
 GQuark gtk_print_error_quark (void);
 
 typedef struct _GtkPrintOperation GtkPrintOperation;
+typedef struct _GtkPrintOperationPreview GtkPrintOperationPreview;
 typedef struct _GtkPrintContext GtkPrintContext;
 typedef struct _GtkPrintSettings GtkPrintSettings;
 typedef struct _GtkPageSetup GtkPageSetup;
@@ -56,7 +57,7 @@ typedef struct _GtkPrintOperationClass {
   void      (*status_changed)       (GtkPrintOperation *operation);
   GtkWidget *(*create_custom_widget) (GtkPrintOperation *operation);
   void      (*custom_widget_apply)  (GtkPrintOperation *operation, GtkWidget *widget);
-  gboolean  (*preview)              (GtkPrintOperation *operation, gpointer preview, GtkPrintContext *context, GtkWindow *parent);
+  gboolean  (*preview)              (GtkPrintOperation *operation, GtkPrintOperationPreview *preview, GtkPrintContext *context, GtkWindow *parent);
   void      (*update_custom_widget) (GtkPrintOperation *operation, GtkWidget *widget, GtkPageSetup *setup, GtkPrintSettings *settings);
   void (*_gtk_reserved[8]) (void);
 } GtkPrintOperationClass;

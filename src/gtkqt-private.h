@@ -206,7 +206,8 @@ typedef void (*GtkQtPropGet) (GObject *object, GValue *value);
 void gtkqt_prop (gpointer klass, GParamSpec *pspec, GtkQtPropSet set, GtkQtPropGet get);
 extern "C" void gtkqt_cairo_set_window (cairo_t *cr, GdkWindow *window);   /* for gtk_cairo_should_draw_window */
 extern "C" bool gtkqt_buildable_overrides (GObject *o, bool internal);   /* a class answering GtkBuilder itself */
-extern "C" bool gtkqt_style_context_saved (GtkStyleContext *c);   /* within gtk_style_context_save () */
+extern "C" bool gtkqt_style_context_saved (GtkStyleContext *c);
+GtkWidget *gtkqt_ctx_widget (GtkStyleContext *c);   /* a style context's widget (or the widget passed as one) */   /* within gtk_style_context_save () */
 extern "C" void gtkqt_dnd_attach (GtkWidget *w);   /* drag destination/source filters, once the Qt side exists */
 bool gtkqt_class_size (GtkWidget *w, QSize qt_hint, QSize qt_min, QSize *hint, QSize *min);   /* a program class's own sizes */
 const char *gtkqt_current_pspec_name (void);
@@ -286,6 +287,15 @@ void       gtkqt_accel_path_attach (GtkWidget *item, const gchar *path, GtkAccel
 /* input devices (devices.cpp): the core pointer events come from; tablet
  * events turned into GDK events for widgets that ask for them */
 GdkDevice *gtkqt_core_pointer (void);
+bool gtkqt_icon_set_lookup (const QString &stock_id, QIcon *out);   /* the default icon factories */
+void gtkqt_canvas_sync_origin (GtkWidget *w);   /* GTK 2 no-window canvas: window offset by the allocation */
+void gtkqt_image_reload_icon (GtkWidget *image);        /* the icon theme changed */
+void gtkqt_tool_button_reload_icon (GtkWidget *button);
+void gtkqt_combo_make_cell_view (GtkWidget *combo);   /* GTK 2: the combo's face, a GtkCellView bin child */
+void gtkqt_combo_drop_cell_view (GtkWidget *combo);
+void gtkqt_accel_group_changed (GtkAccelGroup *group, guint key, GdkModifierType mods, GClosure *closure);
+extern "C" GdkRegion *gtkqt_region_new (const QRegion &r);   /* free with gdk_region_destroy */
+extern "C" gboolean gtkqt_accel_path_group_locked (const gchar *path);   /* a locked accel group follows the path */
 class QTabletEvent;
 bool       gtkqt_tablet_event (GtkWidget *widget, QWidget *qw, QTabletEvent *event, GdkWindow *window);
 void       gtkqt_devices_init (void);
@@ -349,6 +359,10 @@ int        gtkqt_dialog_run_loop (GtkDialog *dialog);
 GtkAccelGroup *gtkqt_accel_group_dummy (void);
 void       gtkqt_accel_group_attach (GtkAccelGroup *group, QWidget *window);
 void       gtkqt_accel_group_add_action (GtkAccelGroup *group, QAction *action);
+extern "C" void gtkqt_accel_closure_rebind (GClosure *closure, guint key, GdkModifierType mods);   /* gtk_accel_group_connect_by_path */
+extern "C" gboolean gtkqt_action_owns_accel (GtkAction *action);   /* its closure answers its key */
+void       gtkqt_activatable_iface_init (gpointer g_iface, gpointer data);   /* GtkActivatable on menu/tool items, buttons */
+void       gtkqt_activatable_install_props (gpointer klass);   /* their related-action, use-action-appearance */
 
 #define GTKQT_WARN_UNSUPPORTED(what) \
   do { static bool once = false; if (!once) { once = true; g_message ("gtk-made-qt: %s is not supported yet", what); } } while (0)

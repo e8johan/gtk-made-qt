@@ -330,8 +330,7 @@ GdkWindow *gdk_window_get_toplevel (GdkWindow *window);
 gboolean   gdk_window_is_visible (GdkWindow *window);
 gboolean   gdk_window_is_viewable (GdkWindow *window);
 /* window-manager requests (GDK 2) */
-typedef enum { GDK_WINDOW_EDGE_NORTH_WEST, GDK_WINDOW_EDGE_NORTH, GDK_WINDOW_EDGE_NORTH_EAST, GDK_WINDOW_EDGE_WEST,
-               GDK_WINDOW_EDGE_EAST, GDK_WINDOW_EDGE_SOUTH_WEST, GDK_WINDOW_EDGE_SOUTH, GDK_WINDOW_EDGE_SOUTH_EAST } GdkWindowEdge;
+/* GdkWindowEdge: gtkqt-enums.h */
 void       gdk_window_iconify (GdkWindow *window);
 void       gdk_window_deiconify (GdkWindow *window);
 GdkWindowState gdk_window_get_state (GdkWindow *window);
@@ -346,7 +345,6 @@ void       gdk_window_shape_combine_region (GdkWindow *window, const cairo_regio
 void       gdk_window_input_shape_combine_region (GdkWindow *window, const cairo_region_t *shape_region, gint offset_x, gint offset_y);
 void       gtk_widget_shape_combine_region (GtkWidget *widget, cairo_region_t *region);
 void       gtk_widget_input_shape_combine_region (GtkWidget *widget, cairo_region_t *region);
-void       gdk_notify_startup_complete (void);
 void       gdk_notify_startup_complete_with_id (const gchar *startup_id);
 void       gdk_set_startup_id (const gchar *startup_id);
 void       gdk_window_unstick (GdkWindow *window);

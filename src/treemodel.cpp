@@ -875,13 +875,15 @@ gboolean gtk_list_store_remove (GtkListStore *s, GtkTreeIter *iter) { return sto
 void gtk_list_store_insert (GtkListStore *s, GtkTreeIter *iter, gint position) { store_insert (GTK_TREE_MODEL (s), nullptr, position, iter); }
 
 /* the row comes in with its values, and in its sorted place */
-static void insert_with_valist (GtkTreeModel *m, Row *parent, GtkTreeIter *iter, gint position, va_list ap)
+} /* extern "C" */
+template<class Fill>
+static void insert_filled (GtkTreeModel *m, Row *parent, GtkTreeIter *iter, gint position, Fill fill)
 {
   StoreData *d = store (m);
   if (!parent) parent = &d->root;
   Row *r = new_row (d);
   r->parent = parent;
-  store_set_valist_quiet (m, r, ap);
+  fill (r);
   int pos = position < 0 || position > parent->children.size () ? parent->children.size () : position;
   if (d->sort.active ()) {
     pos = 0;
@@ -898,6 +900,20 @@ static void insert_with_valist (GtkTreeModel *m, Row *parent, GtkTreeIter *iter,
   emit_for_row (m, r, gtk_tree_model_row_inserted);
   if (parent != &d->root && parent->children.size () == 1) emit_for_row (m, parent, gtk_tree_model_row_has_child_toggled);
 }
+static void insert_with_valist (GtkTreeModel *m, Row *parent, GtkTreeIter *iter, gint position, va_list ap)
+{
+  insert_filled (m, parent, iter, position, [&] (Row *r) { store_set_valist_quiet (m, r, ap); });
+}
+/* the GValue array forms (what language bindings call) */
+static void insert_with_valuesv (GtkTreeModel *m, Row *parent, GtkTreeIter *iter, gint position,
+                                 gint *columns, GValue *values, gint n_values)
+{
+  GtkTreeIter local;
+  insert_filled (m, parent, iter ? iter : &local, position, [&] (Row *r) {
+    for (int i = 0; i < n_values; i++) store_set_value (m, r, columns[i], &values[i]);
+  });
+}
+extern "C" {
 
 void gtk_list_store_insert_with_values (GtkListStore *s, GtkTreeIter *iter, gint position, ...)
 {
@@ -906,6 +922,10 @@ void gtk_list_store_insert_with_values (GtkListStore *s, GtkTreeIter *iter, gint
   va_start (ap, position);
   insert_with_valist (GTK_TREE_MODEL (s), nullptr, iter ? iter : &local, position, ap);
   va_end (ap);
+}
+void gtk_list_store_insert_with_valuesv (GtkListStore *s, GtkTreeIter *iter, gint position, gint *columns, GValue *values, gint n_values)
+{
+  insert_with_valuesv (GTK_TREE_MODEL (s), nullptr, iter, position, columns, values, n_values);
 }
 void gtk_list_store_prepend (GtkListStore *s, GtkTreeIter *iter) { store_insert (GTK_TREE_MODEL (s), nullptr, 0, iter); }
 void gtk_list_store_append (GtkListStore *s, GtkTreeIter *iter) { store_insert (GTK_TREE_MODEL (s), nullptr, -1, iter); }
@@ -973,6 +993,15 @@ void gtk_tree_store_insert_with_values (GtkTreeStore *s, GtkTreeIter *iter, GtkT
   va_start (ap, position);
   insert_with_valist (GTK_TREE_MODEL (s), parent ? iter_row (GTK_TREE_MODEL (s), parent) : nullptr, iter ? iter : &local, position, ap);
   va_end (ap);
+}
+void gtk_tree_store_insert_with_valuesv (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *parent, gint position,
+                                         gint *columns, GValue *values, gint n_values)
+{
+  insert_with_valuesv (GTK_TREE_MODEL (s), parent ? iter_row (GTK_TREE_MODEL (s), parent) : nullptr, iter, position, columns, values, n_values);
+}
+void gtk_tree_store_set_valuesv (GtkTreeStore *s, GtkTreeIter *iter, gint *columns, GValue *values, gint n_values)
+{
+  gtk_list_store_set_valuesv ((GtkListStore *) s, iter, columns, values, n_values);
 }
 gboolean gtk_tree_store_is_ancestor (GtkTreeStore *s, GtkTreeIter *iter, GtkTreeIter *descendant)
 {
