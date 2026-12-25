@@ -2200,7 +2200,15 @@ void gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction)
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
   if (!l) return;
   if (fraction <= 0) { l->setStyleSheet (QString ()); return; }
-  QColor hl = l->palette ().color (QPalette::Highlight), base = l->palette ().color (QPalette::Base);
+  /* the entry's background: once our style sheet is set, the line edit's
+   * palette holds its gradient (whose colour reads as black), so not that */
+  QColor hl = l->palette ().color (QPalette::Highlight), base;
+  GtkWidget *ew = GTK_WIDGET (entry);
+  if (gtkqt_api <= 2 && ew->style) {
+    const GdkColor &c = ew->style->base[gtk_widget_is_sensitive (ew) ? GTK_STATE_NORMAL : GTK_STATE_INSENSITIVE];
+    base = QColor (c.red >> 8, c.green >> 8, c.blue >> 8);
+  } else if (l->styleSheet ().isEmpty ()) base = l->palette ().color (QPalette::Base);
+  else base = (l->parentWidget () ? l->parentWidget ()->palette () : QApplication::palette ()).color (QPalette::Base);
   hl.setAlpha (110);
   /* the theme's colour for the entry's progress node (GIMP's spin scales) */
   GtkQtCssBox box;
@@ -2433,6 +2441,7 @@ protected:
   void initStyleOption (QStyleOptionComboBox *opt) const override
   {
     QComboBox::initStyleOption (opt);
+    if (currentIndex () < 0) { opt->currentText.clear (); opt->currentIcon = QIcon (); return; }
     if (!ellipsizes ()) return;
     QRect r = style ()->subControlRect (QStyle::CC_ComboBox, opt, QStyle::SC_ComboBoxEditField, this);
     int room = r.width () - (opt->currentIcon.isNull () ? 0 : opt->iconSize.width () + 4);
@@ -2447,6 +2456,10 @@ static QObject *combo_create (GtkWidget *w)
   auto *c = new GtkQtComboBox (w);
   c->view ()->window ()->installEventFilter (new GtkQtComboPopupWatch (w, c));
   if (g_object_get_data (G_OBJECT (w), "gtkqt-has-entry") || GTK_IS_COMBO (w)) c->setEditable (true);
+  /* rows inserted into an empty GTK combo leave it with no active row;
+   * Qt selects the first one unless there is placeholder text (never shown:
+   * initStyleOption clears it) */
+  if (GTK_IS_COMBO_BOX (w)) c->setPlaceholderText (QStringLiteral (" "));
   if (GTK_IS_COMBO_BOX (w))
     gtkqt_connect (w, c, QOverload<int>::of (&QComboBox::currentIndexChanged), [] (GtkWidget *cw, int) {
       g_signal_emit_by_name (cw, "changed");

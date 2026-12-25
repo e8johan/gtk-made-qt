@@ -65,9 +65,32 @@ static void uri_hook (GtkLinkButton *b, const gchar *link, gpointer d)
   hooked_uri = g_strdup (link);
 }
 
+static int combo_changes;
+static void combo_changed_cb (GtkComboBox *c, gpointer d) { (void) c; (void) d; combo_changes++; }
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
+
+  /* rows added to an empty combo do not make one active (GIMP 2.10's
+   * container combos read the active row's values in "changed", before the
+   * new row has them) */
+  {
+    GtkListStore *st = gtk_list_store_new (1, G_TYPE_STRING);
+    GtkWidget *combo = gtk_combo_box_new_with_model (GTK_TREE_MODEL (st));
+    g_signal_connect (combo, "changed", G_CALLBACK (combo_changed_cb), NULL);
+    GtkTreeIter it;
+    gtk_list_store_append (st, &it);
+    gtk_list_store_set (st, &it, 0, "first", -1);
+    gtk_list_store_append (st, &it);
+    CHECK (combo_changes == 0);
+    CHECK (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == -1);
+    gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 0);
+    CHECK (combo_changes == 1);
+    CHECK (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
+    gtk_widget_destroy (combo);
+    g_object_unref (st);
+  }
 
   /* child properties */
   GtkWidget *box = g_object_new (my_box_get_type (), NULL);
