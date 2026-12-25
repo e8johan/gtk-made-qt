@@ -539,8 +539,10 @@ void rc_parse_data (const QByteArray &data, const QString &dir, int depth)
       if (f.kind != Tok::String) continue;
       QString p = QString::fromUtf8 (f.text);
       if (QDir::isRelativePath (p) && !dir.isEmpty ()) p = dir + "/" + p;
-      /* a theme's gtkrc is the theme's look: only key themes are read */
-      if (p.contains ("/themes/") && !p.contains ("-key/")) continue;
+      /* a desktop theme's gtkrc (THEME/gtk-2.0/gtkrc) is the desktop's look,
+       * which stays Qt's: only key themes are read; a theme the program
+       * ships as its own look (GIMP's themes/Dark/gtkrc) is read */
+      if (p.contains ("/gtk-2.0/") || p.contains ("/gtk-1.2/")) continue;
       rc_parse_file (p, depth + 1);
       continue;
     }
