@@ -288,6 +288,7 @@ void       gtkqt_accel_path_attach (GtkWidget *item, const gchar *path, GtkAccel
  * events turned into GDK events for widgets that ask for them */
 GdkDevice *gtkqt_core_pointer (void);
 bool gtkqt_icon_set_lookup (const QString &stock_id, QIcon *out);   /* the default icon factories */
+void gtkqt_canvas_sync_origin (GtkWidget *w);   /* GTK 2 no-window canvas: window offset by the allocation */
 void gtkqt_image_reload_icon (GtkWidget *image);        /* the icon theme changed */
 void gtkqt_tool_button_reload_icon (GtkWidget *button);
 void gtkqt_combo_make_cell_view (GtkWidget *combo);   /* GTK 2: the combo's face, a GtkCellView bin child */

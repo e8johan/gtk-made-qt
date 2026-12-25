@@ -238,6 +238,15 @@ int main (int argc, char **argv)
   CHECK (late != NULL);
   if (late) g_object_unref (late);
 
+  /* an event box with an invisible window has none for drawing */
+  GtkWidget *evb = gtk_event_box_new ();
+  CHECK (gtk_widget_get_has_window (evb));
+  gtk_event_box_set_visible_window (GTK_EVENT_BOX (evb), FALSE);
+  CHECK (!gtk_widget_get_has_window (evb));
+  g_object_ref_sink (evb);
+  gtk_widget_destroy (evb);
+  g_object_unref (evb);
+
   /* tool buttons keep their icon name or stock id */
   GtkToolItem *tbi = gtk_tool_button_new (NULL, NULL);
   gtk_tool_button_set_icon_name (GTK_TOOL_BUTTON (tbi), "document-open");

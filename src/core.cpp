@@ -1684,6 +1684,7 @@ static void update_allocation (GtkWidget *w, QWidget *qw)
     w->allocation.width = sa->viewport ()->width ();
     w->allocation.height = sa->viewport ()->height ();
   }
+  if (gtkqt_api <= 2 && (w->flags & GTK_NO_WINDOW)) gtkqt_canvas_sync_origin (w);
 }
 
 static bool handle_window_close (GtkWidget *w, QCloseEvent *ce)
@@ -1729,6 +1730,59 @@ static bool program_draws_over (GtkWidget *w)
 {
   return g_signal_has_handler_pending (w, widget_signals[SIG_DRAW], 0, FALSE)
          || GTK_WIDGET_GET_CLASS (w)->draw != ((GtkWidgetClass *) g_type_class_peek (GTK_TYPE_WIDGET))->draw;
+}
+
+/* GTK 2: expose-event handlers, or a subclass's expose_event, draw over
+ * a widget Qt paints (GimpFgBgEditor, an event box drawing its colours) */
+static bool program_exposes_over (GtkWidget *w)
+{
+  return gtkqt_api <= 2 && (g_signal_has_handler_pending (w, widget_signals[SIG_EXPOSE], 0, FALSE)
+                            || GTK_WIDGET_GET_CLASS (w)->expose_event != widget_real_expose);
+}
+
+/* emit expose-event, drawing on the widget's window: a widget without a
+ * window of its own draws in its parent window's coordinates, where its
+ * allocation is */
+static void gtkqt_expose_over (GtkWidget *w, QWidget *qw, const QRegion &region)
+{
+  qreal dpr = qw->devicePixelRatioF ();
+  QImage img (qw->size () * dpr, QImage::Format_ARGB32_Premultiplied);
+  if (img.isNull ()) return;
+  img.setDevicePixelRatio (dpr);
+  img.fill (Qt::transparent);
+  cairo_surface_t *s = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
+                                                            img.bytesPerLine ());
+  cairo_surface_set_device_scale (s, dpr, dpr);
+  QPoint o = gtk_widget_get_has_window (w) ? QPoint () : QPoint (w->allocation.x, w->allocation.y);
+  cairo_surface_set_device_offset (s, -o.x () * dpr, -o.y () * dpr);
+  GdkWindow *win = gtkqt_gdk_window (w);
+  g_object_ref (win);
+  g_object_ref (w);
+  cairo_surface_t *was = w->priv->paint_surface;
+  w->priv->paint_surface = s;
+  /* widget->window may be the parent's (GTK 2 no-window widgets): drawing
+   * on it now lands here */
+  cairo_surface_t *win_was = win->surface;
+  win->surface = s;
+  QRegion area = region.translated (o);
+  QRect b = area.boundingRect ();
+  GdkEvent ev = {};
+  ev.expose.type = GDK_EXPOSE;
+  ev.expose.window = win;
+  ev.expose.area = { b.x (), b.y (), b.width (), b.height () };
+  GdkRegion *gr = gtkqt_region_new (area);
+  ev.expose.region = gr;
+  gtkqt_emit_event (w, &ev, "expose-event");
+  gdk_region_destroy (gr);
+  if (w->priv) w->priv->paint_surface = was;
+  win->surface = win_was;
+  g_object_unref (win);
+  g_object_unref (w);
+  cairo_surface_flush (s);
+  cairo_surface_destroy (s);
+  QPainter p (qw);
+  p.setClipRegion (region);
+  p.drawImage (0, 0, img);
 }
 
 /* emit "draw" in the widget's coordinates (qw is its Qt widget) and paint
@@ -1859,6 +1913,15 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
           }
         }
       gtkqt_draw_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
+      return true;
+    }
+    if (watched == w->priv->obj.data () && !qw->property ("_gtkqt_draws").toBool ()
+        && !qobject_cast<QAbstractScrollArea *> (qw) && program_exposes_over (w)) {
+      qw->removeEventFilter (this);
+      QCoreApplication::sendEvent (qw, e);
+      qw->installEventFilter (this);
+      if (w->priv->destroyed) return true;
+      gtkqt_expose_over (w, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;
     }
     return false;

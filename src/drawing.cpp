@@ -106,6 +106,7 @@ public:
     surface = cairo_image_surface_create_for_data (backing.bits (), CAIRO_FORMAT_ARGB32, backing.width (), backing.height (),
                                                    backing.bytesPerLine ());
     cairo_surface_set_device_scale (surface, dpr, dpr);
+    apply_window_offset ();
   }
 
   QColor background () const
@@ -117,10 +118,28 @@ public:
     return palette ().color (QPalette::Window);
   }
 
+  /* GTK 2: a widget without a window of its own draws on its parent's,
+   * in that window's coordinates (where its allocation is): the backing
+   * surface and the window are offset by the allocation */
+  QPoint window_offset () const
+  {
+    GtkWidget *w = gtkqt_from_qobject (const_cast<GtkQtDrawingWidget *> (this));
+    if (!w || gtkqt_api > 2 || gtk_widget_get_has_window (w) || GTK_IS_WINDOW (w)) return QPoint ();
+    return QPoint (w->allocation.x, w->allocation.y);
+  }
+  void apply_window_offset ()
+  {
+    QPoint o = window_offset ();
+    /* (events stay in the widget's coordinates: a GTK 2 widget that gets
+     * events has an input window of its own) */
+    if (surface) cairo_surface_set_device_offset (surface, -o.x () * devicePixelRatioF (), -o.y () * devicePixelRatioF ());
+  }
+
   /* drawing outside an expose handler: show it once the program is done */
   cairo_surface_t *surface_for_drawing ()
   {
     ensure_backing ();
+    apply_window_offset ();
     if (!painting && !flush_pending) {
       flush_pending = true;
       QPointer<GtkQtDrawingWidget> self (this);
@@ -161,6 +180,7 @@ protected:
         }
       }
       cairo_surface_mark_dirty (surface);
+      cairo_surface_set_device_offset (surface, 0, 0);   /* "draw" and draw functions: the widget's coordinates */
       w->priv->paint_surface = surface;
       painting = true;
       {
@@ -183,11 +203,15 @@ protected:
           cairo_destroy (cr);
         }
         if (!w->priv->destroyed) {
+          /* expose-event in the event window's coordinates */
+          apply_window_offset ();
+          QPoint o = window_offset ();
+          QRect area = e->rect ().translated (o);
           GdkEvent ev = {};
           ev.expose.type = GDK_EXPOSE;
           ev.expose.window = w->window;
-          ev.expose.area = { e->rect ().x (), e->rect ().y (), e->rect ().width (), e->rect ().height () };
-          GdkRegion *region = gtkqt_region_new (e->region ());
+          ev.expose.area = { area.x (), area.y (), area.width (), area.height () };
+          GdkRegion *region = gtkqt_region_new (e->region ().translated (o));
           ev.expose.region = region;
           gtkqt_emit_event (w, &ev, "expose-event");
           gdk_region_destroy (region);
@@ -218,6 +242,13 @@ QObject *gtkqt_canvas_create (GtkWidget *)
   auto *d = new GtkQtDrawingWidget;
   d->setAttribute (Qt::WA_OpaquePaintEvent);
   return d;
+}
+
+/* its allocation moved (GTK 2 no-window widgets draw and get events in
+ * their parent window's coordinates) */
+void gtkqt_canvas_sync_origin (GtkWidget *w)
+{
+  if (auto *c = dynamic_cast<GtkQtDrawingWidget *> (gtkqt_qw (w))) c->apply_window_offset ();
 }
 
 cairo_surface_t *gtkqt_canvas_surface (GtkWidget *w)

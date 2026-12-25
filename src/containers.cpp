@@ -1809,6 +1809,9 @@ GtkWidget *gtk_event_box_new (void) { return (GtkWidget *) g_object_new (GTK_TYP
 void gtk_event_box_set_visible_window (GtkEventBox *box, gboolean visible)
 {
   g_object_set_data (G_OBJECT (box), "gtkqt-invisible", GINT_TO_POINTER (visible ? 0 : 1));
+  /* GTK: the box then draws on its parent's window (it keeps an input
+   * window for events) */
+  gtk_widget_set_has_window (GTK_WIDGET (box), visible);
   if (QWidget *qw = gtkqt_qw (GTK_WIDGET (box))) {
     qw->setAutoFillBackground (visible && qw->autoFillBackground ());
     qw->setAttribute (Qt::WA_NoSystemBackground, !visible);
