@@ -226,10 +226,10 @@ cairo, Pango, CMake. GLib, cairo and Pango are plain C libraries, not GTK.
 | GTK 1.2 | GtkType/GtkSignal/GtkArg on GObject, custom widget classes, `gtk-config`/`glib-config`, GtkCList, GtkCTree, GtkList, GtkText, GtkPacker, GtkRuler, GtkCalendar, GtkPixmap, GtkTooltips, GtkColorSelection, GtkFileSelection |
 | Layout | GtkLayout (bin_window, adjustments, children), GtkBox/HBox/VBox, GtkButtonBox, GtkGrid, GtkTable, GtkFixed, GtkFrame, GtkAspectFrame, GtkAlignment, GtkEventBox, GtkPaned, GtkNotebook, GtkStack, GtkScrolledWindow, GtkViewport, GtkExpander, GtkHeaderBar, GtkStatusbar |
 | Controls | GtkLabel (markup subset), buttons, toggle/check/radio buttons, GtkEntry (GtkEditable signals), GtkSpinButton, combo boxes, GtkCombo, GtkImage, GtkScale, GtkScrollbar, GtkProgressBar (+ GTK 1 GtkProgress), GtkLevelBar, GtkColorButton |
-| Text | GtkTextBuffer/Iter/Mark/Tag with GTK's signal semantics, GtkTextView with border windows and coordinates, GTK 2's GtkTextLayout and GtkTextAttributes |
-| Lists/trees | GtkTreeModel and GtkTreeSortable as interfaces (models programs write work too), GtkListStore, GtkTreeStore, GtkTreeModelFilter, GtkTreeModelSort, row references; GtkTreeView with columns, sorting, editing, type-ahead search, tooltips, row separators; cell renderers as GTK classes, including the program's own (render on cairo, get_size / preferred sizes) |
+| Text | GtkTextBuffer/Iter/Mark/Tag with GTK's signal semantics, GtkTextView with border windows and coordinates, GTK 2's GtkTextLayout and GtkTextAttributes; offsets in characters, as GTK counts them |
+| Lists/trees | GtkTreeModel and GtkTreeSortable as interfaces (models programs write work too), GtkListStore, GtkTreeStore, GtkTreeModelFilter, GtkTreeModelSort, row references; GtkTreeView with columns, sorting, editing, type-ahead search, tooltips, row separators; cell renderers as GTK classes, including the program's own (render on cairo, get_size / preferred sizes); GtkListBox, GtkFlowBox; GTK 4's GtkListView, GtkGridView and GtkColumnView with list item factories and selection models (only rows in sight get widgets); GTK 1's GtkTree |
 | Menus | GtkMenuBar, GtkMenu, all item types, GtkItemFactory, GtkUIManager/GtkAction, GMenuModel, GtkMenuButton, GtkPopover, toolbars |
-| Dialogs | GtkDialog (`gtk_dialog_run`), message/about dialogs, file chooser (with extra widgets), GtkFileSelection, GtkFontSelectionDialog, GtkColorSelectionDialog, GTK 4 async dialogs |
+| Dialogs | GtkDialog (`gtk_dialog_run`), message/about dialogs, file chooser (with extra widgets), GtkFileSelection, GtkFontSelection(Dialog), GtkFontChooserWidget/Dialog, GtkColorSelectionDialog, GTK 4 async dialogs |
 | Printing | GtkPrintOperation: print dialog, preview, PDF export |
 | Application | GtkApplication, GtkApplicationWindow, actions and accelerators |
 | Drawing | GtkDrawingArea (expose-event, draw, GTK 4 draw functions), GdkGC drawing, GdkPixmap, XPM, GdkImage, GdkRGB, GdkFont, GtkStyle, Pango, GTK 4 event controllers |
@@ -238,7 +238,7 @@ cairo, Pango, CMake. GLib, cairo and Pango are plain C libraries, not GTK.
 | Devices | GdkDevice with GTK 2's fields: tablet pens and erasers (pressure, tilt) as extension events, proximity, pointer and keyboard grabs, cursors (pixmap and pixbuf cursors) |
 | Accessibility | GtkAccessible and libgailutil (GailTextUtil, gail_misc) on the real ATK, for libraries such as libgnomecanvas |
 | Styling | gtkrc and CSS for what is the program's, not the theme's: colours (fg/bg/text/base, `color`, `background-color`), fonts, key bindings (`binding`/`@binding-set`) and key themes such as Emacs; rc styles by class, widget and widget_class paths; CSS on node and type names, `#name`, `.class` and state pseudo-classes, `@define-color`, provider priorities, per-widget providers; settings from `~/.gtkrc-2.0` and `settings.ini`. The program's own `modify_*`/`override_*` win, as in GTK |
-| Other | GtkBuilder, GtkSettings, stock items and icon factories, key bindings, the accel map, GtkClipboard (text, images, program-provided targets, target lists), drag-and-drop destinations, GdkRegion |
+| Other | GtkBuilder, GtkSettings, stock items and icon factories, key bindings, the accel map, GtkClipboard (text, images, program-provided targets, target lists), GTK 4's GdkClipboard and GdkContentProvider, drag and drop (GTK 2/3 sources and destinations, GTK 4 GtkDragSource and GtkDropTarget), GdkRegion |
 
 Tests: `tests/` (run at all API levels) and every example, headless, via
 ctest. Real programs: Leafpad, Asunder, Galculator, Sylpheed and Xournal (GTK 2),
@@ -259,11 +259,9 @@ same size:
   about borders, padding, images, transitions and animations are ignored;
   `:focus`, `:backdrop` and other states Qt does not paint separately are
   not matched, and neither are sibling combinators.
-- GTK 4 list widgets (GtkListView, GtkColumnView, GtkGridView), GtkListBox,
-  GtkFlowBox, GtkFontChooser, drag sources, the GTK 4 clipboard API, the
-  GTK 1 GtkTree widget.
-- Text offsets are UTF-16 positions (only differs from GTK for characters
-  outside the Basic Multilingual Plane).
+- GTK 4's sorters, filters and GtkExpression (GtkSortListModel,
+  GtkFilterListModel, GtkTreeListModel); GtkColumnView shows the sort
+  indicator but leaves sorting to the program's model.
 
 ## Documentation
 

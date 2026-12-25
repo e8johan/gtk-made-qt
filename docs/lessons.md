@@ -591,3 +591,22 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   pixbufs loaded from PNG need those as `tEXt::` options.
 - Buttons a program packs into a file dialog's action area itself (GIMP's
   Help) belong in Qt's button box: the GTK action area is never shown.
+
+## Offsets, documents and list views
+
+- GTK's text and entry offsets count characters; QString counts UTF-16
+  units. Keep Qt positions inside and convert at the API: offsets,
+  stepping by characters, get_char (the whole code point), and Pango's
+  log attributes, which are per character, not per UTF-16 unit.
+- `QTextDocument::contentsChange` is emitted only once the document has a
+  layout, which a view gives it: a buffer no view shows never reports its
+  changes. Bookkeeping that must follow every edit belongs in our own
+  insert and delete paths.
+- GTK 4 list views reuse their list items: setup once, bind while the row
+  is in sight, unbind when it scrolls away. Programs count on bind/unbind
+  pairs and on setup not running again for every row; a column view keeps
+  each column's spare cells apart, so adding or hiding one column leaves
+  the others' cells alone.
+- The selection models and the views' constructors take their model
+  (transfer full); `gtk_list_box_bind_model`'s create function returns
+  transfer full too (sink it only if floating).
