@@ -13,6 +13,7 @@
  *   focus <widget>             give a widget the keyboard focus
  *   file <name>                accept the open file dialog with that file
  *   accept | reject            close the active dialog (OK / Cancel)
+ *   hover <widget> | none      move the pointer onto a widget, or away
  *   shot <file.png>            save the visible windows
  *   dump                       print the widget tree
  *   quit                       exit(0)
@@ -213,6 +214,16 @@ static void run_steps (QStringList steps)
         QApplication::sendEvent (target, &press);
         QApplication::sendEvent (target, &release);
       }
+    } else if (cmd == "hover") {
+      /* move the pointer onto the widget (or off every window: "hover none"),
+         so Qt sends enter / leave as for a real mouse */
+      QString name = a.join (' ');
+      if (name == "none") { QCursor::setPos (-100, -100); next (steps, 100); return; }
+      QWidget *t = find_widget (name);
+      if (!t) { fprintf (stderr, "script: no widget: %s\n", qPrintable (name)); continue; }
+      QCursor::setPos (t->mapToGlobal (t->rect ().center ()));
+      next (steps, 100);
+      return;
     } else if (cmd == "drag") {
       /* drag <widget> x0 y0 x1 y1 [button]: press, ten moves, release */
       QStringList name;

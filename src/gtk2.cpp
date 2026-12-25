@@ -1082,7 +1082,9 @@ static void style_color (GtkWidget *w, int kind, GtkStateType state, const GdkCo
   /* only a widget with its own window paints a background in GTK: a
    * label's bg[NORMAL] would cover its event box's colour */
   /* entries and spin buttons show base, which Qt's style paints */
-  if (QWidget *qw = gtkqt_qw (w); qw && kind == 1 && state == GTK_STATE_NORMAL && (gtk_widget_get_has_window (w) || gtk_widget_is_toplevel (w)) &&
+  /* GTK 3 and 4 paint a CSS background on any widget */
+  if (QWidget *qw = gtkqt_qw (w); qw && kind == 1 && state == GTK_STATE_NORMAL &&
+      (gtk_widget_get_has_window (w) || gtk_widget_is_toplevel (w) || gtkqt_api >= 3) &&
       !qobject_cast<QAbstractSpinBox *> (qw) && !qobject_cast<QLineEdit *> (qw)) {
     if (c) qw->setAutoFillBackground (true);
   }
@@ -1094,6 +1096,19 @@ void gtkqt_style_rc_color (GtkWidget *w, int kind, GtkStateType state, const Gdk
 {
   if (program_style_bits (w) & (1u << (kind * 5 + state))) return;
   style_color (w, kind, state, c);
+  /* a label shown as its button's own text: its colour is the button's
+     text colour ("button:checked label { color: ... }") */
+  if (kind == 0 && (state == GTK_STATE_NORMAL || state == GTK_STATE_INSENSITIVE) && w->parent &&
+      g_object_get_data (G_OBJECT (w), "gtkqt-button-text"))
+    if (QWidget *bq = gtkqt_qw (w->parent)) {
+      QPalette p = bq->palette ();
+      GdkColor own = own_style (w->parent)->fg[state];
+      const GdkColor &use = c ? *c : own;
+      QColor q (use.red >> 8, use.green >> 8, use.blue >> 8);
+      if (state == GTK_STATE_INSENSITIVE) p.setColor (QPalette::Disabled, QPalette::ButtonText, q);
+      else { p.setColor (QPalette::Active, QPalette::ButtonText, q); p.setColor (QPalette::Inactive, QPalette::ButtonText, q); }
+      bq->setPalette (p);
+    }
 }
 void gtkqt_style_rc_font (GtkWidget *w, const PangoFontDescription *font_desc)
 {
@@ -6350,7 +6365,9 @@ GtkStateFlags gtk_widget_get_state_flags (GtkWidget *w)
       f |= GTK_STATE_FLAG_FOCUSED;
       if (qw->window ()->testAttribute (Qt::WA_KeyboardFocusChange)) f |= GTK_STATE_FLAG_FOCUS_VISIBLE;
     }
-    if (!qw->isActiveWindow ()) f |= GTK_STATE_FLAG_BACKDROP;
+    /* as GTK: a window that had the focus and lost it; one never focused
+       (no window manager gave it) is not in backdrop */
+    if (!qw->isActiveWindow () && qw->window ()->property ("_gtkqt_was_active").toBool ()) f |= GTK_STATE_FLAG_BACKDROP;
     if (auto *b = qobject_cast<QAbstractButton *> (qw)) {
       if (b->isDown ()) f |= GTK_STATE_FLAG_ACTIVE;
       if (b->isCheckable () && b->isChecked ()) f |= GTK_STATE_FLAG_CHECKED;

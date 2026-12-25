@@ -71,17 +71,31 @@ QList<RcRule> &rc_rules () { static QList<RcRule> l; return l; }
 int rc_order = 0;
 
 /* CSS */
+struct Nth { int a, b; bool last; };   /* :nth-child(an+b), :nth-last-child(); first/last-child */
 struct Compound {
   QByteArray element;                /* empty or "*": any */
   QByteArray id;
   QList<QByteArray> classes;
-  int state = -1;                    /* GtkStateType from a pseudo-class */
-  bool bad = false;                  /* something we cannot match (:focus, ::before ...) */
+  int state = -1;                    /* GtkStateType from a pseudo-class (the widget's own: a colour slot) */
+  guint anc = 0;                     /* the same states as live flags, for ancestors and siblings */
+  guint live = 0;                    /* flags checked live on any node: :focus, :backdrop, :focus-within */
+  QList<Nth> nths;
+  bool bad = false;                  /* something we cannot match (::before, :link ...) */
   QList<Compound> nots;              /* :not(element.class#id): none of them may match */
 };
+/* flags of our own next to GtkStateFlags (high bits GTK leaves alone) */
+const guint LIVE_FOCUS_WITHIN = 1u << 28;
+/* what the parsed rules need watched, so restyling only happens then */
+enum { DYN_FOCUS = 1, DYN_FOCUS_WITHIN = 2, DYN_BACKDROP = 4, DYN_HOVER = 8, DYN_STATE = 16, DYN_STRUCT = 32 };
+guint css_dyn = 0;
+struct Compound;
+/* the nodes whose state a rule tests, without the state: a widget that
+   changes hover / state / focus only needs restyling when it is one */
+struct Triggers;
+Triggers &triggers ();
 struct Selector {
   QList<Compound> parts;             /* left to right */
-  QList<char> combinators;           /* between parts: ' ' or '>' */
+  QList<char> combinators;           /* between parts: ' ', '>', '+' or '~' */
   int state = GTK_STATE_NORMAL;
   int specificity = 0;
   bool text_outer = false;           /* the bare textview node: its background is not the text's */
@@ -731,7 +745,39 @@ const char *node_name (GType t)
   return cache.value (t);
 }
 
-bool compound_matches (const Compound &c, GtkWidget *w)
+/* the visible children of the widget's parent, in order: CSS siblings */
+QList<GtkWidget *> css_siblings (GtkWidget *w)
+{
+  QList<GtkWidget *> out;
+  if (!w->parent || !GTK_IS_CONTAINER (w->parent)) { out << w; return out; }
+  GList *kids = gtk_container_get_children (GTK_CONTAINER (w->parent));
+  for (GList *l = kids; l; l = l->next)
+    if (l->data == w || gtk_widget_get_visible ((GtkWidget *) l->data)) out << (GtkWidget *) l->data;
+  g_list_free (kids);
+  if (!out.contains (w)) out << w;   /* an internal child */
+  return out;
+}
+
+bool nth_ok (const Nth &n, int pos)   /* pos counts from 1 */
+{
+  if (n.a == 0) return pos == n.b;
+  int d = pos - n.b;
+  return d / n.a >= 0 && d % n.a == 0;
+}
+
+/* the widget's state now; backdrop as GTK has it: a window that had the
+   focus and lost it (never focused: not backdrop) */
+guint live_flags (GtkWidget *w)
+{
+  guint f = gtk_widget_get_state_flags (w);
+  if (QWidget *qw = gtkqt_qw (w); qw && (f & GTK_STATE_FLAG_FOCUSED) == 0) {
+    QWidget *fw = QApplication::focusWidget ();
+    if (fw && (fw == qw || qw->isAncestorOf (fw)) && fw->window () == qw->window ()) f |= LIVE_FOCUS_WITHIN;
+  } else if (f & GTK_STATE_FLAG_FOCUSED) f |= LIVE_FOCUS_WITHIN;
+  return f;
+}
+
+bool compound_matches (const Compound &c, GtkWidget *w, bool subject = true)
 {
   if (c.bad) return false;
   if (!c.element.isEmpty () && c.element != "*") {
@@ -761,6 +807,14 @@ bool compound_matches (const Compound &c, GtkWidget *w)
   }
   for (const Compound &n : c.nots)
     if (compound_matches (n, w)) return false;
+  guint need = c.live | (subject ? 0 : c.anc);
+  if (need && (live_flags (w) & need) != need) return false;
+  if (!c.nths.isEmpty ()) {
+    QList<GtkWidget *> sib = css_siblings (w);
+    int i = sib.indexOf (w);
+    for (const Nth &n : c.nths)
+      if (!nth_ok (n, n.last ? sib.size () - i : i + 1)) return false;
+  }
   return true;
 }
 
@@ -769,12 +823,20 @@ bool selector_matches (const Selector &s, GtkWidget *w)
   if (s.parts.isEmpty ()) return true;
   int i = s.parts.size () - 1;
   if (!compound_matches (s.parts[i], w)) return false;
-  /* ancestors, right to left: descendant ' ' or child '>' */
+  /* right to left: descendant ' ', child '>', next sibling '+', later sibling '~' */
   std::function<bool (int, GtkWidget *)> up = [&] (int k, GtkWidget *from) -> bool {
     if (k < 0) return true;
     char comb = s.combinators[k];
+    if (comb == '+' || comb == '~') {
+      QList<GtkWidget *> sib = css_siblings (from);
+      for (int i = sib.indexOf (from) - 1; i >= 0; i--) {
+        if (compound_matches (s.parts[k], sib[i], false) && up (k - 1, sib[i])) return true;
+        if (comb == '+') return false;
+      }
+      return false;
+    }
     for (GtkWidget *a = from->parent; a; a = a->parent) {
-      if (compound_matches (s.parts[k], a) && up (k - 1, a)) return true;
+      if (compound_matches (s.parts[k], a, false) && up (k - 1, a)) return true;
       if (comb == '>') return false;
     }
     return false;
@@ -789,6 +851,50 @@ int pseudo_state (const QByteArray &p)
   if (p == "hover" || p == "prelight") return GTK_STATE_PRELIGHT;
   if (p == "active" || p == "checked") return GTK_STATE_ACTIVE;
   return -1;
+}
+
+/* first-child, last-child, nth-child(an+b | odd | even), nth-last-child(...) */
+bool parse_nth (const QByteArray &n, Nth *out)
+{
+  if (n == "first-child") { *out = { 0, 1, false }; return true; }
+  if (n == "last-child") { *out = { 0, 1, true }; return true; }
+  bool last = n.startsWith ("nth-last-child(");
+  if (!last && !n.startsWith ("nth-child(")) return false;
+  if (!n.endsWith (')')) return false;
+  QByteArray arg = n.mid (n.indexOf ('(') + 1).chopped (1).trimmed ().toLower ();
+  arg.replace (" ", "");
+  int a = 0, b = 0;
+  bool ok = true;
+  if (arg == "odd") { a = 2; b = 1; }
+  else if (arg == "even") { a = 2; b = 0; }
+  else if (int np = arg.indexOf ('n'); np >= 0) {
+    QByteArray as = arg.left (np), bs = arg.mid (np + 1);
+    a = as.isEmpty () || as == "+" ? 1 : as == "-" ? -1 : as.toInt (&ok);
+    if (ok && !bs.isEmpty ()) b = bs.toInt (&ok);
+  } else b = arg.toInt (&ok);
+  if (!ok) return false;
+  *out = { a, b, last };
+  return true;
+}
+
+struct Triggers {
+  QList<Compound> hover, state, focus, backdrop, structure;
+  QSet<QByteArray> seen;
+};
+Triggers &triggers () { static Triggers t; return t; }
+void add_trigger (QList<Compound> &list, const Compound &c, char kind)
+{
+  Compound t = c;
+  t.anc = 0;
+  t.live = 0;
+  t.state = -1;
+  t.nths.clear ();
+  QByteArray key = kind + t.element + '#' + t.id;
+  for (const QByteArray &cl : t.classes) key += '.' + cl;
+  if (!t.nots.isEmpty ()) key += ":not" + QByteArray::number (quintptr (&c));   /* rare: keep each */
+  if (triggers ().seen.contains (key)) return;
+  triggers ().seen.insert (key);
+  list << t;
 }
 
 bool parse_selector (QByteArray text, Selector &out)
@@ -811,8 +917,7 @@ bool parse_selector (QByteArray text, Selector &out)
         cur.clear ();
         pending = ' ';
       }
-      if (c == '>') pending = '>';
-      if (c == '+' || c == '~') return false;           /* sibling combinators: not supported */
+      if (c == '>' || c == '+' || c == '~') pending = c;
       continue;
     }
     cur += c;
@@ -845,10 +950,23 @@ bool parse_selector (QByteArray text, Selector &out)
           comp.bad = true;
         else { comp.nots << inner.parts[0]; out.specificity += inner.specificity; }
       } else {
-        int ps = pseudo_state (n);
-        if (ps < 0) comp.bad = true;                   /* :backdrop, :focus, :not() ...: not tracked */
-        else comp.state = ps;
         out.specificity += 100;
+        Nth nth;
+        if (n == "focus") { comp.live |= GTK_STATE_FLAG_FOCUSED; css_dyn |= DYN_FOCUS; }
+        else if (n == "focus-visible") { comp.live |= GTK_STATE_FLAG_FOCUSED; css_dyn |= DYN_FOCUS; }
+        else if (n == "focus-within" && gtkqt_api >= 4) { comp.live |= LIVE_FOCUS_WITHIN; css_dyn |= DYN_FOCUS_WITHIN; }
+        else if (n == "backdrop") { comp.live |= GTK_STATE_FLAG_BACKDROP; css_dyn |= DYN_BACKDROP; }
+        else if (parse_nth (n, &nth)) { comp.nths << nth; css_dyn |= DYN_STRUCT; }
+        else if (n == "only-child") { comp.nths << Nth { 0, 1, false } << Nth { 0, 1, true }; css_dyn |= DYN_STRUCT; }
+        else {
+          int ps = pseudo_state (n);
+          if (ps < 0) { comp.bad = true; continue; }     /* :link, :indeterminate, :drop(active) ...: not tracked */
+          comp.state = ps;
+          comp.anc |= n == "checked" ? GTK_STATE_FLAG_CHECKED
+                    : ps == GTK_STATE_INSENSITIVE ? GTK_STATE_FLAG_INSENSITIVE
+                    : ps == GTK_STATE_SELECTED ? GTK_STATE_FLAG_SELECTED
+                    : ps == GTK_STATE_PRELIGHT ? GTK_STATE_FLAG_PRELIGHT : GTK_STATE_FLAG_ACTIVE;
+        }
       }
     }
     if (!comp.element.isEmpty () && comp.element != "*") out.specificity += 1;
@@ -868,8 +986,22 @@ bool parse_selector (QByteArray text, Selector &out)
     if (!out.combinators.isEmpty ()) out.combinators.removeLast ();
   }
   if (!out.parts.isEmpty () && out.parts.last ().state >= 0 && out.state == GTK_STATE_NORMAL) out.state = out.parts.last ().state;
+  /* states of ancestors and siblings: checked live, restyled when they change */
   for (int k = 0; k < out.parts.size () - 1; k++)
-    if (out.parts[k].state >= 0) out.parts[k].bad = true;   /* states of ancestors: not tracked */
+    if (out.parts[k].anc) {
+      css_dyn |= (out.parts[k].anc & GTK_STATE_FLAG_PRELIGHT) ? DYN_HOVER | DYN_STATE : DYN_STATE;
+      if (out.parts[k].anc & GTK_STATE_FLAG_PRELIGHT) add_trigger (triggers ().hover, out.parts[k], 'h');
+      if (out.parts[k].anc & ~(guint) GTK_STATE_FLAG_PRELIGHT) add_trigger (triggers ().state, out.parts[k], 's');
+    }
+  for (int k = 0; k < out.parts.size (); k++) {
+    const Compound &c = out.parts[k];
+    if (c.live & GTK_STATE_FLAG_FOCUSED) add_trigger (triggers ().focus, c, 'f');
+    if (c.live & GTK_STATE_FLAG_BACKDROP) add_trigger (triggers ().backdrop, c, 'b');
+    /* a position among siblings, or what follows a sibling: changes with them */
+    if (!c.nths.isEmpty () || (k > 0 && (out.combinators[k - 1] == '+' || out.combinators[k - 1] == '~')))
+      add_trigger (triggers ().structure, c, 'p');
+  }
+  for (char c : out.combinators) if (c == '+' || c == '~') css_dyn |= DYN_STRUCT;
   if (!out.parts.isEmpty ()) out.parts.last ().state = -1;
   return true;
 }
@@ -885,7 +1017,8 @@ bool parse_box_selector (const QByteArray &text, Selector &out)
   if (t.endsWith (" text") || t.endsWith (" selection")) return false;
   if (!parse_selector (t, tmp)) return false;
   if (tmp.state != GTK_STATE_NORMAL) return false;
-  for (const Compound &c : tmp.parts) if (c.bad) return false;
+  for (const Compound &c : tmp.parts) if (c.bad || c.live || c.anc || !c.nths.isEmpty ()) return false;
+  for (char c : tmp.combinators) if (c != ' ' && c != '>') return false;
   out = tmp;
   return true;
 }
@@ -1415,8 +1548,140 @@ void gtkqt_rc_init (void)
   load_key_theme ();
 }
 
+/* ---------------------------------------------------------------------
+ * Restyling when what a rule tests changes: focus, the window's
+ * activation (backdrop), hover and other states of ancestors, and which
+ * siblings are shown
+ * --------------------------------------------------------------------- */
+static GtkWidget *gtk_owner (QObject *o)
+{
+  for (; o; o = o->parent ())
+    if (GtkWidget *w = gtkqt_from_qobject (o)) return w;
+  return nullptr;
+}
+static void restyle (GtkWidget *w)
+{
+  if (!w || !w->priv || w->priv->destroyed) return;
+  if (QWidget *qw = gtkqt_qw (w); !qw || !qw->isVisible ()) return;
+  style_tree (w, true);
+}
+/* the widget is a node some rule tests the state of */
+static bool is_trigger (const QList<Compound> &list, GtkWidget *w)
+{
+  if (!w || !w->priv || w->priv->destroyed) return false;
+  for (const Compound &c : list)
+    if (compound_matches (c, w)) return true;
+  return false;
+}
+static void restyle_if (const QList<Compound> &list, GtkWidget *w)
+{
+  if (is_trigger (list, w)) restyle (w);
+}
+/* the nodes a :backdrop rule names, anywhere in the window */
+static void restyle_backdrop (GtkWidget *w)
+{
+  if (!w || !w->priv || w->priv->destroyed) return;
+  if (is_trigger (triggers ().backdrop, w)) { restyle (w); return; }
+  if (!GTK_IS_CONTAINER (w)) return;
+  GList *kids = gtk_container_get_children (GTK_CONTAINER (w));
+  for (GList *l = kids; l; l = l->next) restyle_backdrop ((GtkWidget *) l->data);
+  g_list_free (kids);
+}
+class CssWatch : public QObject {
+public:
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    switch (e->type ()) {
+    case QEvent::WindowActivate:
+    case QEvent::WindowDeactivate:
+      if (auto *qw = qobject_cast<QWidget *> (o); qw && qw->isWindow ()) {
+        if (e->type () == QEvent::WindowActivate) qw->setProperty ("_gtkqt_was_active", true);
+        if (css_dyn & DYN_FOCUS_WITHIN) restyle (gtkqt_from_qobject (qw));
+        else {
+          /* :focus applies only in the active window; :backdrop the other way round */
+          if (css_dyn & DYN_BACKDROP) restyle_backdrop (gtkqt_from_qobject (qw));
+          if (css_dyn & DYN_FOCUS) restyle_if (triggers ().focus, gtk_owner (QApplication::focusWidget ()));
+          if (css_dyn & DYN_FOCUS) if (QWidget *f = qw->focusWidget ()) restyle_if (triggers ().focus, gtk_owner (f));
+        }
+      }
+      break;
+    case QEvent::FocusIn:
+    case QEvent::FocusOut:
+      if (css_dyn & DYN_FOCUS_WITHIN) {
+        if (auto *qw = qobject_cast<QWidget *> (o)) restyle (gtkqt_from_qobject (qw->window ()));
+      } else if (css_dyn & DYN_FOCUS) restyle_if (triggers ().focus, gtk_owner (o));
+      break;
+    case QEvent::Enter:
+    case QEvent::Leave:
+      /* after Qt has marked the widget under the mouse (or not) */
+      /* the GtkWidget is looked up again then: it may be gone by now */
+      if ((css_dyn & DYN_HOVER) && gtkqt_from_qobject (o)) {
+        QPointer<QObject> guard (o);
+        QTimer::singleShot (0, [guard] { if (guard) restyle_if (triggers ().hover, gtkqt_from_qobject (guard)); });
+      }
+      break;
+    case QEvent::EnabledChange:
+      if (css_dyn & DYN_STATE) if (GtkWidget *w = gtkqt_from_qobject (o)) restyle_if (triggers ().state, w);
+      break;
+    default: break;
+    }
+    return false;
+  }
+};
+/* children shown, hidden, added or removed while the parent is on screen:
+   positions among siblings change (before the parent shows, each child's
+   own first styling already sees the final GTK visibility) */
+static void structure_changed (GtkWidget *container)
+{
+  if (!(css_dyn & DYN_STRUCT) || !container || !GTK_IS_CONTAINER (container)) return;
+  QWidget *pq = gtkqt_qw (container);
+  if (!pq || !pq->isVisible ()) return;
+  g_object_ref (container);
+  QTimer::singleShot (0, [container] {
+    if (container->priv && !container->priv->destroyed) {
+      GList *kids = gtk_container_get_children (GTK_CONTAINER (container));
+      for (GList *l = kids; l; l = l->next) restyle_if (triggers ().structure, (GtkWidget *) l->data);
+      g_list_free (kids);
+    }
+    g_object_unref (container);
+  });
+}
+
+static void css_watch_install ()
+{
+  static CssWatch *watch = nullptr;
+  if (watch || !qApp) return;
+  watch = new CssWatch;
+  qApp->installEventFilter (watch);
+  /* states that change without an event Qt sends: toggles, set_state_flags */
+  auto hook = [] (GSignalInvocationHint *, guint n, const GValue *params, gpointer) -> gboolean {
+    if ((css_dyn & DYN_STATE) && n > 0 && G_VALUE_HOLDS_OBJECT (&params[0]))
+      if (auto *w = (GtkWidget *) g_value_get_object (&params[0]); w && GTK_IS_WIDGET (w)) restyle_if (triggers ().state, w);
+    return TRUE;
+  };
+  auto vis = [] (GSignalInvocationHint *, guint n, const GValue *params, gpointer) -> gboolean {
+    if (n > 0 && G_VALUE_HOLDS_OBJECT (&params[0]))
+      if (auto *w = (GtkWidget *) g_value_get_object (&params[0]); w && GTK_IS_WIDGET (w)) structure_changed (w->parent);
+    return TRUE;
+  };
+  auto addrm = [] (GSignalInvocationHint *, guint n, const GValue *params, gpointer) -> gboolean {
+    if (n > 0 && G_VALUE_HOLDS_OBJECT (&params[0])) structure_changed ((GtkWidget *) g_value_get_object (&params[0]));
+    return TRUE;
+  };
+  for (const char *name : { "show", "hide" })
+    if (guint id = g_signal_lookup (name, GTK_TYPE_WIDGET)) g_signal_add_emission_hook (id, 0, vis, nullptr, nullptr);
+  g_type_class_unref (g_type_class_ref (GTK_TYPE_CONTAINER));
+  for (const char *name : { "add", "remove" })
+    if (guint id = g_signal_lookup (name, GTK_TYPE_CONTAINER)) g_signal_add_emission_hook (id, 0, addrm, nullptr, nullptr);
+  for (auto [name, type] : { std::pair<const char *, GType> { "toggled", GTK_TYPE_TOGGLE_BUTTON }, { "state-flags-changed", GTK_TYPE_WIDGET } }) {
+    g_type_class_unref (g_type_class_ref (type));   /* the signal exists once the class does */
+    if (guint id = g_signal_lookup (name, type)) g_signal_add_emission_hook (id, 0, hook, nullptr, nullptr);
+  }
+}
+
 void gtkqt_rc_style_widget (GtkWidget *widget, bool recurse)
 {
+  css_watch_install ();   /* also keeps the "was active" mark backdrop needs */
   if (!widget) return;
   if (!any_rules () && !widget_providers_exist && applied ().isEmpty ()) return;
   style_tree (widget, recurse);

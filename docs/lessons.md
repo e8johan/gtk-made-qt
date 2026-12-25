@@ -629,3 +629,32 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
 - GTKQT_SCRIPT "click <widget> 1 x y" now goes to the deepest child under
   the point, as a real click: before, a click on an expander's arrow
   reached the expander and bubbled up to the list view.
+
+## CSS states and structure
+
+- GTK 3 enters `:backdrop` only when a window loses the focus it had: a
+  window no window manager ever focused (Xvfb) is not in backdrop.
+  `gtk_widget_get_state_flags` now says the same (a "was active" mark set
+  on WindowActivate), else every headless window was backdrop.
+- `:focus-within` is GTK 4 only; GTK 3 drops the whole rule, so we do too.
+- Structural pseudo-classes and `+`/`~` count only visible siblings, as
+  GTK's CSS nodes do. GTK's visible flags are final before Qt shows a
+  window, so a widget's own first styling is right; siblings are only
+  restyled when show/hide/add/remove happens under a parent already on
+  screen (GTK signals, not Qt Show events: those fire for every child
+  while windows are built and cost GIMP 1.5 s of restyling).
+- Restyle only what a rule can name: each compound that tests hover,
+  another state, focus, backdrop or a position is kept without its state
+  as a trigger; a widget whose state changed is restyled only if it
+  matches one (and window activation walks the tree for backdrop
+  triggers instead of restyling it all).
+- A label shown as its button's own text (its QLabel hidden) passes its
+  CSS colour to the button's ButtonText, else `button:checked label`
+  would colour an invisible label.
+- GTK 3/4 paint a CSS background on any widget (a label too); GTK 2 only
+  on widgets with their own window.
+- A widget linked by hand to a parent outside the container's list (an
+  expander's label widget ...) kept a dangling `parent` when the parent
+  was finalized; GtkWidget's dispose now clears it on Qt descendants.
+- Show events also reach QWindow objects: an application event filter
+  must qobject_cast to QWidget before calling widget methods.

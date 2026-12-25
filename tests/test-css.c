@@ -4,7 +4,9 @@
  * @define-color and colour functions, specificity and provider priority,
  * a widget's own provider, restyling when classes change or a provider
  * goes away, @binding-set with -gtk-key-bindings, the key theme from
- * settings.ini, and the program's override_* winning over CSS.
+ * settings.ini, the program's override_* winning over CSS, :focus,
+ * sibling combinators, :first-child / :nth-child() and states of
+ * ancestors (button:checked label).
  */
 #include <gtk/gtk.h>
 #include <glib/gstdio.h>
@@ -32,7 +34,12 @@ static const char *css =
   "#big:hover { color: red; }\n"
   "box > button label { color: alpha(#00ff00, 0.5); }\n"
   "entry:disabled { color: #808080; }\n"
-  "entry:focus { color: red; }\n"          /* not tracked: ignored */
+  "entry:focus { color: red; }\n"
+  "box > label:first-child:not(.warn) { background-color: #102030; }\n"
+  "label.warn + label { background-color: #00ff80; }\n"
+  "label.warn ~ entry { background-color: #405060; }\n"
+  "box > :nth-child(2n+1):not(label):not(entry) { color: #604020; }\n"
+  "button:checked label { color: #0000c0; }\n"
   "textview text { background-color: #000080; color: white; font-family: Monospace; font-size: 14pt; }\n"
   "textview text selection { background-color: mix(#ff0000, #0000ff, 0.5); }\n"
   "@binding-set my-entry-keys {\n"
@@ -108,6 +115,7 @@ int main (int argc, char **argv)
   GtkWidget *off = gtk_entry_new ();
   GtkWidget *text = gtk_text_view_new ();
   GtkWidget *widget_css = gtk_label_new ("widget css");
+  GtkWidget *toggle = gtk_toggle_button_new_with_label ("toggle");
   gtk_box_pack_start (GTK_BOX (box), plain, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), warn, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), big, FALSE, FALSE, 0);
@@ -117,6 +125,7 @@ int main (int argc, char **argv)
   gtk_box_pack_start (GTK_BOX (box), off, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (box), text, TRUE, TRUE, 0);
   gtk_box_pack_start (GTK_BOX (box), widget_css, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), toggle, FALSE, FALSE, 0);
   gtk_widget_show_all (win);
   while (gtk_events_pending ()) gtk_main_iteration ();
 
@@ -136,10 +145,40 @@ int main (int argc, char **argv)
   CHECK (is_rgb (s->fg[GTK_STATE_NORMAL], 0x33, 0x66, 0xcc));
   /* the program's colour wins */
   CHECK (is_rgb (gtk_widget_get_style (own)->fg[GTK_STATE_NORMAL], 255, 0, 255));
-  /* :disabled is the INSENSITIVE state; :focus is not tracked */
+  /* :disabled is the INSENSITIVE state; :focus follows the focus */
   s = gtk_widget_get_style (entry);
   CHECK (is_rgb (s->fg[GTK_STATE_INSENSITIVE], 0x80, 0x80, 0x80));
-  CHECK (!is_rgb (s->fg[GTK_STATE_NORMAL], 255, 0, 0));
+  gtk_window_present (GTK_WINDOW (win));
+  gtk_widget_grab_focus (off);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (!is_rgb (gtk_widget_get_style (entry)->fg[GTK_STATE_NORMAL], 255, 0, 0));
+  gtk_widget_grab_focus (entry);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  if (gtk_widget_has_focus (entry))   /* only once the window is active */
+    CHECK (is_rgb (gtk_widget_get_style (entry)->fg[GTK_STATE_NORMAL], 255, 0, 0));
+  /* siblings and positions among the shown children */
+  CHECK (is_rgb (gtk_widget_get_style (plain)->bg[GTK_STATE_NORMAL], 0x10, 0x20, 0x30));
+  CHECK (is_rgb (gtk_widget_get_style (big)->bg[GTK_STATE_NORMAL], 0, 0xff, 0x80));
+  CHECK (!is_rgb (gtk_widget_get_style (own)->bg[GTK_STATE_NORMAL], 0, 0xff, 0x80));
+  CHECK (is_rgb (gtk_widget_get_style (entry)->bg[GTK_STATE_NORMAL], 0x40, 0x50, 0x60));
+  CHECK (is_rgb (gtk_widget_get_style (button)->fg[GTK_STATE_NORMAL], 0x60, 0x40, 0x20));   /* 5th */
+  CHECK (!is_rgb (gtk_widget_get_style (text)->fg[GTK_STATE_NORMAL], 0x60, 0x40, 0x20));    /* 8th */
+  gtk_widget_hide (plain);   /* warn is now the first child, big no longer right after a .warn... */
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (is_rgb (gtk_widget_get_style (big)->bg[GTK_STATE_NORMAL], 0, 0xff, 0x80));   /* ...it still is */
+  CHECK (!is_rgb (gtk_widget_get_style (button)->fg[GTK_STATE_NORMAL], 0x60, 0x40, 0x20));  /* now 4th */
+  gtk_widget_show (plain);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (is_rgb (gtk_widget_get_style (plain)->bg[GTK_STATE_NORMAL], 0x10, 0x20, 0x30));
+  /* an ancestor's state: the toggle's label follows its checked state */
+  GtkWidget *tl = gtk_bin_get_child (GTK_BIN (toggle));
+  CHECK (!is_rgb (gtk_widget_get_style (tl)->fg[GTK_STATE_NORMAL], 0, 0, 0xc0));
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (toggle), TRUE);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (is_rgb (gtk_widget_get_style (tl)->fg[GTK_STATE_NORMAL], 0, 0, 0xc0));
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (toggle), FALSE);
+  while (gtk_events_pending ()) gtk_main_iteration ();
+  CHECK (!is_rgb (gtk_widget_get_style (tl)->fg[GTK_STATE_NORMAL], 0, 0, 0xc0));
   /* "textview text": the text view's base, text and font; "selection": SELECTED */
   s = gtk_widget_get_style (text);
   CHECK (is_rgb (s->base[GTK_STATE_NORMAL], 0, 0, 0x80));

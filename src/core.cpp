@@ -1364,6 +1364,14 @@ static void gtk_widget_dispose (GObject *o)
     gtkqt_controllers_release (w);
     for (GActionGroup *g : p->action_groups) g_object_unref (g);
     p->action_groups.clear ();
+    /* widgets linked to this one outside the container's list (an
+     * expander's label widget, a notebook's action widget ...) and still
+     * held elsewhere must not keep pointing at it as their parent */
+    if (p->obj)
+      for (QObject *c : p->obj->findChildren<QObject *> ()) {
+        auto *cw = static_cast<GtkWidget *> (c->property ("_gtkqt_widget").value<void *> ());
+        if (cw && cw != w && cw->parent == w) cw->parent = nullptr;
+      }
     p->destroyed = true;
     if (p->bridge) p->bridge->widget = nullptr;
     if (p->obj && g_object_get_data (o, "gtkqt-borrowed")) {
