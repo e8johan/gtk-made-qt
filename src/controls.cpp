@@ -2940,6 +2940,33 @@ void gtk_string_list_remove (GtkStringList *self, guint position)
   g_list_model_items_changed (G_LIST_MODEL (self), position, 1, 0);
 }
 
+void gtk_string_list_splice (GtkStringList *self, guint position, guint n_removals, const char * const *additions)
+{
+  if (position > self->items->len) return;
+  n_removals = MIN (n_removals, self->items->len - position);
+  if (n_removals) g_ptr_array_remove_range (self->items, position, n_removals);
+  guint n_add = 0;
+  for (; additions && additions[n_add]; n_add++) {
+    auto *o = (GtkStringObject *) g_object_new (GTK_TYPE_STRING_OBJECT, nullptr);
+    o->string = g_strdup (additions[n_add]);
+    g_ptr_array_insert (self->items, position + n_add, o);
+  }
+  if (n_removals || n_add) g_list_model_items_changed (G_LIST_MODEL (self), position, n_removals, n_add);
+}
+
+void gtk_string_list_take (GtkStringList *self, char *string)
+{
+  gtk_string_list_append (self, string);
+  g_free (string);
+}
+
+guint gtk_string_list_find (GtkStringList *self, const char *string)
+{
+  for (guint i = 0; i < self->items->len; i++)
+    if (g_strcmp0 (GTK_STRING_OBJECT (g_ptr_array_index (self->items, i))->string, string) == 0) return i;
+  return G_MAXUINT;
+}
+
 const char *gtk_string_list_get_string (GtkStringList *self, guint position)
 {
   return position < self->items->len ? GTK_STRING_OBJECT (g_ptr_array_index (self->items, position))->string : nullptr;

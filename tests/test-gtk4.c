@@ -111,6 +111,48 @@ static gboolean on_drop (GtkDropTarget *t, const GValue *v, double x, double y, 
   gtk_label_set_text (GTK_LABEL (dnd_target_label), g_value_get_string (v));
   return TRUE;
 }
+/* ---- list views ---- */
+static int n_setup, n_bind, n_unbind, n_teardown;
+static guint activated = 1000000;
+static void lv_setup (GtkSignalListItemFactory *f, GObject *item, gpointer d)
+{
+  n_setup++;
+  gtk_list_item_set_child (GTK_LIST_ITEM (item), gtk_label_new (""));
+}
+static void lv_bind (GtkSignalListItemFactory *f, GObject *item, gpointer d)
+{
+  n_bind++;
+  GtkStringObject *so = gtk_list_item_get_item (GTK_LIST_ITEM (item));
+  gtk_label_set_text (GTK_LABEL (gtk_list_item_get_child (GTK_LIST_ITEM (item))), gtk_string_object_get_string (so));
+}
+static void lv_unbind (GtkSignalListItemFactory *f, GObject *item, gpointer d) { n_unbind++; }
+static void lv_teardown (GtkSignalListItemFactory *f, GObject *item, gpointer d) { n_teardown++; }
+static void lv_activate (GtkListView *v, guint pos, gpointer d) { activated = pos; }
+
+/* column view cells: column 0 the string, column 1 its length */
+static int cv_setups[2], cv_teardowns[2];
+static void cv_setup (GtkSignalListItemFactory *f, GObject *item, gpointer col)
+{
+  cv_setups[GPOINTER_TO_INT (col)]++;
+  gtk_list_item_set_child (GTK_LIST_ITEM (item), gtk_label_new (""));
+}
+static void cv_bind (GtkSignalListItemFactory *f, GObject *item, gpointer col)
+{
+  const char *str = gtk_string_object_get_string (gtk_list_item_get_item (GTK_LIST_ITEM (item)));
+  char buf[16];
+  snprintf (buf, sizeof buf, "%d", (int) strlen (str));
+  gtk_label_set_text (GTK_LABEL (gtk_list_item_get_child (GTK_LIST_ITEM (item))), GPOINTER_TO_INT (col) ? buf : str);
+}
+static void cv_teardown (GtkSignalListItemFactory *f, GObject *item, gpointer col) { cv_teardowns[GPOINTER_TO_INT (col)]++; }
+static GtkListItemFactory *cv_factory (int col)
+{
+  GtkListItemFactory *f = gtk_signal_list_item_factory_new ();
+  g_signal_connect (f, "setup", G_CALLBACK (cv_setup), GINT_TO_POINTER (col));
+  g_signal_connect (f, "bind", G_CALLBACK (cv_bind), GINT_TO_POINTER (col));
+  g_signal_connect (f, "teardown", G_CALLBACK (cv_teardown), GINT_TO_POINTER (col));
+  return f;
+}
+
 static gboolean dnd_timeout (gpointer d) { g_string_append (dnd_log, "timeout "); g_main_loop_quit (loop); return G_SOURCE_REMOVE; }
 
 int main (void)
@@ -265,6 +307,128 @@ int main (void)
     CHECK (g_signal_lookup ("font-activated", G_OBJECT_TYPE (fc)) != 0);
     g_object_ref_sink (fc);
     g_object_unref (fc);
+  }
+
+  /* ---- bitsets ---- */
+  {
+    GtkBitset *b = gtk_bitset_new_range (5, 10);   /* 5..14 */
+    gtk_bitset_add_range (b, 20, 5);                /* 20..24 */
+    gtk_bitset_add (b, 15);                         /* merges: 5..15 */
+    CHECK (gtk_bitset_get_size (b) == 16 && gtk_bitset_contains (b, 15) && !gtk_bitset_contains (b, 16));
+    CHECK (gtk_bitset_get_minimum (b) == 5 && gtk_bitset_get_maximum (b) == 24 && gtk_bitset_get_nth (b, 11) == 20);
+    gtk_bitset_remove_range (b, 8, 2);              /* 5..7 10..15 20..24 */
+    CHECK (gtk_bitset_get_size (b) == 14 && !gtk_bitset_contains (b, 9));
+    gtk_bitset_splice (b, 0, 5, 0);                 /* five removed in front: 0..2 5..10 15..19 */
+    CHECK (gtk_bitset_contains (b, 0) && gtk_bitset_contains (b, 19) && !gtk_bitset_contains (b, 3));
+    GtkBitsetIter it;
+    guint v, count = 0, sum = 0;
+    for (gboolean ok = gtk_bitset_iter_init_first (&it, b, &v); ok; ok = gtk_bitset_iter_next (&it, &v)) { count++; sum += v; }
+    CHECK (count == 14 && sum == (0+1+2) + (5+6+7+8+9+10) + (15+16+17+18+19));
+    gtk_bitset_unref (b);
+  }
+
+  /* ---- a list view over a thousand strings ---- */
+  {
+    GtkStringList *sl = gtk_string_list_new (NULL);
+    for (int i = 0; i < 1000; i++) {
+      char buf[32];
+      snprintf (buf, sizeof buf, "Item %d", i);
+      gtk_string_list_append (sl, buf);
+    }
+    GtkSingleSelection *sel = gtk_single_selection_new (G_LIST_MODEL (sl));
+    CHECK (gtk_single_selection_get_selected (sel) == 0);   /* autoselect */
+    GtkListItemFactory *f = gtk_signal_list_item_factory_new ();
+    g_signal_connect (f, "setup", G_CALLBACK (lv_setup), NULL);
+    g_signal_connect (f, "bind", G_CALLBACK (lv_bind), NULL);
+    g_signal_connect (f, "unbind", G_CALLBACK (lv_unbind), NULL);
+    g_signal_connect (f, "teardown", G_CALLBACK (lv_teardown), NULL);
+    GtkWidget *lv = gtk_list_view_new (GTK_SELECTION_MODEL (sel), f);
+    g_signal_connect (lv, "activate", G_CALLBACK (lv_activate), NULL);
+    CHECK (GTK_IS_LIST_VIEW (lv) && gtk_list_view_get_model (GTK_LIST_VIEW (lv)) == GTK_SELECTION_MODEL (sel));
+    GtkWidget *w = gtk_window_new ();
+    GtkWidget *sw = gtk_scrolled_window_new ();
+    gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (sw), lv);
+    gtk_window_set_child (GTK_WINDOW (w), sw);
+    gtk_window_set_default_size (GTK_WINDOW (w), 200, 300);
+    gtk_window_present (GTK_WINDOW (w));
+    for (int i = 0; i < 20; i++) g_main_context_iteration (NULL, FALSE);
+    /* only the rows in sight get widgets */
+    CHECK (n_setup > 0 && n_setup < 60);
+    CHECK (n_bind >= 5 && n_bind < 80);
+    /* selection goes through the model, and back */
+    gtk_selection_model_select_item (GTK_SELECTION_MODEL (sel), 3, TRUE);
+    CHECK (gtk_single_selection_get_selected (sel) == 3);
+    GtkStringObject *so = gtk_single_selection_get_selected_item (sel);
+    CHECK (strcmp (gtk_string_object_get_string (so), "Item 3") == 0);
+    /* scrolling far: rows are rebound, not made anew */
+    int setups = n_setup;
+    gtk_list_view_scroll_to (GTK_LIST_VIEW (lv), 900, GTK_LIST_SCROLL_SELECT | GTK_LIST_SCROLL_FOCUS, NULL);
+    for (int i = 0; i < 20; i++) g_main_context_iteration (NULL, FALSE);
+    CHECK (gtk_single_selection_get_selected (sel) == 900);
+    CHECK (n_setup <= setups + 2 && n_unbind > 0);
+    /* removing items: the selection follows */
+    gtk_string_list_splice (sl, 0, 100, NULL);
+    CHECK (gtk_single_selection_get_selected (sel) == 800);
+    CHECK (g_list_model_get_n_items (G_LIST_MODEL (sel)) == 900);
+    g_signal_emit_by_name (lv, "activate", 5);
+    CHECK (activated == 5);
+    /* a multi selection */
+    GtkMultiSelection *ms = gtk_multi_selection_new (g_object_ref (G_LIST_MODEL (sl)));
+    gtk_list_view_set_model (GTK_LIST_VIEW (lv), GTK_SELECTION_MODEL (ms));
+    gtk_selection_model_select_range (GTK_SELECTION_MODEL (ms), 2, 3, TRUE);
+    gtk_selection_model_select_item (GTK_SELECTION_MODEL (ms), 10, FALSE);
+    GtkBitset *bs = gtk_selection_model_get_selection (GTK_SELECTION_MODEL (ms));
+    CHECK (gtk_bitset_get_size (bs) == 4 && gtk_bitset_contains (bs, 4) && gtk_bitset_contains (bs, 10));
+    gtk_bitset_unref (bs);
+    g_object_unref (ms);
+    gtk_window_destroy (GTK_WINDOW (w));
+    for (int i = 0; i < 5; i++) g_main_context_iteration (NULL, FALSE);
+    CHECK (n_teardown == n_setup);   /* every item set up was torn down */
+    /* sl went to the selections (transfer full), as in GTK */
+  }
+
+  /* ---- a column view ---- */
+  {
+    const char *words[] = { "alpha", "beta", "gamma", "delta", "epsilon", NULL };
+    GtkStringList *sl = gtk_string_list_new (words);
+    GtkWidget *cv = gtk_column_view_new (GTK_SELECTION_MODEL (gtk_single_selection_new (G_LIST_MODEL (sl))));
+    GtkColumnViewColumn *c0 = gtk_column_view_column_new ("Word", cv_factory (0));
+    GtkColumnViewColumn *c1 = gtk_column_view_column_new ("Length", cv_factory (1));
+    gtk_column_view_column_set_expand (c0, TRUE);
+    gtk_column_view_append_column (GTK_COLUMN_VIEW (cv), c0);
+    gtk_column_view_append_column (GTK_COLUMN_VIEW (cv), c1);
+    CHECK (gtk_column_view_column_get_column_view (c1) == GTK_COLUMN_VIEW (cv));
+    GListModel *cols = gtk_column_view_get_columns (GTK_COLUMN_VIEW (cv));
+    CHECK (g_list_model_get_n_items (cols) == 2);
+    GtkWidget *w = gtk_window_new ();
+    gtk_window_set_child (GTK_WINDOW (w), cv);
+    gtk_window_set_default_size (GTK_WINDOW (w), 300, 200);
+    gtk_window_present (GTK_WINDOW (w));
+    for (int i = 0; i < 20; i++) g_main_context_iteration (NULL, FALSE);
+    /* a cell per row and column, each from its column's factory */
+    CHECK (cv_setups[0] >= 5 && cv_setups[0] == cv_setups[1]);
+    /* hiding a column drops its cells; the other column keeps its own */
+    gtk_column_view_column_set_visible (c1, FALSE);
+    for (int i = 0; i < 5; i++) g_main_context_iteration (NULL, FALSE);
+    CHECK (cv_teardowns[1] == cv_setups[1]);
+    int c0_setups = cv_setups[0];
+    gtk_column_view_column_set_visible (c1, TRUE);
+    for (int i = 0; i < 5; i++) g_main_context_iteration (NULL, FALSE);
+    CHECK (cv_setups[1] > cv_teardowns[1] && cv_setups[0] == c0_setups);   /* column 0 keeps its cells */
+    /* columns move */
+    g_object_ref (c1);
+    gtk_column_view_remove_column (GTK_COLUMN_VIEW (cv), c1);
+    CHECK (g_list_model_get_n_items (cols) == 1 && gtk_column_view_column_get_column_view (c1) == NULL);
+    gtk_column_view_insert_column (GTK_COLUMN_VIEW (cv), 0, c1);
+    GtkColumnViewColumn *first = g_list_model_get_item (cols, 0);
+    CHECK (first == c1);
+    g_object_unref (first);
+    g_object_unref (c1);
+    gtk_column_view_sort_by_column (GTK_COLUMN_VIEW (cv), c0, GTK_SORT_DESCENDING);
+    gtk_window_destroy (GTK_WINDOW (w));
+    for (int i = 0; i < 5; i++) g_main_context_iteration (NULL, FALSE);
+    CHECK (cv_setups[0] == cv_teardowns[0] && cv_setups[1] == cv_teardowns[1]);
+    g_object_unref (c0);
   }
 
   /* ---- drag and drop between two labels ---- */

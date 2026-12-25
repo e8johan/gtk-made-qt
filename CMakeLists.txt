@@ -33,6 +33,7 @@ set(GTKQT_SOURCES
     src/listbox.cpp
     src/clipboard4.cpp
     src/dnd4.cpp
+    src/listview4.cpp
     src/recent.cpp
     src/recentchooser.cpp
     src/textlayout.cpp

@@ -403,6 +403,9 @@ GListModel *gtk_drop_down_get_model (GtkDropDown *self);
 GtkStringList *gtk_string_list_new (const char * const *strings);
 void        gtk_string_list_append (GtkStringList *self, const char *string);
 void        gtk_string_list_remove (GtkStringList *self, guint position);
+void        gtk_string_list_splice (GtkStringList *self, guint position, guint n_removals, const char * const *additions);
+void        gtk_string_list_take (GtkStringList *self, char *string);
+guint       gtk_string_list_find (GtkStringList *self, const char *string);
 const char *gtk_string_list_get_string (GtkStringList *self, guint position);
 const char *gtk_string_object_get_string (GtkStringObject *self);
 
