@@ -332,7 +332,10 @@ static void call_render (GtkCellRenderer *c, cairo_t *cr, GtkWidget *w, const Gd
   GdkPixmap *pm = gdk_pixmap_new (nullptr, area->width, area->height, 24);
   cairo_t *pcr = gdk_cairo_create (pm);
   QWidget *qw = cell_qwidget (w);
-  QColor base = (qw ? qw->palette () : QApplication::palette ()).color ((flags & GTK_CELL_RENDERER_SELECTED) ? QPalette::Highlight : QPalette::Base);
+  /* the row's background: GTK 2 shows an unfocused view's selection in
+   * base[ACTIVE], Qt's Inactive highlight */
+  QPalette::ColorGroup grp = qw && !qw->hasFocus () && !qw->isAncestorOf (QApplication::focusWidget ()) ? QPalette::Inactive : QPalette::Active;
+  QColor base = (qw ? qw->palette () : QApplication::palette ()).color (grp, (flags & GTK_CELL_RENDERER_SELECTED) ? QPalette::Highlight : QPalette::Base);
   cairo_set_source_rgb (pcr, base.redF (), base.greenF (), base.blueF ());
   cairo_paint (pcr);
   cairo_destroy (pcr);
@@ -1541,6 +1544,18 @@ public:
 class GtkQtCellDelegate : public QStyledItemDelegate {
 public:
   using QStyledItemDelegate::QStyledItemDelegate;
+protected:
+  /* GTK 2 draws the selection of a view without keyboard focus in the
+   * ACTIVE colours (base[ACTIVE]: Qt's Inactive highlight) */
+  void initStyleOption (QStyleOptionViewItem *o, const QModelIndex &i) const override
+  {
+    QStyledItemDelegate::initStyleOption (o, i);
+    if (gtkqt_api <= 2 && o->widget && !o->widget->hasFocus ()) {
+      o->state &= ~QStyle::State_Active;
+      o->palette.setCurrentColorGroup (QPalette::Inactive);
+    }
+  }
+public:
   QWidget *createEditor (QWidget *parent, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
   {
     auto *a = dynamic_cast<const GtkQtItemModel *> (i.model ());
@@ -1780,6 +1795,11 @@ static void view_apply_columns (GtkWidget *w)
                                        ? QHeaderView::Interactive : QHeaderView::ResizeToContents);
   }
   h->setStretchLastSection (!any_expand);
+  /* the expander (and the indentation of child rows) goes in the column
+   * the program chose, else the first visible one, as in GTK */
+  int tree_pos = d->expander_column ? (int) d->columns.indexOf (d->expander_column) : -1;
+  if (tree_pos >= n || (tree_pos >= 0 && !d->columns[tree_pos]->visible)) tree_pos = -1;
+  tv->setTreePosition (tree_pos);
   bool clickable = d->headers_clickable;
   for (GtkTreeViewColumn *c : d->columns) clickable = clickable || c->clickable;
   h->setSectionsClickable (clickable);
@@ -3305,7 +3325,16 @@ void gtk_tree_view_set_column_drag_function (GtkTreeView *view, GtkTreeViewColum
   d->column_drop_destroy = destroy;
 }
 
-void gtk_tree_view_set_expander_column (GtkTreeView *view, GtkTreeViewColumn *column) { if (ViewData *d = vd (GTK_WIDGET (view))) d->expander_column = column; }
+void gtk_tree_view_set_expander_column (GtkTreeView *view, GtkTreeViewColumn *column)
+{
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (!d || d->expander_column == column) return;
+  d->expander_column = column;
+  if (auto *tv = gtkqt_q<QTreeView> (GTK_WIDGET (view))) {
+    int pos = column ? (int) d->columns.indexOf (column) : -1;
+    tv->setTreePosition (pos < tv->header ()->count () ? pos : -1);
+  }
+}
 GtkTreeViewColumn *gtk_tree_view_get_expander_column (GtkTreeView *view) { ViewData *d = vd (GTK_WIDGET (view)); return d ? d->expander_column : nullptr; }
 
 /* ---------- rows ---------- */

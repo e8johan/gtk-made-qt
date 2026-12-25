@@ -944,7 +944,18 @@ static void apply_style_color (GtkWidget *w, QPalette::ColorRole role, GtkStateT
   QPalette p = qw->palette ();
   QColor q = c ? QColor (c->red >> 8, c->green >> 8, c->blue >> 8) : QApplication::palette ().color (role);
   if (state == GTK_STATE_INSENSITIVE) p.setColor (QPalette::Disabled, role, q);
-  else if (state == GTK_STATE_SELECTED) p.setColor (role == QPalette::Base || role == QPalette::Window ? QPalette::Highlight : QPalette::HighlightedText, q);
+  else if (state == GTK_STATE_SELECTED) {
+    QPalette::ColorRole hr = role == QPalette::Base || role == QPalette::Window ? QPalette::Highlight : QPalette::HighlightedText;
+    p.setColor (QPalette::Active, hr, q);
+    p.setColor (QPalette::Disabled, hr, q);
+    /* the unfocused selection is base/text[ACTIVE] when the style gives one */
+    if (!qw->property (hr == QPalette::Highlight ? "_gtkqt_active_hl" : "_gtkqt_active_ht").toBool ()) p.setColor (QPalette::Inactive, hr, q);
+  } else if (state == GTK_STATE_ACTIVE && (role == QPalette::Base || role == QPalette::Text)) {
+    QPalette::ColorRole hr = role == QPalette::Base ? QPalette::Highlight : QPalette::HighlightedText;
+    const char *key = hr == QPalette::Highlight ? "_gtkqt_active_hl" : "_gtkqt_active_ht";
+    qw->setProperty (key, c != nullptr);
+    p.setColor (QPalette::Inactive, hr, c ? q : p.color (QPalette::Active, hr));
+  }
   else if (state == GTK_STATE_NORMAL) { p.setColor (QPalette::Active, role, q); p.setColor (QPalette::Inactive, role, q); }
   /* buttons and combo boxes draw with the Button roles */
   if ((role == QPalette::Window || role == QPalette::WindowText) &&
