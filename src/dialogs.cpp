@@ -671,11 +671,15 @@ static void file_dialog_connect (GtkWidget *w, QFileDialog *fd)
  * content type with inheritance (Qt's name filters only know globs) */
 static bool filter_matches (GtkFileFilter *f, const QFileInfo &fi)
 {
+  static QHash<QString, QRegularExpression> compiled;   /* programs give hundreds (GIMP) */
   for (guint i = 0; i < f->patterns->len; i++) {
-    QRegularExpression re (QRegularExpression::wildcardToRegularExpression (gtkqt_str ((const char *) f->patterns->pdata[i]),
-                                                                            QRegularExpression::UnanchoredWildcardConversion));
-    QRegularExpression anchored (QRegularExpression::anchoredPattern (re.pattern ()));
-    if (anchored.match (fi.fileName ()).hasMatch ()) return true;
+    QString pat = gtkqt_str ((const char *) f->patterns->pdata[i]);
+    auto it = compiled.find (pat);
+    if (it == compiled.end ()) {
+      QRegularExpression re (QRegularExpression::wildcardToRegularExpression (pat, QRegularExpression::UnanchoredWildcardConversion));
+      it = compiled.insert (pat, QRegularExpression (QRegularExpression::anchoredPattern (re.pattern ())));
+    }
+    if (it->match (fi.fileName ()).hasMatch ()) return true;
   }
   if (!f->mime_types->len) return false;
   static QMimeDatabase db;
@@ -693,6 +697,16 @@ public:
   QFileDialog *fd;
   explicit GtkQtFileFilterProxy (QFileDialog *d) : QSortFilterProxyModel (d), fd (d) {}
 protected:
+  /* folders first, as GTK lists them (and QFileSystemModel itself does) */
+  bool lessThan (const QModelIndex &l, const QModelIndex &r) const override
+  {
+    if (auto *fsm = qobject_cast<QFileSystemModel *> (sourceModel ())) {
+      bool ld = fsm->isDir (l), rd = fsm->isDir (r);
+      if (ld != rd) return sortOrder () == Qt::AscendingOrder ? ld : rd;
+      if (l.column () == 0) return QString::localeAwareCompare (fsm->fileName (l), fsm->fileName (r)) < 0;
+    }
+    return QSortFilterProxyModel::lessThan (l, r);
+  }
   bool filterAcceptsRow (int row, const QModelIndex &parent) const override
   {
     auto *fsm = qobject_cast<QFileSystemModel *> (sourceModel ());
@@ -701,6 +715,8 @@ protected:
     QFileInfo fi = fsm->fileInfo (idx);
     if (fi.isDir ()) return true;
     auto *owner = (GObject *) fd->property ("_gtkqt_filter_owner").value<void *> ();
+    /* a filter the program set without listing it */
+    if (auto *only = owner ? (GtkFileFilter *) g_object_get_data (owner, "gtkqt-filter-unlisted") : nullptr) return filter_matches (only, fi);
     auto *a = owner ? (GPtrArray *) g_object_get_data (owner, "gtkqt-filters") : nullptr;
     if (!a || !a->len) return true;
     QString cur = fd->selectedNameFilter ();
@@ -1014,7 +1030,27 @@ void gtk_file_chooser_set_current_name (GtkFileChooser *c, const gchar *name) { 
 gboolean gtk_file_chooser_set_filename (GtkFileChooser *c, const char *filename)
 {
   if (is_file_button (c)) button_set_path (GTK_WIDGET (c), filename, false);
-  if (QFileDialog *fd = chooser (c)) fd->selectFile (gtkqt_str (filename));
+  if (QFileDialog *fd = chooser (c)) {
+    QString path = gtkqt_str (filename);
+    fd->selectFile (path);
+    /* the folder's list loads later: select the file (and so show its
+     * preview, as GTK does) once it is there */
+    if (auto *fsm = fd->findChild<QFileSystemModel *> (); fsm && !QFileInfo (path).isDir () && !path.isEmpty ()) {
+      auto *once = new QMetaObject::Connection;
+      GtkWidget *cw = GTK_WIDGET (c);
+      *once = QObject::connect (fsm, &QFileSystemModel::directoryLoaded, fd, [fd, cw, path, once] (const QString &dir) {
+        if (QFileInfo (path).absolutePath () != QFileInfo (dir).absoluteFilePath ()) return;
+        QObject::disconnect (*once);
+        delete once;
+        if (fd->selectedFiles ().value (0) != path) return;
+        fd->selectFile (path);
+        /* Qt selects without making it current: tell the program */
+        g_object_set_data_full (G_OBJECT (cw), "gtkqt-preview", g_strdup (path.toUtf8 ().constData ()), g_free);
+        g_signal_emit_by_name (cw, "selection-changed");
+        g_signal_emit_by_name (cw, "update-preview");
+      });
+    }
+  }
   return TRUE;
 }
 gboolean gtk_file_chooser_set_current_folder (GtkFileChooser *c, const gchar *filename)
@@ -1172,9 +1208,17 @@ static GPtrArray *chooser_filters (GtkFileChooser *c)
   return a;
 }
 
+/* GTK shows the file type choice only when the program lists filters */
+static void file_type_row (QFileDialog *fd, bool shown)
+{
+  for (const char *n : { "fileTypeCombo", "fileTypeLabel" })
+    if (auto *w = fd->findChild<QWidget *> (QLatin1String (n))) w->setVisible (shown);
+}
+
 void gtk_file_chooser_add_filter (GtkFileChooser *c, GtkFileFilter *filter)
 {
   QFileDialog *fd = chooser (c);
+  if (fd) file_type_row (fd, true);
   g_ptr_array_add (chooser_filters (c), g_object_ref_sink (filter));
   if (fd) file_dialog_use_filters (fd, G_OBJECT (c));
   if (fd) fd->setNameFilters (fd->nameFilters ().filter (QRegularExpression (".")) << filter_string (filter));
@@ -1188,11 +1232,23 @@ void gtk_file_chooser_add_filter (GtkFileChooser *c, GtkFileFilter *filter)
 
 void gtk_file_chooser_set_filter (GtkFileChooser *c, GtkFileFilter *filter)
 {
-  if (QFileDialog *fd = chooser (c)) fd->selectNameFilter (filter_string (filter));
+  QFileDialog *fd = chooser (c);
+  GPtrArray *a = chooser_filters (c);
+  bool listed = filter && a && g_ptr_array_find (a, filter, nullptr);
+  /* GTK takes a filter that is not in the list too (GIMP's file dialogs
+   * set one for the chosen file type): the list shows what it matches */
+  if (!listed && filter) g_object_set_data_full (G_OBJECT (c), "gtkqt-filter-unlisted", g_object_ref_sink (filter), g_object_unref);
+  else g_object_set_data (G_OBJECT (c), "gtkqt-filter-unlisted", nullptr);
+  if (!fd) return;
+  if (listed) fd->selectNameFilter (filter_string (filter));
+  file_dialog_use_filters (fd, G_OBJECT (c));
+  if (!a || !a->len) file_type_row (fd, false);
+  if (auto *proxy = dynamic_cast<GtkQtFileFilterProxy *> (fd->proxyModel ())) proxy->invalidate ();
 }
 
 GtkFileFilter *gtk_file_chooser_get_filter (GtkFileChooser *c)
 {
+  if (auto *f = (GtkFileFilter *) g_object_get_data (G_OBJECT (c), "gtkqt-filter-unlisted")) return f;
   QFileDialog *fd = chooser (c);
   GPtrArray *a = chooser_filters (c);
   if (!fd || !a->len) return nullptr;

@@ -1638,7 +1638,9 @@ bool set_style_value (QByteArray val, GValue *v, bool rc)
   }
   if (t == GDK_TYPE_RGBA || t == gdk_color_get_type ()) {
     GdkRGBA c;
-    CssData *d = static_cast<CssData *> (g_object_get_data (G_OBJECT (global_providers ().isEmpty () ? nullptr : global_providers ().last ().provider), "gtkqt-css"));
+    /* named colours of the last CSS provider; none with only a gtkrc */
+    CssData *d = global_providers ().isEmpty () ? nullptr
+                 : static_cast<CssData *> (g_object_get_data (G_OBJECT (global_providers ().last ().provider), "gtkqt-css"));
     if (!parse_color (val, &c, d ? &d->colors : nullptr)) return false;
     if (t == GDK_TYPE_RGBA) g_value_set_boxed (v, &c);
     else {
