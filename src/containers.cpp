@@ -125,6 +125,7 @@ static void gtk_window_finalize (GObject *o)
 
 static void gtk_window_init (GtkWindow *win)
 {
+  gtk_widget_set_has_window (GTK_WIDGET (win), TRUE);
   GTK_WIDGET (win)->priv->visible = false;
   GTK_WIDGET (win)->flags |= GTK_TOPLEVEL;
   g_object_ref_sink (win);
@@ -972,7 +973,7 @@ G_DEFINE_TYPE (GtkHBox, gtk_hbox, GTK_TYPE_BOX)
 G_DEFINE_TYPE (GtkVBox, gtk_vbox, GTK_TYPE_BOX)
 G_DEFINE_TYPE (GtkButtonBox, gtk_button_box, GTK_TYPE_BOX)
 
-static void gtk_box_init (GtkBox *) {}
+static void gtk_box_init (GtkBox *b) { gtk_widget_set_has_window (GTK_WIDGET (b), FALSE); }
 static void gtk_box_class_init (GtkBoxClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), box_create);
@@ -1267,7 +1268,7 @@ static void grid_add (GtkContainer *c, GtkWidget *child)
 
 G_DEFINE_TYPE (GtkGrid, gtk_grid, GTK_TYPE_CONTAINER)
 G_DEFINE_TYPE (GtkTable, gtk_table, GTK_TYPE_CONTAINER)
-static void gtk_grid_init (GtkGrid *) {}
+static void gtk_grid_init (GtkGrid *g) { gtk_widget_set_has_window (GTK_WIDGET (g), FALSE); }
 static void gtk_grid_class_init (GtkGridClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), grid_create);
@@ -1284,7 +1285,7 @@ static void gtk_grid_class_init (GtkGridClass *klass)
   gtkqt_prop (klass, g_param_spec_enum ("orientation", nullptr, nullptr, gtk_orientation_get_type (), GTK_ORIENTATION_HORIZONTAL, RW),
               [] (GObject *, const GValue *) {}, nullptr);
 }
-static void gtk_table_init (GtkTable *) {}
+static void gtk_table_init (GtkTable *t) { gtk_widget_set_has_window (GTK_WIDGET (t), FALSE); }
 static void gtk_table_class_init (GtkTableClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), grid_create);
@@ -1474,7 +1475,7 @@ static void fixed_place (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkFixed, gtk_fixed, GTK_TYPE_CONTAINER)
-static void gtk_fixed_init (GtkFixed *) {}
+static void gtk_fixed_init (GtkFixed *f) { gtk_widget_set_has_window (GTK_WIDGET (f), FALSE); }
 static void gtk_fixed_class_init (GtkFixedClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), fixed_create);
@@ -1588,7 +1589,7 @@ static void frame_unplace (GtkContainer *c, GtkWidget *child)
   if (unplace) unplace (c, child);
 }
 
-static void gtk_frame_init (GtkFrame *) {}
+static void gtk_frame_init (GtkFrame *f) { gtk_widget_set_has_window (GTK_WIDGET (f), FALSE); }
 static void gtk_frame_class_init (GtkFrameClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), frame_create);
@@ -1625,7 +1626,7 @@ static void alignment_place (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkAlignment, gtk_alignment, GTK_TYPE_BIN)
-static void gtk_alignment_init (GtkAlignment *) {}
+static void gtk_alignment_init (GtkAlignment *a) { gtk_widget_set_has_window (GTK_WIDGET (a), FALSE); }
 static void gtk_alignment_class_init (GtkAlignmentClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), alignment_create);
@@ -1633,7 +1634,7 @@ static void gtk_alignment_class_init (GtkAlignmentClass *klass)
 }
 
 G_DEFINE_TYPE (GtkEventBox, gtk_event_box, GTK_TYPE_BIN)
-static void gtk_event_box_init (GtkEventBox *) {}
+static void gtk_event_box_init (GtkEventBox *b) { gtk_widget_set_has_window (GTK_WIDGET (b), TRUE); }
 static void gtk_event_box_class_init (GtkEventBoxClass *klass)
 {
   gtkqt_prop (klass, g_param_spec_boolean ("visible-window", nullptr, nullptr, TRUE, RW),
@@ -1645,7 +1646,7 @@ static void gtk_event_box_class_init (GtkEventBoxClass *klass)
 }
 
 G_DEFINE_TYPE (GtkViewport, gtk_viewport, GTK_TYPE_BIN)
-static void gtk_viewport_init (GtkViewport *) {}
+static void gtk_viewport_init (GtkViewport *v) { gtk_widget_set_has_window (GTK_WIDGET (v), TRUE); }
 static void gtk_viewport_class_init (GtkViewportClass *) {}
 
 extern "C" {
@@ -1875,7 +1876,7 @@ static void gtk_hpaned_init (GtkHPaned *) {}
 static void gtk_hpaned_class_init (GtkHPanedClass *) {}
 static void gtk_vpaned_init (GtkVPaned *) {}
 static void gtk_vpaned_class_init (GtkVPanedClass *) {}
-static void gtk_paned_init (GtkPaned *) {}
+static void gtk_paned_init (GtkPaned *p) { gtk_widget_set_has_window (GTK_WIDGET (p), FALSE); }
 static void gtk_paned_class_init (GtkPanedClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), paned_create);
@@ -2361,7 +2362,7 @@ static void notebook_add (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE (GtkNotebook, gtk_notebook, GTK_TYPE_CONTAINER)
-static void gtk_notebook_init (GtkNotebook *n) { n->tab_pos = GTK_POS_TOP; n->show_tabs = 1; n->show_border = 1; }
+static void gtk_notebook_init (GtkNotebook *n) { gtk_widget_set_has_window (GTK_WIDGET (n), FALSE); n->tab_pos = GTK_POS_TOP; n->show_tabs = 1; n->show_border = 1; }
 /* GTK 2: tab-border sets both; stored +1 so 0 differs from unset */
 static void notebook_tab_border (GObject *o, const char *which, guint v)
 {
@@ -3106,7 +3107,7 @@ static gboolean scrolled_scroll_child (GtkScrolledWindow *sw, GtkScrollType scro
 }
 
 G_DEFINE_TYPE (GtkScrolledWindow, gtk_scrolled_window, GTK_TYPE_BIN)
-static void gtk_scrolled_window_init (GtkScrolledWindow *) {}
+static void gtk_scrolled_window_init (GtkScrolledWindow *s) { gtk_widget_set_has_window (GTK_WIDGET (s), FALSE); }
 static void gtk_scrolled_window_class_init (GtkScrolledWindowClass *klass)
 {
   klass->scrollbar_spacing = -1;
@@ -3274,7 +3275,7 @@ static QObject *expander_create (GtkWidget *w)
 }
 
 G_DEFINE_TYPE (GtkExpander, gtk_expander, GTK_TYPE_BIN)
-static void gtk_expander_init (GtkExpander *) {}
+static void gtk_expander_init (GtkExpander *e) { gtk_widget_set_has_window (GTK_WIDGET (e), FALSE); }
 /* the label widget is a child too, as in GTK (show_all reaches it) */
 static void expander_forall (GtkContainer *c, gboolean include_internals, GtkCallback cb, gpointer data)
 {
@@ -3561,7 +3562,7 @@ static QObject *separator_create (GtkWidget *)
 }
 
 G_DEFINE_TYPE (GtkSeparator, gtk_separator, GTK_TYPE_WIDGET)
-static void gtk_separator_init (GtkSeparator *) {}
+static void gtk_separator_init (GtkSeparator *s) { gtk_widget_set_has_window (GTK_WIDGET (s), FALSE); }
 static void gtk_separator_class_init (GtkSeparatorClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), separator_create);

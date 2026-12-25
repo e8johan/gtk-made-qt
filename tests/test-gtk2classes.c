@@ -238,6 +238,24 @@ int main (int argc, char **argv)
   CHECK (late != NULL);
   if (late) g_object_unref (late);
 
+  /* which widgets have a window of their own, as in GTK */
+  {
+    GtkWidget *nw[] = { gtk_hbox_new (FALSE, 0), gtk_frame_new (NULL), gtk_alignment_new (0, 0, 1, 1), gtk_button_new (),
+                        gtk_label_new (""), gtk_scrolled_window_new (NULL, NULL), gtk_notebook_new () };
+    for (guint k = 0; k < G_N_ELEMENTS (nw); k++) {
+      CHECK (!gtk_widget_get_has_window (nw[k]));
+      g_object_ref_sink (nw[k]);
+      gtk_widget_destroy (nw[k]);
+      g_object_unref (nw[k]);
+    }
+    GtkWidget *vp = gtk_viewport_new (NULL, NULL);
+    CHECK (gtk_widget_get_has_window (vp));
+    g_object_ref_sink (vp);
+    gtk_widget_destroy (vp);
+    g_object_unref (vp);
+    CHECK (gtk_widget_get_has_window (win));
+  }
+
   /* an event box with an invisible window has none for drawing */
   GtkWidget *evb = gtk_event_box_new ();
   CHECK (gtk_widget_get_has_window (evb));

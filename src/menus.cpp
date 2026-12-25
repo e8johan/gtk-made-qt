@@ -1056,7 +1056,7 @@ static void menu_item_unplace (GtkContainer *, GtkWidget *) {}
 static void menu_item_dispose (GObject *o);
 
 G_DEFINE_TYPE_WITH_CODE (GtkMenuItem, gtk_menu_item, GTK_TYPE_ITEM, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
-static void gtk_menu_item_init (GtkMenuItem *) {}
+static void gtk_menu_item_init (GtkMenuItem *m) { gtk_widget_set_has_window (GTK_WIDGET (m), FALSE); }
 static void gtk_menu_item_class_init (GtkMenuItemClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = menu_item_dispose;
@@ -1596,7 +1596,7 @@ static QObject *popover_menu_create (GtkWidget *) { return new QMenu; }
 
 G_DEFINE_TYPE (GtkPopover, gtk_popover, GTK_TYPE_BIN)
 G_DEFINE_TYPE (GtkPopoverMenu, gtk_popover_menu, GTK_TYPE_POPOVER)
-static void gtk_popover_init (GtkPopover *p) { GTK_WIDGET (p)->priv->visible = false; }
+static void gtk_popover_init (GtkPopover *p) { GTK_WIDGET (p)->priv->visible = false; gtk_widget_set_has_window (GTK_WIDGET (p), TRUE); }
 static void gtk_popover_class_init (GtkPopoverClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), popover_create);
@@ -1887,7 +1887,7 @@ G_DEFINE_TYPE (GtkToggleToolButton, gtk_toggle_tool_button, GTK_TYPE_TOOL_BUTTON
 G_DEFINE_TYPE (GtkSeparatorToolItem, gtk_separator_tool_item, GTK_TYPE_TOOL_ITEM)
 G_DEFINE_TYPE (GtkRadioToolButton, gtk_radio_tool_button, GTK_TYPE_TOGGLE_TOOL_BUTTON)
 
-static void gtk_toolbar_init (GtkToolbar *) {}
+static void gtk_toolbar_init (GtkToolbar *t) { gtk_widget_set_has_window (GTK_WIDGET (t), FALSE); }
 static void gtk_toolbar_class_init (GtkToolbarClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), toolbar_create);
@@ -1900,7 +1900,7 @@ static void gtk_toolbar_class_init (GtkToolbarClass *klass)
               [] (GObject *o, const GValue *v) { gtk_toolbar_set_icon_size (GTK_TOOLBAR (o), (GtkIconSize) g_value_get_enum (v)); },
               [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_toolbar_get_icon_size (GTK_TOOLBAR (o))); });
 }
-static void gtk_tool_item_init (GtkToolItem *) {}
+static void gtk_tool_item_init (GtkToolItem *t) { gtk_widget_set_has_window (GTK_WIDGET (t), FALSE); }
 static void gtk_tool_item_class_init (GtkToolItemClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), tool_item_create);

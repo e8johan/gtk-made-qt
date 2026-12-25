@@ -209,7 +209,7 @@ static void label_refresh (GtkWidget *w)
 }
 
 G_DEFINE_TYPE (GtkLabel, gtk_label, GTK_TYPE_WIDGET)
-static void gtk_label_init (GtkLabel *) {}
+static void gtk_label_init (GtkLabel *l) { gtk_widget_set_has_window (GTK_WIDGET (l), FALSE); }
 static void gtk_label_class_init (GtkLabelClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), label_create);
@@ -768,7 +768,7 @@ static void button_place (GtkContainer *c, GtkWidget *child)
 }
 
 G_DEFINE_TYPE_WITH_CODE (GtkButton, gtk_button, GTK_TYPE_BIN, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
-static void gtk_button_init (GtkButton *) {}
+static void gtk_button_init (GtkButton *b) { gtk_widget_set_has_window (GTK_WIDGET (b), FALSE); }
 static void gtk_button_class_init (GtkButtonClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), button_create);
@@ -2447,6 +2447,7 @@ static void combo_dispose (GObject *o)
  * (subclasses repack it in their init); an entry replaces it */
 static void gtk_combo_box_init (GtkComboBox *combo)
 {
+  gtk_widget_set_has_window (GTK_WIDGET (combo), FALSE);
   if (gtkqt_api <= 2) gtkqt_combo_make_cell_view (GTK_WIDGET (combo));
 }
 static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
@@ -2926,7 +2927,7 @@ static QObject *image_create (GtkWidget *)
 }
 
 G_DEFINE_TYPE (GtkImage, gtk_image, GTK_TYPE_WIDGET)
-static void gtk_image_init (GtkImage *) {}
+static void gtk_image_init (GtkImage *i) { gtk_widget_set_has_window (GTK_WIDGET (i), FALSE); }
 static void gtk_image_class_init (GtkImageClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), image_create);
@@ -3286,7 +3287,7 @@ protected:
 static QObject *spinner_create (GtkWidget *) { return new GtkQtSpinner; }
 
 G_DEFINE_TYPE (GtkSpinner, gtk_spinner, GTK_TYPE_WIDGET)
-static void gtk_spinner_init (GtkSpinner *) {}
+static void gtk_spinner_init (GtkSpinner *s) { gtk_widget_set_has_window (GTK_WIDGET (s), FALSE); }
 static void gtk_spinner_class_init (GtkSpinnerClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), spinner_create);
@@ -3341,7 +3342,7 @@ protected:
 static QObject *arrow_create (GtkWidget *) { return new GtkQtArrow; }
 
 G_DEFINE_TYPE (GtkArrow, gtk_arrow, GTK_TYPE_WIDGET)
-static void gtk_arrow_init (GtkArrow *a) { a->arrow_type = GTK_ARROW_RIGHT; a->shadow_type = GTK_SHADOW_OUT; }
+static void gtk_arrow_init (GtkArrow *a) { gtk_widget_set_has_window (GTK_WIDGET (a), FALSE); a->arrow_type = GTK_ARROW_RIGHT; a->shadow_type = GTK_SHADOW_OUT; }
 static void gtk_arrow_class_init (GtkArrowClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), arrow_create);

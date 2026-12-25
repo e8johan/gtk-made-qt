@@ -1095,7 +1095,7 @@ static QObject *list_item_create (GtkWidget *)
 
 /* GtkItem: menu items and list items; select/deselect/toggle signals */
 G_DEFINE_TYPE (GtkItem, gtk_item, GTK_TYPE_BIN)
-static void gtk_item_init (GtkItem *) {}
+static void gtk_item_init (GtkItem *i) { gtk_widget_set_has_window (GTK_WIDGET (i), TRUE); }
 static void gtk_item_class_init (GtkItemClass *klass)
 {
   GType t = G_TYPE_FROM_CLASS (klass);

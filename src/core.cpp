@@ -1359,11 +1359,23 @@ static void set_margin_all (GtkWidget *w, gint m)
 /* the expose_event GTK 2 widgets chain up to (GtkContainer's in GTK 2,
  * which exposes the children: Qt paints those itself) */
 static gboolean widget_real_expose (GtkWidget *, GdkEventExpose *) { return FALSE; }
+/* the size_request GTK 2 subclasses chain up to (GimpSpinScale adds its
+ * label to the spin button's): the Qt widget's size; a widget the program
+ * draws asks for nothing of its own */
+static void widget_real_size_request (GtkWidget *w, GtkRequisition *r)
+{
+  QWidget *qw = gtkqt_qw (w);
+  if (!qw || qw->property ("_gtkqt_draws").toBool ()) { r->width = r->height = 0; return; }
+  QSize sz = qw->sizeHint ().expandedTo (qw->minimumSizeHint ());
+  r->width = qMax (0, sz.width ());
+  r->height = qMax (0, sz.height ());
+}
 
 static void gtk_widget_class_init (GtkWidgetClass *klass)
 {
   GObjectClass *oc = G_OBJECT_CLASS (klass);
   klass->expose_event = widget_real_expose;
+  klass->size_request = widget_real_size_request;
   oc->constructed = gtk_widget_constructed;
   oc->dispose = gtk_widget_dispose;
   oc->finalize = gtk_widget_finalize;
@@ -3267,7 +3279,8 @@ static void bin_add (GtkContainer *container, GtkWidget *child)
   GTK_CONTAINER_CLASS (gtk_bin_parent_class)->add (container, child);
 }
 
-static void gtk_bin_init (GtkBin *) {}
+/* GTK: a bin has no window; GtkWindow, GtkEventBox, GtkViewport ... make theirs */
+static void gtk_bin_init (GtkBin *b) { gtk_widget_set_has_window (GTK_WIDGET (b), FALSE); }
 static void gtk_bin_class_init (GtkBinClass *klass) { GTK_CONTAINER_CLASS (klass)->add = bin_add; }
 
 extern "C" {
