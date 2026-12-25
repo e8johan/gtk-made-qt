@@ -339,6 +339,39 @@ static void on_group_connect (GtkActionGroup *g, GtkAction *a, GtkWidget *w) { (
 static void on_pre (GtkActionGroup *g, GtkAction *a) { (void) g; (void) a; pre++; }
 static void on_post (GtkActionGroup *g, GtkAction *a) { (void) g; (void) a; post++; }
 
+/* ---------- a menu item's image that is not a GtkImage ----------
+ * GIMP 2.10 sets colour areas and previews as images; they draw only when
+ * mapped and drawable, which they are while the menu shows them */
+static int image_drawn;
+static gboolean image_expose (GtkWidget *w, GdkEventExpose *e, gpointer d)
+{
+  (void) e; (void) d;
+  if (gtk_widget_is_drawable (w) && gtk_widget_get_mapped (w)) image_drawn++;
+  return TRUE;
+}
+static int test_menu_images (void)
+{
+  GtkWidget *menu = gtk_menu_new ();
+  GtkWidget *item = gtk_image_menu_item_new_with_label ("Fill with FG Color");
+  GtkWidget *area = gtk_drawing_area_new ();
+  gtk_widget_set_size_request (area, 16, 16);
+  g_signal_connect (area, "expose-event", G_CALLBACK (image_expose), NULL);
+  gtk_image_menu_item_set_image (GTK_IMAGE_MENU_ITEM (item), area);
+  gtk_widget_show (area);
+  CHECK (gtk_image_menu_item_get_image (GTK_IMAGE_MENU_ITEM (item)) == area);
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), item);
+  gtk_widget_show (item);
+  image_drawn = 0;
+  gtk_menu_popup (GTK_MENU (menu), NULL, NULL, NULL, NULL, 0, 0);
+  for (int i = 0; i < 20; i++) g_main_context_iteration (NULL, FALSE);
+  CHECK (image_drawn > 0);
+  gtk_menu_popdown (GTK_MENU (menu));
+  /* outside that picture it is not on screen */
+  CHECK (!gtk_widget_get_mapped (area));
+  gtk_widget_destroy (menu);
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
@@ -354,6 +387,7 @@ int main (int argc, char **argv)
   if (test_subclasses (group)) return 1;
   group_connects = 0;
   if (test_manager (window, group)) return 1;
+  if (test_menu_images ()) return 1;
   printf ("ok\n");
   return 0;
 }

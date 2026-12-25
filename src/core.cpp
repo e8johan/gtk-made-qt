@@ -2363,8 +2363,17 @@ gboolean gtk_widget_is_visible (GtkWidget *widget)
 }
 
 /* mapped and visible: drawing on it shows */
+/* a widget drawn into a picture (a menu item's icon) is on screen for
+ * the time it draws, as it would be in GTK */
+extern "C++" GtkWidget *gtkqt_picture_widget = nullptr;
+static bool in_picture (GtkWidget *w)
+{
+  return gtkqt_picture_widget && (w == gtkqt_picture_widget || gtk_widget_is_ancestor (w, gtkqt_picture_widget));
+}
+
 gboolean gtk_widget_is_drawable (GtkWidget *widget)
 {
+  if (in_picture (widget)) return TRUE;
   QWidget *qw = gtkqt_qw (widget);
   return qw && qw->isVisible () && !qw->visibleRegion ().isEmpty ();
 }
@@ -2373,6 +2382,7 @@ void gtk_widget_set_no_show_all (GtkWidget *widget, gboolean no_show_all) { widg
 
 gboolean gtk_widget_get_mapped (GtkWidget *widget)
 {
+  if (in_picture (widget)) return TRUE;
   QWidget *qw = gtkqt_qw (widget);
   return qw && qw->isVisible ();
 }

@@ -545,3 +545,15 @@ either copy.
   paned is hidden, it must wait for the paned's real size: dividing a size
   hint and letting Qt scale the shares moved GIMP's dock split. It is
   applied at the first show or resize.
+
+## A menu item's picture is drawn while it is "on screen"
+
+GTK 2 programs put any widget into a GtkImageMenuItem (GIMP 2.10's colour
+areas and pattern previews). We draw that widget into the QAction's icon,
+but the widget is never a visible Qt widget, and GIMP's expose handlers
+return early unless `gtk_widget_is_drawable`. While the picture is taken
+(`gtkqt_picture_widget`), the widget and its children count as mapped and
+drawable, as they would be inside a shown GTK menu. The pictures are taken
+again each time the menu opens. Shortcut text in GTK menus is written by
+`gtk_accelerator_get_label` (GtkQtMenu::initStyleOption), since Qt's own
+spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
