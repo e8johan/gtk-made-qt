@@ -521,3 +521,17 @@ GIMP 2.10 also defines GTK 3 functions (gtk_box_new ...) in its own
 libraries for GTK 2: the shared library is linked -Bsymbolic-functions so
 our internal calls stay ours, and the program's calls may resolve to
 either copy.
+
+## Spare room is taken only by what GTK says expands
+
+- A Qt layout's stretch (`addStretch`) is an *expanding* spacer, so a box
+  whose spare room sat in one told its Qt parent it wanted to grow. In a
+  toolbar every plain GtkToolItem holding a box then shared the spare room,
+  and Audacious's repeat/shuffle/volume buttons landed in the middle. The
+  filler is now a non-expanding spacer with stretch, and a tool item's
+  policy is `Maximum` unless `gtk_tool_item_set_expand` is TRUE.
+- A dialog button with `GTK_RESPONSE_HELP` is a *secondary* child of the
+  action area: it sits apart at the start (Transmission's and GIMP's Help).
+- Rows of built-in renderers, which Qt draws, are still at least the text
+  plus the renderers' `ypad` (2) high, as in GTK; Qt's own row was 4 px
+  shorter (Audacious's playlist).

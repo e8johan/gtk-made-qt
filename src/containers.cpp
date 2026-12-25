@@ -851,6 +851,15 @@ static bool child_wants_space (GtkWidget *child, Qt::Orientation o)
   return false;
 }
 
+/* the room a box leaves over: taken by its stretch, but not "expanding",
+ * so the box does not ask its Qt parent (a toolbar) for more room than its
+ * children want, as a GTK box does not */
+static void box_filler (QBoxLayout *l)
+{
+  l->addItem (new QSpacerItem (0, 0, QSizePolicy::Preferred, QSizePolicy::Preferred));
+  l->setStretch (l->count () - 1, 1);
+}
+
 static void box_rebuild (GtkWidget *box)
 {
   QBoxLayout *l = box_layout (box);
@@ -874,7 +883,7 @@ static void box_rebuild (GtkWidget *box)
     int widest = 0;
     for (GtkWidget *c : all)
       if (QWidget *cw = gtkqt_qw (c)) if (!cw->isHidden ()) widest = qMax (widest, d->orientation == Qt::Horizontal ? cw->sizeHint ().width () : cw->sizeHint ().height ());
-    auto stretch = [&] { l->addStretch (1); };
+    auto stretch = [&] { box_filler (l); };
     int style = d->button_box_style;
     /* secondary children (a dialog's Help) sit together at the other end */
     QList<GtkWidget *> sec;
@@ -936,7 +945,7 @@ static void box_rebuild (GtkWidget *box)
     for (GtkWidget *c : end) add (c);
     return;
   }
-  if (!any_expand) l->addStretch (1);
+  if (!any_expand) box_filler (l);
   for (GtkWidget *c : end) add (c);
   if (d->button_box_style == GTK_BUTTONBOX_END && !any_expand) {
     /* move the stretch to the front */
