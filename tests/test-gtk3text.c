@@ -89,6 +89,60 @@ int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
 
+  /* ---------- offsets count characters, as GTK's: a character outside the
+     Basic Multilingual Plane is one (Qt's strings count it twice) ---------- */
+  {
+#define E "\xF0\x9F\x98\x80"   /* U+1F600 */
+    GtkTextBuffer *b = gtk_text_buffer_new (NULL);
+    gtk_text_buffer_set_text (b, "a" E "b c\n" E E "x", -1);
+    GtkTextIter it, it2;
+    CHECK (gtk_text_buffer_get_char_count (b) == 9);
+    gtk_text_buffer_get_iter_at_offset (b, &it, 1);
+    CHECK (gtk_text_iter_get_char (&it) == 0x1F600);
+    gtk_text_iter_forward_char (&it);
+    CHECK (gtk_text_iter_get_offset (&it) == 2 && gtk_text_iter_get_char (&it) == 'b');
+    CHECK (gtk_text_iter_get_line_index (&it) == 5);
+    gtk_text_buffer_get_iter_at_line_offset (b, &it, 1, 2);
+    CHECK (gtk_text_iter_get_char (&it) == 'x' && gtk_text_iter_get_line_offset (&it) == 2 && gtk_text_iter_get_offset (&it) == 8);
+    CHECK (gtk_text_iter_get_chars_in_line (&it) == 3);
+    gtk_text_iter_backward_chars (&it, 2);
+    CHECK (gtk_text_iter_get_offset (&it) == 6 && gtk_text_iter_get_char (&it) == 0x1F600);
+    gtk_text_buffer_get_iter_at_line (b, &it2, 0);
+    gtk_text_iter_set_line_offset (&it2, 4);
+    CHECK (gtk_text_iter_get_char (&it2) == 'c');
+    gtk_text_buffer_get_iter_at_offset (b, &it, 3);
+    gtk_text_iter_forward_word_end (&it);
+    CHECK (gtk_text_iter_get_offset (&it) == 5);
+    int n = 0;
+    gtk_text_buffer_get_start_iter (b, &it);
+    while (!gtk_text_iter_is_end (&it)) { n++; gtk_text_iter_forward_char (&it); }
+    CHECK (n == 9);
+    gtk_text_buffer_get_iter_at_offset (b, &it, 1);
+    gtk_text_buffer_get_iter_at_offset (b, &it2, 2);
+    gtk_text_buffer_delete (b, &it, &it2);
+    CHECK (gtk_text_buffer_get_char_count (b) == 8);
+    g_object_unref (b);
+
+    GtkWidget *e = gtk_entry_new ();
+    g_object_ref_sink (e);
+    gtk_entry_set_text (GTK_ENTRY (e), E "ab");
+    gtk_editable_set_position (GTK_EDITABLE (e), 1);
+    CHECK (gtk_editable_get_position (GTK_EDITABLE (e)) == 1);
+    int pos = 3;
+    gtk_editable_insert_text (GTK_EDITABLE (e), E, -1, &pos);
+    CHECK (pos == 4 && strcmp (gtk_entry_get_text (GTK_ENTRY (e)), E "ab" E) == 0);
+    char *c = gtk_editable_get_chars (GTK_EDITABLE (e), 1, 3);
+    CHECK (strcmp (c, "ab") == 0);
+    g_free (c);
+    gtk_editable_delete_text (GTK_EDITABLE (e), 0, 1);
+    CHECK (strcmp (gtk_entry_get_text (GTK_ENTRY (e)), "ab" E) == 0 && gtk_entry_get_text_length (GTK_ENTRY (e)) == 3);
+    gtk_editable_select_region (GTK_EDITABLE (e), 2, 3);
+    int s0, s1;
+    CHECK (gtk_editable_get_selection_bounds (GTK_EDITABLE (e), &s0, &s1) && s0 == 2 && s1 == 3);
+    g_object_unref (e);
+#undef E
+  }
+
   /* ---------- templates ---------- */
   TestTpl *tpl = g_object_new (test_tpl_get_type (), NULL);
   CHECK (GTK_IS_LABEL (tpl->label));

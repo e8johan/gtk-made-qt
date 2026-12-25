@@ -238,6 +238,24 @@ void gtkqt_controller_set_current_button (GtkEventController *c, guint button);
 class QMimeData;
 QMimeData *gtkqt_provider_mime_new (GdkContentProvider *provider);
 GdkContentFormats *gtkqt_mime_formats (const QMimeData *mime);
+/* GTK counts characters, QString UTF-16 units: a character outside the
+ * Basic Multilingual Plane is one of GTK's but two of Qt's */
+inline int gtkqt_qs_u2c (const QString &s, int u)
+{
+  u = qBound (0, u, (int) s.size ());
+  int c = 0;
+  for (int i = 0; i < u; i++, c++)
+    if (s[i].isHighSurrogate () && i + 1 < s.size () && s[i + 1].isLowSurrogate () && i + 1 < u) i++;
+  return c;
+}
+inline int gtkqt_qs_c2u (const QString &s, int c)
+{
+  int i = 0;
+  for (; i < s.size () && c > 0; i++, c--)
+    if (s[i].isHighSurrogate () && i + 1 < s.size () && s[i + 1].isLowSurrogate ()) i++;
+  return i;
+}
+inline int gtkqt_qs_chars (const QString &s) { return gtkqt_qs_u2c (s, s.size ()); }
 void     gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *event, bool *consumed);
 
 /* ---------- actions (GAction lookup from a widget, "app."/"win."/custom prefixes) ---------- */

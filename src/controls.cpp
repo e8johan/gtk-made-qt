@@ -1599,10 +1599,12 @@ public:
   GtkWidget *gw;
   explicit GtkQtLineEdit (GtkWidget *w) : gw (w) {}
   bool alive () const { return gw && gw->priv && !gw->priv->destroyed; }
+  /* UTF-16 positions in; GTK's API takes characters */
   void delete_range (int start, int end)
   {
     if (start == end) return;
-    gtk_editable_delete_text (GTK_EDITABLE (gw), qMin (start, end), qMax (start, end));
+    QString t = text ();
+    gtk_editable_delete_text (GTK_EDITABLE (gw), gtkqt_qs_u2c (t, qMin (start, end)), gtkqt_qs_u2c (t, qMax (start, end)));
   }
   void replace_selection (const QString &text)
   {
@@ -1611,9 +1613,9 @@ public:
     if (hasSelectedText ()) delete_range (selectionStart (), selectionStart () + selectedText ().size ());
     if (alive () && !text.isEmpty ()) {
       QByteArray u = text.toUtf8 ();
-      gint pos = cursorPosition ();
+      gint pos = gtkqt_qs_u2c (this->text (), cursorPosition ());
       gtk_editable_insert_text (GTK_EDITABLE (gw), u.constData (), u.size (), &pos);
-      if (alive ()) setCursorPosition (pos);
+      if (alive ()) setCursorPosition (gtkqt_qs_c2u (this->text (), pos));
     }
     g_object_unref (gw);
   }
@@ -1672,7 +1674,9 @@ protected:
         other = cursorPosition ();
         setCursorPosition (saved);
       } else {
-        other = fwd ? qMin (pos + 1, (int) t.size ()) : qMax (pos - 1, 0);
+        /* a character: both halves of a surrogate pair */
+        int c = gtkqt_qs_u2c (t, pos);
+        other = gtkqt_qs_c2u (t, fwd ? c + 1 : qMax (c - 1, 0));
       }
       delete_range (pos, other);
       return;
@@ -1771,15 +1775,17 @@ static void entry_real_insert_text (GtkEditable *editable, const gchar *new_text
   QLineEdit *l = editable_line (editable);
   if (!l) return;
   QString ins = len < 0 ? gtkqt_str (new_text) : QString::fromUtf8 (new_text, len);
-  int pos = position ? *position : l->cursorPosition ();
-  if (pos < 0) pos = l->text ().size ();
-  pos = qBound (0, pos, (int) l->text ().size ());
   QString t = l->text ();
+  /* the position is GTK's, in characters */
+  int cpos = position ? *position : gtkqt_qs_u2c (t, l->cursorPosition ());
+  int nchars = gtkqt_qs_chars (t);
+  if (cpos < 0 || cpos > nchars) cpos = nchars;
+  int pos = gtkqt_qs_c2u (t, cpos);
   if (l->maxLength () > 0 && t.size () + ins.size () > l->maxLength ()) ins.truncate (qMax (0, l->maxLength () - (int) t.size ()));
   t.insert (pos, ins);
   l->setText (t);
   l->setCursorPosition (pos + ins.size ());
-  if (position) *position = pos + ins.size ();
+  if (position) *position = cpos + gtkqt_qs_chars (ins);
 }
 
 static void entry_real_delete_text (GtkEditable *editable, gint start_pos, gint end_pos)
@@ -1787,11 +1793,14 @@ static void entry_real_delete_text (GtkEditable *editable, gint start_pos, gint 
   QLineEdit *l = editable_line (editable);
   if (!l) return;
   QString t = l->text ();
-  if (end_pos < 0 || end_pos > t.size ()) end_pos = t.size ();
+  int n = gtkqt_qs_chars (t);
+  if (end_pos < 0 || end_pos > n) end_pos = n;
+  if (start_pos < 0) start_pos = 0;
   if (start_pos >= end_pos) return;
-  t.remove (start_pos, end_pos - start_pos);
+  int us = gtkqt_qs_c2u (t, start_pos), ue = gtkqt_qs_c2u (t, end_pos);
+  t.remove (us, ue - us);
   l->setText (t);
-  l->setCursorPosition (start_pos);
+  l->setCursorPosition (us);
 }
 
 /* GtkEntry's keyboard action signals (key bindings and key themes emit them) */
@@ -1992,7 +2001,7 @@ const gchar *gtk_entry_get_text (GtkEntry *entry) { return gtk_editable_get_text
 guint16 gtk_entry_get_text_length (GtkEntry *entry)
 {
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
-  return l ? l->text ().size () : 0;
+  return l ? gtkqt_qs_chars (l->text ()) : 0;
 }
 
 void gtk_entry_append_text (GtkEntry *entry, const gchar *text)
@@ -2266,8 +2275,11 @@ gchar *gtk_editable_get_chars (GtkEditable *editable, gint start_pos, gint end_p
 {
   QLineEdit *l = editable_line (editable);
   QString t = l ? l->text () : QString ();
-  if (end_pos < 0 || end_pos > t.size ()) end_pos = t.size ();
-  return g_strdup (t.mid (start_pos, end_pos - start_pos).toUtf8 ().constData ());
+  int n = gtkqt_qs_chars (t);
+  if (end_pos < 0 || end_pos > n) end_pos = n;
+  start_pos = qBound (0, start_pos, end_pos);
+  int us = gtkqt_qs_c2u (t, start_pos), ue = gtkqt_qs_c2u (t, end_pos);
+  return g_strdup (t.mid (us, ue - us).toUtf8 ().constData ());
 }
 
 void gtk_editable_insert_text (GtkEditable *editable, const gchar *new_text, gint len, gint *position)
@@ -2289,7 +2301,7 @@ void gtk_editable_delete_text (GtkEditable *editable, gint start_pos, gint end_p
 {
   QLineEdit *l = editable_line (editable);
   if (!l) return;
-  int n = l->text ().size ();
+  int n = gtkqt_qs_chars (l->text ());
   if (end_pos < 0 || end_pos > n) end_pos = n;
   if (start_pos < 0) start_pos = 0;
   if (start_pos >= end_pos) return;
@@ -2300,8 +2312,12 @@ void gtk_editable_delete_text (GtkEditable *editable, gint start_pos, gint end_p
 void gtk_editable_select_region (GtkEditable *editable, gint start_pos, gint end_pos)
 {
   if (QLineEdit *l = editable_line (editable)) {
-    if (end_pos < 0) end_pos = l->text ().size ();
-    l->setSelection (start_pos, end_pos - start_pos);
+    QString t = l->text ();
+    int n = gtkqt_qs_chars (t);
+    if (end_pos < 0 || end_pos > n) end_pos = n;
+    if (start_pos < 0 || start_pos > n) start_pos = n;
+    int us = gtkqt_qs_c2u (t, start_pos), ue = gtkqt_qs_c2u (t, end_pos);
+    l->setSelection (us, ue - us);
   }
 }
 
@@ -2309,21 +2325,31 @@ gboolean gtk_editable_get_selection_bounds (GtkEditable *editable, gint *start_p
 {
   QLineEdit *l = editable_line (editable);
   if (!l || !l->hasSelectedText ()) {
-    if (start_pos) *start_pos = l ? l->cursorPosition () : 0;
-    if (end_pos) *end_pos = l ? l->cursorPosition () : 0;
+    int c = l ? gtkqt_qs_u2c (l->text (), l->cursorPosition ()) : 0;
+    if (start_pos) *start_pos = c;
+    if (end_pos) *end_pos = c;
     return FALSE;
   }
-  if (start_pos) *start_pos = l->selectionStart ();
-  if (end_pos) *end_pos = l->selectionEnd ();
+  /* GTK's are in characters */
+  QString t = l->text ();
+  if (start_pos) *start_pos = gtkqt_qs_u2c (t, l->selectionStart ());
+  if (end_pos) *end_pos = gtkqt_qs_u2c (t, l->selectionEnd ());
   return TRUE;
 }
 
 void gtk_editable_set_position (GtkEditable *editable, gint position)
 {
-  if (QLineEdit *l = editable_line (editable)) l->setCursorPosition (position < 0 ? l->text ().size () : position);
+  if (QLineEdit *l = editable_line (editable)) {
+    QString t = l->text ();
+    l->setCursorPosition (position < 0 ? t.size () : gtkqt_qs_c2u (t, position));
+  }
 }
 
-gint gtk_editable_get_position (GtkEditable *editable) { QLineEdit *l = editable_line (editable); return l ? l->cursorPosition () : 0; }
+gint gtk_editable_get_position (GtkEditable *editable)
+{
+  QLineEdit *l = editable_line (editable);
+  return l ? gtkqt_qs_u2c (l->text (), l->cursorPosition ()) : 0;
+}
 void gtk_editable_set_editable (GtkEditable *editable, gboolean is_editable)
 {
   if (GTK_IS_ENTRY (editable)) editable->editable = is_editable;
