@@ -1081,7 +1081,9 @@ static void style_color (GtkWidget *w, int kind, GtkStateType state, const GdkCo
   apply_style_color (w, roles[kind], state, c);
   /* only a widget with its own window paints a background in GTK: a
    * label's bg[NORMAL] would cover its event box's colour */
-  if (QWidget *qw = gtkqt_qw (w); qw && kind == 1 && state == GTK_STATE_NORMAL && (gtk_widget_get_has_window (w) || gtk_widget_is_toplevel (w))) {
+  /* entries and spin buttons show base, which Qt's style paints */
+  if (QWidget *qw = gtkqt_qw (w); qw && kind == 1 && state == GTK_STATE_NORMAL && (gtk_widget_get_has_window (w) || gtk_widget_is_toplevel (w)) &&
+      !qobject_cast<QAbstractSpinBox *> (qw) && !qobject_cast<QLineEdit *> (qw)) {
     if (c) qw->setAutoFillBackground (true);
   }
   if (in_state) state_colours (w, cur);
