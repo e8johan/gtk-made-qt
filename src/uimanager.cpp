@@ -32,7 +32,27 @@ static void accel_finalize (GObject *o)
   delete accel ((GtkAccelGroup *) o);
   G_OBJECT_CLASS (gtk_accel_group_parent_class)->finalize (o);
 }
-static void gtk_accel_group_class_init (GtkAccelGroupClass *klass) { G_OBJECT_CLASS (klass)->finalize = accel_finalize; }
+static void gtk_accel_group_class_init (GtkAccelGroupClass *klass)
+{
+  G_OBJECT_CLASS (klass)->finalize = accel_finalize;
+  GType t = G_TYPE_FROM_CLASS (klass);
+  /* (key, mods, closure), detailed by the accelerator's name: an
+   * accelerator added, removed or given a new key */
+  g_signal_new ("accel-changed", t, (GSignalFlags) (G_SIGNAL_RUN_FIRST | G_SIGNAL_DETAILED), 0, nullptr, nullptr, nullptr,
+                G_TYPE_NONE, 3, G_TYPE_UINT, GDK_TYPE_MODIFIER_TYPE, G_TYPE_CLOSURE);
+  g_signal_new ("accel-activate", t, (GSignalFlags) (G_SIGNAL_RUN_LAST | G_SIGNAL_DETAILED), 0, g_signal_accumulator_true_handled,
+                nullptr, nullptr, G_TYPE_BOOLEAN, 3, G_TYPE_OBJECT, G_TYPE_UINT, GDK_TYPE_MODIFIER_TYPE);
+}
+
+/* "accel-changed::<accelerator name>" */
+void gtkqt_accel_group_changed (GtkAccelGroup *group, guint key, GdkModifierType mods, GClosure *closure)
+{
+  if (!group) return;
+  gchar *name = gtk_accelerator_name (key, mods);
+  static guint sig = g_signal_lookup ("accel-changed", GTK_TYPE_ACCEL_GROUP);
+  g_signal_emit (group, sig, g_quark_from_string (name), key, mods, closure);
+  g_free (name);
+}
 
 void gtkqt_accel_group_attach (GtkAccelGroup *group, QWidget *window)
 {

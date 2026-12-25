@@ -27,6 +27,9 @@ typedef GtkWidget GtkNative;
 #define gtk_init_check(argc, argv) gtkqt_init_check ((argc), (argv), GTKQT_API_VERSION)
 #endif
 #define gtk_application_new(id, flags) gtkqt_application_new ((id), (flags), GTKQT_API_VERSION)
+#if GTKQT_API_VERSION <= 3
+#define gtk_get_option_group(open_default_display) gtkqt_get_option_group ((open_default_display), GTKQT_API_VERSION)
+#endif
 
 /* ---- GTK 3: gestures are made for a widget ---- */
 #if GTKQT_API_VERSION == 3

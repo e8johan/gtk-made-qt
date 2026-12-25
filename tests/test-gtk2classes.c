@@ -193,6 +193,28 @@ int main (int argc, char **argv)
   gtk_container_add (GTK_CONTAINER (box), cv);
   g_object_unref (store);
 
+  /* GTK 2: a combo box's face is a cell view, its bin child, with the
+   * combo's cells; the program may give it others */
+  GtkListStore *cstore = gtk_list_store_new (1, G_TYPE_STRING);
+  gtk_list_store_insert_with_values (cstore, &it, -1, 0, "first", -1);
+  GtkWidget *combo = gtk_combo_box_new_with_model (GTK_TREE_MODEL (cstore));
+  g_object_unref (cstore);
+  GtkCellRenderer *ct = gtk_cell_renderer_text_new ();
+  gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (combo), ct, TRUE);
+  gtk_cell_layout_set_attributes (GTK_CELL_LAYOUT (combo), ct, "text", 0, NULL);
+  GtkWidget *face = gtk_bin_get_child (GTK_BIN (combo));
+  CHECK (GTK_IS_CELL_VIEW (face));
+  GList *fcells = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (face));
+  CHECK (g_list_length (fcells) == 1 && fcells->data == ct);
+  g_list_free (fcells);
+  gtk_cell_layout_clear (GTK_CELL_LAYOUT (face));
+  gtk_cell_layout_pack_start (GTK_CELL_LAYOUT (face), gtk_cell_renderer_pixbuf_new (), FALSE);
+  fcells = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (combo));
+  CHECK (g_list_length (fcells) == 1 && fcells->data == ct);   /* the popup's cells stay */
+  g_list_free (fcells);
+  gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 0);
+  gtk_container_add (GTK_CONTAINER (box), combo);
+
   /* icon sources make up an icon set */
   GdkPixbuf *pb = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 16, 16);
   gdk_pixbuf_fill (pb, 0xff0000ff);

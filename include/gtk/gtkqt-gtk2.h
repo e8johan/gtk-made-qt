@@ -189,6 +189,7 @@ gchar      **gtk_rc_get_default_files (void);
 gboolean     gtk_rc_reparse_all (void);
 void         gtk_rc_reset_styles (GtkSettings *settings);
 GOptionGroup *gtk_get_option_group (gboolean open_default_display);
+GOptionGroup *gtkqt_get_option_group (gboolean open_default_display, int api_version);
 
 /* ---------- stock items, icon factories, icon theme ---------- */
 typedef struct {

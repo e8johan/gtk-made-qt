@@ -2584,6 +2584,68 @@ bool gtkqt_combo_ellipsizes (GtkWidget *combo)
   return false;
 }
 
+/* draws prepared cells into r (laid out as GtkCellAreaBox does) */
+static void paint_cells (QList<Cell> *cells, GtkWidget *w, QPainter *p, const QRect &r, bool enabled, qreal dpr)
+{
+  if (r.isEmpty ()) return;
+  QVector<QRect> areas = GtkQtCellDelegate::layout_cells (cells, w, QRect (0, 0, r.width (), r.height ()));
+  guint flags = enabled ? 0 : GTK_CELL_RENDERER_INSENSITIVE;
+  QImage img (QSize (qCeil (r.width () * dpr), qCeil (r.height () * dpr)), QImage::Format_ARGB32_Premultiplied);
+  img.setDevicePixelRatio (dpr);
+  img.fill (Qt::transparent);
+  cairo_surface_t *surf = cairo_image_surface_create_for_data (img.bits (), CAIRO_FORMAT_ARGB32, img.width (), img.height (),
+                                                               img.bytesPerLine ());
+  cairo_surface_set_device_scale (surf, dpr, dpr);
+  cairo_t *cr = cairo_create (surf);
+  for (int k = 0; k < cells->size (); k++) {
+    GtkCellRenderer *c = (*cells)[k].renderer;
+    if (!c->visible || areas[k].isEmpty ()) continue;
+    GdkRectangle area = { areas[k].x (), areas[k].y (), areas[k].width (), areas[k].height () };
+    cairo_save (cr);
+    cairo_rectangle (cr, area.x, area.y, area.width, area.height);
+    cairo_clip (cr);
+    gtk_cell_renderer_render (c, cr, w, &area, &area, (GtkCellRendererState) flags);
+    cairo_restore (cr);
+  }
+  cairo_destroy (cr);
+  cairo_surface_flush (surf);
+  cairo_surface_destroy (surf);
+  p->drawImage (r.topLeft (), img);
+}
+
+static void cells_prepare_row (QList<Cell> &cells, GObject *layout, GtkTreeModel *model, GtkTreeIter *it);
+
+/* GTK 2: a combo box's face is a GtkCellView, its bin child; cells packed
+ * into the combo go into it too, and programs may pack it alone (GIMP 2.10
+ * shows other cells on the face than in the popup) */
+static GtkWidget *combo_cell_view (GtkCellLayout *l)
+{
+  return GTK_IS_COMBO_BOX (l) ? (GtkWidget *) g_object_get_data (G_OBJECT (l), "gtkqt-cell-view-child") : nullptr;
+}
+
+void gtkqt_combo_make_cell_view (GtkWidget *combo)
+{
+  if (g_object_get_data (G_OBJECT (combo), "gtkqt-cell-view-child")) return;
+  GtkWidget *cv = gtk_cell_view_new ();
+  g_object_ref_sink (cv);
+  cv->parent = combo;
+  cv->priv->visible = true;
+  cv->flags |= GTK_VISIBLE;
+  GTK_BIN (combo)->child = cv;
+  g_object_set_data_full (G_OBJECT (combo), "gtkqt-cell-view-child", cv, [] (gpointer p) {
+    auto *v = (GtkWidget *) p;
+    v->parent = nullptr;
+    g_object_run_dispose (G_OBJECT (v));
+    g_object_unref (v);
+  });
+}
+
+void gtkqt_combo_drop_cell_view (GtkWidget *combo)
+{
+  if (GTK_IS_BIN (combo) && GTK_BIN (combo)->child == combo_cell_view (GTK_CELL_LAYOUT (combo))) GTK_BIN (combo)->child = nullptr;
+  g_object_set_data (G_OBJECT (combo), "gtkqt-cell-view-child", nullptr);
+}
+
 /* a combo box with cells packed at the end (GIMP's "Mode ... Normal":
  * a label at the start, the value right-aligned at the end) draws its
  * current row with the cells laid out as GtkCellAreaBox does; false when
@@ -2591,6 +2653,17 @@ bool gtkqt_combo_ellipsizes (GtkWidget *combo)
 bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled)
 {
   if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
+  if (GtkWidget *cv = combo_cell_view (GTK_CELL_LAYOUT (combo))) {
+    /* GTK 2: the face shows the cell view's cells for the active row */
+    QList<Cell> *cells = layout_cells (GTK_CELL_LAYOUT (cv));
+    GtkTreeModel *model = gtk_combo_box_get_model (GTK_COMBO_BOX (combo));
+    GtkTreeIter it;
+    if (cells->isEmpty () || !model || !gtk_combo_box_get_active_iter (GTK_COMBO_BOX (combo), &it)) return !cells->isEmpty () && model;
+    cells_prepare_row (*cells, G_OBJECT (combo), model, &it);
+    auto *qc = gtkqt_q<QComboBox> (combo);
+    paint_cells (cells, combo, p, r, enabled, qc ? qc->devicePixelRatioF () : 1.0);
+    return true;
+  }
   bool any_end = false;
   for (const Cell &c : *layout_cells (GTK_CELL_LAYOUT (combo))) any_end |= c.end;
   if (!any_end) return false;
@@ -2643,6 +2716,7 @@ extern "C" {
 static void cell_layout_pack (GtkCellLayout *l, GtkCellRenderer *cell, gboolean expand, bool end)
 {
   cells_pack (*layout_cells (l), cell, expand, end);
+  if (GtkWidget *cv = combo_cell_view (l)) cell_layout_pack (GTK_CELL_LAYOUT (cv), cell, expand, end);
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
   else if (GTK_IS_ICON_VIEW (l)) icon_cells_changed (GTK_ICON_VIEW (l));
   else if (GTK_IS_CELL_VIEW (l)) cell_view_changed (GTK_WIDGET (l));
@@ -2654,6 +2728,7 @@ void gtk_cell_layout_pack_end (GtkCellLayout *l, GtkCellRenderer *cell, gboolean
 void gtk_cell_layout_add_attribute (GtkCellLayout *l, GtkCellRenderer *cell, const gchar *attribute, gint column)
 {
   for (Cell &c : *layout_cells (l)) if (c.renderer == cell) c.attrs << qMakePair (QByteArray (attribute), column);
+  if (GtkWidget *cv = combo_cell_view (l)) gtk_cell_layout_add_attribute (GTK_CELL_LAYOUT (cv), cell, attribute, column);
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
 }
 
@@ -2665,16 +2740,30 @@ void gtk_cell_layout_set_attributes (GtkCellLayout *l, GtkCellRenderer *cell, ..
   va_start (ap, cell);
   cells_add_attributes (*cells, cell, ap);
   va_end (ap);
+  if (GtkWidget *cv = combo_cell_view (l)) {
+    /* the same attributes on the face's cell */
+    QList<Cell> *vc = layout_cells (GTK_CELL_LAYOUT (cv));
+    for (const Cell &c : *cells)
+      if (c.renderer == cell)
+        for (Cell &d : *vc) if (d.renderer == cell) d.attrs = c.attrs;
+    cell_view_changed (cv);
+  }
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
   else if (GTK_IS_ICON_VIEW (l)) icon_cells_changed (GTK_ICON_VIEW (l));
   else if (GTK_IS_CELL_VIEW (l)) cell_view_changed (GTK_WIDGET (l));
 }
 
-void gtk_cell_layout_clear (GtkCellLayout *l) { cells_clear (*layout_cells (l)); }
+void gtk_cell_layout_clear (GtkCellLayout *l)
+{
+  cells_clear (*layout_cells (l));
+  if (GtkWidget *cv = combo_cell_view (l)) gtk_cell_layout_clear (GTK_CELL_LAYOUT (cv));
+  if (GTK_IS_CELL_VIEW (l)) cell_view_changed (GTK_WIDGET (l));
+}
 
 void gtk_cell_layout_clear_attributes (GtkCellLayout *l, GtkCellRenderer *cell)
 {
   for (Cell &c : *layout_cells (l)) if (c.renderer == cell) c.attrs.clear ();
+  if (GtkWidget *cv = combo_cell_view (l)) gtk_cell_layout_clear_attributes (GTK_CELL_LAYOUT (cv), cell);
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
   else if (GTK_IS_TREE_VIEW_COLUMN (l)) column_changed ((GtkTreeViewColumn *) l);
 }
@@ -2697,6 +2786,8 @@ void gtk_cell_layout_set_cell_data_func (GtkCellLayout *l, GtkCellRenderer *cell
       c.func_data = data;
       c.func_destroy = destroy;
     }
+  /* the face uses the same function; the combo keeps the data */
+  if (GtkWidget *cv = combo_cell_view (l)) gtk_cell_layout_set_cell_data_func (GTK_CELL_LAYOUT (cv), cell, func, data, nullptr);
   if (GTK_IS_COMBO_BOX (l)) combo_refresh (GTK_COMBO_BOX (l));
   else if (GTK_IS_TREE_VIEW_COLUMN (l)) column_changed ((GtkTreeViewColumn *) l);
 }
@@ -4328,6 +4419,13 @@ static void cells_prepare_row (QList<Cell> &cells, GObject *layout, GtkTreeModel
 static bool cell_view_prepare (GtkWidget *w)
 {
   CellViewData *d = cvd (w);
+  if (!d->model && w->parent && GTK_IS_COMBO_BOX (w->parent)) {
+    GtkTreeModel *model = gtk_combo_box_get_model (GTK_COMBO_BOX (w->parent));
+    GtkTreeIter it;
+    if (!model || !gtk_combo_box_get_active_iter (GTK_COMBO_BOX (w->parent), &it)) return false;
+    cells_prepare_row (*layout_cells (GTK_CELL_LAYOUT (w)), G_OBJECT (w->parent), model, &it);
+    return true;
+  }
   if (!d->model) return true;
   GtkTreePath *path = d->row ? gtk_tree_row_reference_get_path (d->row) : nullptr;
   if (!path) return false;
@@ -4395,6 +4493,9 @@ public:
 static void cell_view_changed (GtkWidget *w)
 {
   if (auto *q = gtkqt_qw (w)) { q->updateGeometry (); q->update (); }
+  /* a combo box's face */
+  if (w->parent && GTK_IS_COMBO_BOX (w->parent))
+    if (auto *q = gtkqt_qw (w->parent)) { q->updateGeometry (); q->update (); }
 }
 
 static QObject *cell_view_create (GtkWidget *w) { return new GtkQtCellView (w); }

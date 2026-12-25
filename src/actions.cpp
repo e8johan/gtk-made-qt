@@ -2026,7 +2026,7 @@ void gtk_ui_manager_add_ui (GtkUIManager *m, guint merge_id, const gchar *path, 
 {
   g_return_if_fail (GTK_IS_UI_MANAGER (m) && path);
   UINode *parent = ui_find (m, path);
-  if (!parent) { g_warning ("gtk_ui_manager_add_ui: no node at '%s'", path); return; }
+  if (!parent) return;   /* GTK 2.24 too: a missing path adds nothing, quietly */
   NodeType t = N_UNDECIDED;
   bool menu_parent = is_menu_container (parent->type), tool_parent = is_tool_container (parent->type);
   switch (type) {

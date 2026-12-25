@@ -1811,7 +1811,10 @@ void GtkQtTextBorder::paintEvent (QPaintEvent *e)
       ev.expose.window = gdkwin;
       ev.expose.area = { e->rect ().x (), e->rect ().y (), e->rect ().width (), e->rect ().height () };
       ev.expose.count = 0;
+      GdkRegion *region = gtkqt_region_new (e->region ());
+      ev.expose.region = region;
       gtkqt_emit_event (w, &ev, "expose-event");
+      gdk_region_destroy (region);
       /* GTK 3: "draw" once per window, in the widget's coordinates */
       if (!w->priv->destroyed) {
         cairo_t *cr = cairo_create (s);

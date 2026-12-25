@@ -2060,8 +2060,22 @@ public:
     bool horiz = shape () == RoundedNorth || shape () == RoundedSouth || shape () == TriangularNorth || shape () == TriangularSouth;
     if (!horiz || !nb || !nb->priv || nb->priv->destroyed) return nullptr;
     const GtkQtCssBox &box = box_cache.get (nb, { "header", "tabs", "tab" });
-    return box.set ? &box : nullptr;
+    if (box.set) return &box;
+    /* GTK 2's tab-hborder / tab-vborder: the space around the label,
+     * inside the tab's frame (the style's thickness) */
+    if (!g_object_get_data (G_OBJECT (nb), "gtkqt-tab-borders")) return nullptr;
+    int hb = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (nb), "gtkqt-tab-hborder")) - 1;
+    int vb = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (nb), "gtkqt-tab-vborder")) - 1;
+    int xt = nb->style ? nb->style->xthickness : 2, yt = nb->style ? nb->style->ythickness : 2;
+    gtk2_box = GtkQtCssBox ();
+    gtk2_box.padding[0] = gtk2_box.padding[2] = vb;
+    gtk2_box.padding[1] = gtk2_box.padding[3] = hb;
+    gtk2_box.border[0] = gtk2_box.border[2] = yt;
+    gtk2_box.border[1] = gtk2_box.border[3] = xt;
+    gtk2_box.set = true;
+    return &gtk2_box;
   }
+  mutable GtkQtCssBox gtk2_box;
   mutable GtkQtCssBoxCache box_cache;
   QSize css_tab_size (int index) const
   {
@@ -2345,9 +2359,41 @@ static void notebook_add (GtkContainer *c, GtkWidget *child)
 
 G_DEFINE_TYPE (GtkNotebook, gtk_notebook, GTK_TYPE_CONTAINER)
 static void gtk_notebook_init (GtkNotebook *n) { n->tab_pos = GTK_POS_TOP; n->show_tabs = 1; n->show_border = 1; }
+/* GTK 2: tab-border sets both; stored +1 so 0 differs from unset */
+static void notebook_tab_border (GObject *o, const char *which, guint v)
+{
+  if (!g_object_get_data (o, "gtkqt-tab-borders")) {
+    g_object_set_data (o, "gtkqt-tab-hborder", GINT_TO_POINTER (3));
+    g_object_set_data (o, "gtkqt-tab-vborder", GINT_TO_POINTER (3));
+    g_object_set_data (o, "gtkqt-tab-borders", GINT_TO_POINTER (1));
+  }
+  g_object_set_data (o, which, GINT_TO_POINTER (v + 1));
+  if (auto *tw = gtkqt_q<QTabWidget> (GTK_WIDGET (o))) {
+    QTabBar *bar = tw->tabBar ();
+    for (int i = 0; i < bar->count (); i++) bar->setTabText (i, bar->tabText (i));   /* Qt measures the tabs again */
+    bar->updateGeometry ();
+  }
+}
+static guint notebook_get_tab_border (GObject *o, const char *which)
+{
+  gint v = GPOINTER_TO_INT (g_object_get_data (o, which));
+  return v ? v - 1 : 2;
+}
+
 static void gtk_notebook_class_init (GtkNotebookClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), notebook_create);
+  gtkqt_prop (klass, g_param_spec_uint ("tab-border", nullptr, nullptr, 0, G_MAXUINT, 2, G_PARAM_WRITABLE),
+              [] (GObject *o, const GValue *v) {
+                notebook_tab_border (o, "gtkqt-tab-hborder", g_value_get_uint (v));
+                notebook_tab_border (o, "gtkqt-tab-vborder", g_value_get_uint (v));
+              }, nullptr);
+  gtkqt_prop (klass, g_param_spec_uint ("tab-hborder", nullptr, nullptr, 0, G_MAXUINT, 2, RW),
+              [] (GObject *o, const GValue *v) { notebook_tab_border (o, "gtkqt-tab-hborder", g_value_get_uint (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, notebook_get_tab_border (o, "gtkqt-tab-hborder")); });
+  gtkqt_prop (klass, g_param_spec_uint ("tab-vborder", nullptr, nullptr, 0, G_MAXUINT, 2, RW),
+              [] (GObject *o, const GValue *v) { notebook_tab_border (o, "gtkqt-tab-vborder", g_value_get_uint (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_uint (v, notebook_get_tab_border (o, "gtkqt-tab-vborder")); });
   gtkqt_set_place (GTK_CONTAINER_CLASS (klass), notebook_place, notebook_unplace);
   GTK_CONTAINER_CLASS (klass)->add = notebook_add;
   GTK_WIDGET_CLASS (klass)->drag_motion = notebook_drag_motion;

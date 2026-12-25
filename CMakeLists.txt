@@ -135,6 +135,13 @@ if(GTKQT_BUILD_SHARED)
     target_link_libraries(gtk-made-qt-shared PUBLIC PkgConfig::GLIB PkgConfig::CAIRO Qt::Widgets Qt::PrintSupport ${GTKQT_UCONTEXT_LIB})
     set_target_properties(gtk-made-qt-shared PROPERTIES OUTPUT_NAME gtk-made-qt VERSION ${PROJECT_VERSION} SOVERSION 0
         LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/lib)
+    # Our calls to our own functions stay ours. A program may define a GTK 3
+    # function the GTK generation it was written for lacks (GIMP 2.10's
+    # gtk_button_box_new on gtk_hbutton_box_new); through the PLT our
+    # gtk_hbutton_box_new would call that one, which calls back: a loop.
+    if(NOT APPLE)
+        target_link_options(gtk-made-qt-shared PRIVATE "LINKER:-Bsymbolic-functions")
+    endif()
 endif()
 
 # Xlib for GTK programs that call it next to GDK (src/x11/xlib.c): a small

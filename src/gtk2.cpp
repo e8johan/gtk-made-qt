@@ -1533,10 +1533,25 @@ void gtk_settings_set_long_property (GtkSettings *s, const gchar *name, glong v,
   if (g_object_class_find_property (G_OBJECT_GET_CLASS (s), name)) g_object_set (s, name, (gint) v, nullptr);
 }
 
-GOptionGroup *gtk_get_option_group (gboolean)
+/* GTK's options: after the command line is parsed, GTK is initialised
+ * (when the program asked for the display), for the program's GTK
+ * generation; widgets made before that already follow it */
+GOptionGroup *gtkqt_get_option_group (gboolean open_default_display, int api_version)
 {
-  return g_option_group_new ("gtk", "GTK+ Options", "Show GTK+ Options", nullptr, nullptr);
+  if (api_version >= 1 && api_version <= 4) gtkqt_api = api_version;
+  GOptionGroup *g = g_option_group_new ("gtk", "GTK+ Options", "Show GTK+ Options",
+                                        GINT_TO_POINTER ((api_version & 0xff) | (open_default_display ? 0x100 : 0)), nullptr);
+  g_option_group_set_parse_hooks (g, nullptr, [] (GOptionContext *, GOptionGroup *, gpointer data, GError **error) -> gboolean {
+    int v = GPOINTER_TO_INT (data);
+    if (!(v & 0x100)) return TRUE;
+    if (gtkqt_init_check (nullptr, nullptr, v & 0xff)) return TRUE;
+    g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_FAILED, "Cannot open display");
+    return FALSE;
+  });
+  return g;
 }
+
+GOptionGroup *gtk_get_option_group (gboolean open_default_display) { return gtkqt_get_option_group (open_default_display, 0); }
 
 /* ======================================================================
  * Stock items, icon factories, icon theme, window icons
@@ -2239,18 +2254,27 @@ void gtk_accel_group_connect (GtkAccelGroup *group, guint key, GdkModifierType m
   QObject::connect (act, &QObject::destroyed, [closure] { g_closure_unref (closure); });
   g_object_weak_ref (G_OBJECT (group), [] (gpointer a, GObject *) { delete static_cast<QAction *> (a); }, act);
   gtkqt_accel_group_add_action (group, act);
+  gtkqt_accel_group_changed (group, key, mods, closure);
 }
 
 /* the closure's actions keep existing (the group holds them) but answer no key */
-gboolean gtk_accel_group_disconnect (GtkAccelGroup *, GClosure *closure)
+gboolean gtk_accel_group_disconnect (GtkAccelGroup *group, GClosure *closure)
 {
   gboolean found = FALSE;
+  guint key = 0;
+  GdkModifierType mods = (GdkModifierType) 0;
+  if (GtkAccelKey *k = group && closure ? gtk_accel_group_find (group, [] (GtkAccelKey *, GClosure *c, gpointer d) -> gboolean {
+        return c == (GClosure *) d; }, closure) : nullptr) {
+    key = k->accel_key;
+    mods = k->accel_mods;
+  }
   for (QAction *a : qApp->findChildren<QAction *> (QString (), Qt::FindDirectChildrenOnly))
     if (a->property ("gtkqt-closure").value<void *> () == (void *) closure) {
       a->setShortcut (QKeySequence ());
       a->setProperty ("gtkqt-closure", QVariant::fromValue<void *> (nullptr));
       found = TRUE;
     }
+  if (found) gtkqt_accel_group_changed (group, key, mods, closure);
   return found;
 }
 
@@ -2266,6 +2290,7 @@ void gtkqt_accel_closure_rebind (GClosure *closure, guint key, GdkModifierType m
       a->setShortcut (seq);
       gtkqt_accel_set_info (a, closure, group, key, mods);
     }
+  gtkqt_accel_group_changed (group, key, mods, closure);
 }
 
 gboolean gtk_widget_remove_accelerator (GtkWidget *widget, GtkAccelGroup *, guint key, GdkModifierType mods)
@@ -5622,6 +5647,8 @@ static GdkRectangle grect (const QRect &r) { return { r.x (), r.y (), r.width ()
 extern "C" {
 
 GdkRegion *gdk_region_new (void) { return new GdkRegion; }
+/* GTK 2 expose events carry the exposed area as a region too */
+GdkRegion *gtkqt_region_new (const QRegion &r) { auto *g = new GdkRegion; g->r = r; return g; }
 GdkRegion *gdk_region_copy (const GdkRegion *region) { return new GdkRegion { region ? region->r : QRegion () }; }
 GdkRegion *gdk_region_rectangle (const GdkRectangle *rectangle)
 {

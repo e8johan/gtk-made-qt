@@ -2415,6 +2415,7 @@ static void combo_make_entry (GtkWidget *w)
   if (g_object_get_data (G_OBJECT (w), "gtkqt-entry")) return;
   auto *c = gtkqt_q<QComboBox> (w);
   if (!c) return;
+  gtkqt_combo_drop_cell_view (w);
   c->setEditable (true);
   gtkqt_entry_adopt_begin (c->lineEdit ());
   GtkWidget *entry = gtk_entry_new ();
@@ -2438,10 +2439,16 @@ G_DEFINE_TYPE (GtkComboBoxText, gtk_combo_box_text, GTK_TYPE_COMBO_BOX)
 static void combo_dispose (GObject *o)
 {
   g_object_set_data (o, "gtkqt-entry", nullptr);
+  gtkqt_combo_drop_cell_view ((GtkWidget *) o);
   if (GTK_IS_BIN (o)) GTK_BIN (o)->child = nullptr;
   G_OBJECT_CLASS (gtk_combo_box_parent_class)->dispose (o);
 }
-static void gtk_combo_box_init (GtkComboBox *) {}
+/* GTK 2: the face is a GtkCellView, the bin child from the start
+ * (subclasses repack it in their init); an entry replaces it */
+static void gtk_combo_box_init (GtkComboBox *combo)
+{
+  if (gtkqt_api <= 2) gtkqt_combo_make_cell_view (GTK_WIDGET (combo));
+}
 static void gtk_combo_box_class_init (GtkComboBoxClass *klass)
 {
   G_OBJECT_CLASS (klass)->dispose = combo_dispose;

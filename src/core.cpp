@@ -1355,9 +1355,14 @@ static void set_margin_all (GtkWidget *w, gint m)
   gtk_widget_set_margin_top (w, m); gtk_widget_set_margin_bottom (w, m);
 }
 
+/* the expose_event GTK 2 widgets chain up to (GtkContainer's in GTK 2,
+ * which exposes the children: Qt paints those itself) */
+static gboolean widget_real_expose (GtkWidget *, GdkEventExpose *) { return FALSE; }
+
 static void gtk_widget_class_init (GtkWidgetClass *klass)
 {
   GObjectClass *oc = G_OBJECT_CLASS (klass);
+  klass->expose_event = widget_real_expose;
   oc->constructed = gtk_widget_constructed;
   oc->dispose = gtk_widget_dispose;
   oc->finalize = gtk_widget_finalize;

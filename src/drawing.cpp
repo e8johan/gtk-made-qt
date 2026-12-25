@@ -187,7 +187,10 @@ protected:
           ev.expose.type = GDK_EXPOSE;
           ev.expose.window = w->window;
           ev.expose.area = { e->rect ().x (), e->rect ().y (), e->rect ().width (), e->rect ().height () };
+          GdkRegion *region = gtkqt_region_new (e->region ());
+          ev.expose.region = region;
           gtkqt_emit_event (w, &ev, "expose-event");
+          gdk_region_destroy (region);
         }
         g_object_unref (w);
       }
@@ -884,6 +887,8 @@ GdkEvent *gdk_event_copy (GdkEvent *event)
                       c->type == GDK_BUTTON_RELEASE) ? &c->button.axes : nullptr;
   GdkDevice *dev = c->type == GDK_MOTION_NOTIFY ? c->motion.device : axes ? c->button.device : nullptr;
   if (axes && *axes) *axes = dev ? (gdouble *) g_memdup2 (*axes, sizeof (gdouble) * dev->num_axes) : nullptr;
+  /* an expose's region (ours are GdkRegions, which GTK 2 programs read) */
+  if (c->type == GDK_EXPOSE && c->expose.region) c->expose.region = gdk_region_copy ((const GdkRegion *) c->expose.region);
   return c;
 }
 
@@ -891,6 +896,7 @@ void gdk_event_free (GdkEvent *event)
 {
   if (!event) return;
   if (event->type == GDK_KEY_PRESS || event->type == GDK_KEY_RELEASE) g_free (event->key.string);
+  if (event->type == GDK_EXPOSE && event->expose.region) gdk_region_destroy ((GdkRegion *) event->expose.region);
   if (event->type == GDK_MOTION_NOTIFY) g_free (event->motion.axes);
   else if (event->type == GDK_BUTTON_PRESS || event->type == GDK_2BUTTON_PRESS || event->type == GDK_3BUTTON_PRESS ||
            event->type == GDK_BUTTON_RELEASE)
