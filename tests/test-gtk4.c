@@ -223,6 +223,50 @@ int main (void)
   g_main_loop_run (loop);
   CHECK (got_text == NULL);
 
+  /* ---- the font chooser as a widget ---- */
+  {
+    GtkWidget *fc = gtk_font_chooser_widget_new ();
+    CHECK (GTK_IS_FONT_CHOOSER_WIDGET (fc) && GTK_IS_FONT_CHOOSER (fc));
+    /* an installed family with a bold face: the chooser lists real fonts */
+    char *fam = NULL;
+    PangoFontFamily **fams = NULL;
+    int nf = 0;
+    pango_font_map_list_families (pango_cairo_font_map_get_default (), &fams, &nf);
+    for (int i = 0; i < nf && !fam; i++) {
+      PangoFontFace **faces = NULL;
+      int nfa = 0;
+      pango_font_family_list_faces (fams[i], &faces, &nfa);
+      for (int j = 0; j < nfa && !fam; j++)
+        if (strcmp (pango_font_face_get_face_name (faces[j]), "Bold") == 0 && !pango_font_family_is_monospace (fams[i]))
+          fam = g_strdup (pango_font_family_get_name (fams[i]));
+      g_free (faces);
+    }
+    g_free (fams);
+    CHECK (fam != NULL);
+    char *want = g_strdup_printf ("%s Bold 15", fam);
+    gtk_font_chooser_set_font (GTK_FONT_CHOOSER (fc), want);
+    g_free (want);
+    PangoFontDescription *d = gtk_font_chooser_get_font_desc (GTK_FONT_CHOOSER (fc));
+    CHECK (pango_font_description_get_weight (d) == PANGO_WEIGHT_BOLD);
+    CHECK (pango_font_description_get_size (d) == 15 * PANGO_SCALE);
+    CHECK (gtk_font_chooser_get_font_size (GTK_FONT_CHOOSER (fc)) == 15 * PANGO_SCALE);
+    pango_font_description_free (d);
+    char *font = NULL;
+    g_object_get (fc, "font", &font, NULL);
+    CHECK (font && strstr (font, fam) && strstr (font, "Bold") && strstr (font, "15"));
+    g_free (font);
+    g_free (fam);
+    g_object_set (fc, "preview-text", "The quick brown fox", NULL);
+    char *pt = gtk_font_chooser_get_preview_text (GTK_FONT_CHOOSER (fc));
+    CHECK (strcmp (pt, "The quick brown fox") == 0);
+    g_free (pt);
+    gtk_font_chooser_set_level (GTK_FONT_CHOOSER (fc), GTK_FONT_CHOOSER_LEVEL_FAMILY);
+    CHECK (gtk_font_chooser_get_level (GTK_FONT_CHOOSER (fc)) == GTK_FONT_CHOOSER_LEVEL_FAMILY);
+    CHECK (g_signal_lookup ("font-activated", G_OBJECT_TYPE (fc)) != 0);
+    g_object_ref_sink (fc);
+    g_object_unref (fc);
+  }
+
   /* ---- drag and drop between two labels ---- */
   {
     dnd_log = g_string_new (NULL);

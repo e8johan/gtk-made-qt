@@ -1970,15 +1970,18 @@ void gtk_font_button_set_use_font (GtkFontButton *b, gboolean v) { font_button_f
 void gtk_font_button_set_use_size (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-use-size", v); }
 void gtk_font_button_set_show_style (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-hide-style", !v); }
 void gtk_font_button_set_show_size (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-hide-size", !v); }
+/* the font choosers built on a QFontDialog (gtk2.cpp) */
+gchar   *gtkqt_fontsel_get (GtkWidget *w);
+gboolean gtkqt_fontsel_set (GtkWidget *w, const gchar *fontname);
 gchar *gtk_font_chooser_get_font (GtkFontChooser *c)
 {
-  if (GTK_IS_FONT_SELECTION_DIALOG (c)) return gtk_font_selection_dialog_get_font_name (GTK_FONT_SELECTION_DIALOG (c));
-  return GTK_IS_FONT_BUTTON (c) ? g_strdup (gtk_font_button_get_font_name (GTK_FONT_BUTTON (c))) : nullptr;
+  if (GTK_IS_FONT_BUTTON (c)) return g_strdup (gtk_font_button_get_font_name (GTK_FONT_BUTTON (c)));
+  return gtkqt_fontsel_get (GTK_WIDGET (c));
 }
 void gtk_font_chooser_set_font (GtkFontChooser *c, const gchar *fontname)
 {
-  if (GTK_IS_FONT_SELECTION_DIALOG (c)) gtk_font_selection_dialog_set_font_name (GTK_FONT_SELECTION_DIALOG (c), fontname);
-  else if (GTK_IS_FONT_BUTTON (c)) gtk_font_button_set_font_name (GTK_FONT_BUTTON (c), fontname);
+  if (GTK_IS_FONT_BUTTON (c)) gtk_font_button_set_font_name (GTK_FONT_BUTTON (c), fontname);
+  else gtkqt_fontsel_set (GTK_WIDGET (c), fontname);
 }
 PangoFontDescription *gtk_font_chooser_get_font_desc (GtkFontChooser *c)
 {
@@ -1993,8 +1996,6 @@ void gtk_font_chooser_set_font_desc (GtkFontChooser *c, const PangoFontDescripti
   gtk_font_chooser_set_font (c, name);
   g_free (name);
 }
-void gtk_font_chooser_set_preview_text (GtkFontChooser *, const gchar *) {}
-void gtk_font_chooser_set_show_preview_entry (GtkFontChooser *, gboolean) {}
 } /* extern "C" */
 
 extern "C" {

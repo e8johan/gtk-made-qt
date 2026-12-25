@@ -543,6 +543,24 @@ GtkWidget *gtk_font_selection_dialog_new (const gchar *title);
 gchar     *gtk_font_selection_dialog_get_font_name (GtkFontSelectionDialog *fsd);
 gboolean   gtk_font_selection_dialog_set_font_name (GtkFontSelectionDialog *fsd, const gchar *fontname);
 void       gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *fsd, const gchar *text);
+const gchar *gtk_font_selection_dialog_get_preview_text (GtkFontSelectionDialog *fsd);
+GtkWidget *gtk_font_selection_dialog_get_font_selection (GtkFontSelectionDialog *fsd);
+GtkWidget *gtk_font_selection_dialog_get_ok_button (GtkFontSelectionDialog *fsd);
+GtkWidget *gtk_font_selection_dialog_get_cancel_button (GtkFontSelectionDialog *fsd);
+
+/* ---------- GtkFontSelection (GTK 2): the font chooser as a widget ---------- */
+typedef struct _GtkFontSelection { GtkVBox parent_instance; } GtkFontSelection;
+typedef struct { GtkVBoxClass parent_class; } GtkFontSelectionClass;
+#define GTK_TYPE_FONT_SELECTION  (gtk_font_selection_get_type ())
+#define GTK_FONT_SELECTION(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FONT_SELECTION, GtkFontSelection))
+#define GTK_IS_FONT_SELECTION(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FONT_SELECTION))
+GType        gtk_font_selection_get_type (void) G_GNUC_CONST;
+GtkWidget   *gtk_font_selection_new (void);
+gchar       *gtk_font_selection_get_font_name (GtkFontSelection *fontsel);
+gboolean     gtk_font_selection_set_font_name (GtkFontSelection *fontsel, const gchar *fontname);
+const gchar *gtk_font_selection_get_preview_text (GtkFontSelection *fontsel);
+void         gtk_font_selection_set_preview_text (GtkFontSelection *fontsel, const gchar *text);
+gint         gtk_font_selection_get_size (GtkFontSelection *fontsel);
 
 /* ---------- misc GTK 2 calls ---------- */
 void           gtk_button_box_set_child_secondary (GtkButtonBox *widget, GtkWidget *child, gboolean is_secondary);

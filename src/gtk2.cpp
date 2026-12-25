@@ -4712,6 +4712,222 @@ const char *gtk_file_chooser_get_choice (GtkFileChooser *chooser, const char *id
 } /* extern "C" */
 
 /* ======================================================================
+ * The font choosers on QFontDialog: GtkFontSelectionDialog and
+ * GtkFontChooserDialog (a window), GtkFontSelection and
+ * GtkFontChooserWidget (embedded). The dialog's fontsel field is a
+ * GtkFontSelection speaking for the dialog's own QFontDialog.
+ * ====================================================================== */
+static QFontDialog *fontdlg (gpointer w)
+{
+  if (!w) return nullptr;
+  if (auto *owner = (GtkWidget *) g_object_get_data (G_OBJECT (w), "gtkqt-font-owner")) w = owner;
+  return gtkqt_q<QFontDialog> (GTK_WIDGET (w));
+}
+/* QFontDialog makes its parts in order: family, style, size, then the sample */
+static QList<QListView *> fontdlg_lists (QFontDialog *fd) { return fd->findChildren<QListView *> (); }
+static QLineEdit *fontdlg_sample (QFontDialog *fd)
+{
+  for (QGroupBox *g : fd->findChildren<QGroupBox *> ())
+    if (QLineEdit *e = g->findChild<QLineEdit *> ()) return e;
+  return nullptr;
+}
+static QGroupBox *fontdlg_sample_box (QFontDialog *fd)
+{
+  QLineEdit *e = fontdlg_sample (fd);
+  return e ? qobject_cast<QGroupBox *> (e->parentWidget ()) : nullptr;
+}
+
+extern "C" {
+gchar *gtkqt_fontsel_get (GtkWidget *w)
+{
+  QFontDialog *fd = fontdlg (w);
+  if (!fd) return nullptr;
+  PangoFontDescription *desc = gtkqt_pango_from_font (fd->currentFont ());
+  gchar *s = pango_font_description_to_string (desc);
+  pango_font_description_free (desc);
+  return s;
+}
+gboolean gtkqt_fontsel_set (GtkWidget *w, const gchar *fontname)
+{
+  QFontDialog *fd = fontdlg (w);
+  if (!fd || !fontname) return FALSE;
+  PangoFontDescription *desc = pango_font_description_from_string (fontname);
+  fd->setCurrentFont (gtkqt_font_from_pango (desc));
+  pango_font_description_free (desc);
+  return TRUE;
+}
+void gtk_font_chooser_set_preview_text (GtkFontChooser *c, const gchar *text)
+{
+  if (QFontDialog *fd = fontdlg (c))
+    if (QLineEdit *e = fontdlg_sample (fd)) e->setText (QString::fromUtf8 (text ? text : ""));
+  g_object_set_data_full (G_OBJECT (c), "gtkqt-preview-text", g_strdup (text), g_free);
+  if (g_object_class_find_property (G_OBJECT_GET_CLASS (c), "preview-text")) g_object_notify (G_OBJECT (c), "preview-text");
+}
+gchar *gtk_font_chooser_get_preview_text (GtkFontChooser *c)
+{
+  if (QFontDialog *fd = fontdlg (c))
+    if (QLineEdit *e = fontdlg_sample (fd)) return g_strdup (e->text ().toUtf8 ().constData ());
+  return g_strdup ((const char *) g_object_get_data (G_OBJECT (c), "gtkqt-preview-text"));
+}
+void gtk_font_chooser_set_show_preview_entry (GtkFontChooser *c, gboolean show)
+{
+  if (QFontDialog *fd = fontdlg (c))
+    if (QGroupBox *g = fontdlg_sample_box (fd)) g->setVisible (show);
+  g_object_set_data (G_OBJECT (c), "gtkqt-hide-preview", GINT_TO_POINTER (!show));
+}
+gboolean gtk_font_chooser_get_show_preview_entry (GtkFontChooser *c) { return !g_object_get_data (G_OBJECT (c), "gtkqt-hide-preview"); }
+gint gtk_font_chooser_get_font_size (GtkFontChooser *c)
+{
+  PangoFontDescription *d = gtk_font_chooser_get_font_desc (c);
+  gint size = d ? pango_font_description_get_size (d) : -1;
+  if (d) pango_font_description_free (d);
+  return size;
+}
+/* the level: which of the family, style and size lists show */
+void gtk_font_chooser_set_level (GtkFontChooser *c, GtkFontChooserLevel level)
+{
+  g_object_set_data (G_OBJECT (c), "gtkqt-level", GINT_TO_POINTER ((int) level + 1));
+  QFontDialog *fd = fontdlg (c);
+  if (!fd) return;
+  QList<QListView *> lists = fontdlg_lists (fd);
+  QList<QLineEdit *> edits = fd->findChildren<QLineEdit *> ();
+  QList<QLabel *> labels;
+  for (QLabel *l : fd->findChildren<QLabel *> ()) if (l->buddy ()) labels << l;
+  bool show[3] = { true, (level & GTK_FONT_CHOOSER_LEVEL_STYLE) != 0, (level & GTK_FONT_CHOOSER_LEVEL_SIZE) != 0 };
+  for (int i = 1; i < 3; i++) {
+    if (i < lists.size ()) lists[i]->setVisible (show[i]);
+    if (i < edits.size ()) edits[i]->setVisible (show[i]);
+    for (QLabel *l : labels) if (i < edits.size () && l->buddy () == edits[i]) l->setVisible (show[i]);
+  }
+}
+GtkFontChooserLevel gtk_font_chooser_get_level (GtkFontChooser *c)
+{
+  int v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (c), "gtkqt-level"));
+  return v ? (GtkFontChooserLevel) (v - 1) : (GtkFontChooserLevel) (GTK_FONT_CHOOSER_LEVEL_STYLE | GTK_FONT_CHOOSER_LEVEL_SIZE);
+}
+void gtk_font_chooser_set_language (GtkFontChooser *c, const char *language)
+{
+  g_object_set_data_full (G_OBJECT (c), "gtkqt-language", g_strdup (language), g_free);
+}
+char *gtk_font_chooser_get_language (GtkFontChooser *c)
+{
+  const char *l = (const char *) g_object_get_data (G_OBJECT (c), "gtkqt-language");
+  return g_strdup (l ? l : pango_language_to_string (pango_language_get_default ()));
+}
+char *gtk_font_chooser_get_font_features (GtkFontChooser *) { return g_strdup (""); }
+} /* extern "C" */
+
+/* an embedded chooser: no buttons, a child widget, font-activated on a
+ * double click or Return in its lists */
+static bool font_activated_filter (GtkWidget *w, QEvent *e)
+{
+  bool act = e->type () == QEvent::MouseButtonDblClick
+             || (e->type () == QEvent::KeyPress
+                 && (static_cast<QKeyEvent *> (e)->key () == Qt::Key_Return || static_cast<QKeyEvent *> (e)->key () == Qt::Key_Enter));
+  if (!act) return false;
+  gchar *name = gtkqt_fontsel_get (w);
+  g_signal_emit_by_name (w, "font-activated", name);
+  g_free (name);
+  return false;
+}
+class GtkQtFontActivate : public QObject {
+public:
+  GtkWidget *w;
+  explicit GtkQtFontActivate (GtkWidget *wid, QObject *parent) : QObject (parent), w (wid) {}
+  bool eventFilter (QObject *, QEvent *e) override { return font_activated_filter (w, e); }
+};
+static QObject *font_embedded_create (GtkWidget *w)
+{
+  auto *fd = new QFontDialog;
+  fd->setOption (QFontDialog::DontUseNativeDialog, true);
+  fd->setOption (QFontDialog::NoButtons, true);
+  fd->setWindowFlags (Qt::Widget);
+  fd->setSizeGripEnabled (false);
+  fd->setCurrentFont (QApplication::font ());   /* GTK starts on the default font */
+  /* strike-out and underline are not part of a Pango font description */
+  for (QGroupBox *g : fd->findChildren<QGroupBox *> ())
+    if (!g->findChild<QLineEdit *> ()) g->hide ();
+    else if (QLineEdit *e = g->findChild<QLineEdit *> ()) e->setMinimumHeight (e->sizeHint ().height () * 3);   /* the room Effects gave it */
+  gtkqt_connect (w, fd, &QFontDialog::currentFontChanged, [] (GtkWidget *cw, const QFont &) {
+    if (g_object_class_find_property (G_OBJECT_GET_CLASS (cw), "font")) {
+      g_object_notify (G_OBJECT (cw), "font");
+      g_object_notify (G_OBJECT (cw), "font-desc");
+    }
+  });
+  if (g_signal_lookup ("font-activated", G_OBJECT_TYPE (w))) {
+    auto *f = new GtkQtFontActivate (w, fd);
+    for (QListView *l : fontdlg_lists (fd)) l->installEventFilter (f);
+  }
+  return fd;
+}
+
+/* GtkFontSelection (GTK 2) */
+static bool making_fontsel_standin;
+G_DEFINE_TYPE (GtkFontSelection, gtk_font_selection, GTK_TYPE_VBOX)
+static void gtk_font_selection_init (GtkFontSelection *) {}
+static void gtk_font_selection_class_init (GtkFontSelectionClass *klass)
+{
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), [] (GtkWidget *w) -> QObject * {
+    /* the dialog's fontsel: a stand-in for the dialog's own chooser */
+    if (making_fontsel_standin) return new QWidget;
+    return font_embedded_create (w);
+  });
+}
+
+/* GtkFontChooserWidget (GTK 3/4) */
+typedef struct { GtkBox parent_instance; } GtkFontChooserWidget;
+typedef struct { GtkBoxClass parent_class; } GtkFontChooserWidgetClass;
+G_DEFINE_TYPE (GtkFontChooserWidget, gtk_font_chooser_widget, GTK_TYPE_BOX)
+static void gtk_font_chooser_widget_init (GtkFontChooserWidget *) {}
+
+/* the GtkFontChooser properties, on the widget and the dialogs */
+static void font_chooser_props (gpointer klass)
+{
+  gtkqt_prop (klass, g_param_spec_string ("font", nullptr, nullptr, "Sans 10", G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) { gtk_font_chooser_set_font (GTK_FONT_CHOOSER (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_take_string (v, gtk_font_chooser_get_font (GTK_FONT_CHOOSER (o))); });
+  gtkqt_prop (klass, g_param_spec_boxed ("font-desc", nullptr, nullptr, PANGO_TYPE_FONT_DESCRIPTION, G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) {
+                if (auto *d = (const PangoFontDescription *) g_value_get_boxed (v)) gtk_font_chooser_set_font_desc (GTK_FONT_CHOOSER (o), d);
+              },
+              [] (GObject *o, GValue *v) { g_value_take_boxed (v, gtk_font_chooser_get_font_desc (GTK_FONT_CHOOSER (o))); });
+  gtkqt_prop (klass, g_param_spec_string ("preview-text", nullptr, nullptr, nullptr, G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) { gtk_font_chooser_set_preview_text (GTK_FONT_CHOOSER (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_take_string (v, gtk_font_chooser_get_preview_text (GTK_FONT_CHOOSER (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("show-preview-entry", nullptr, nullptr, TRUE, G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) { gtk_font_chooser_set_show_preview_entry (GTK_FONT_CHOOSER (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_font_chooser_get_show_preview_entry (GTK_FONT_CHOOSER (o))); });
+  gtkqt_prop (klass, g_param_spec_int ("level", nullptr, nullptr, 0, 15, 3, G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) { gtk_font_chooser_set_level (GTK_FONT_CHOOSER (o), (GtkFontChooserLevel) g_value_get_int (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_int (v, (int) gtk_font_chooser_get_level (GTK_FONT_CHOOSER (o))); });
+  gtkqt_prop (klass, g_param_spec_string ("language", nullptr, nullptr, "", G_PARAM_READWRITE),
+              [] (GObject *o, const GValue *v) { gtk_font_chooser_set_language (GTK_FONT_CHOOSER (o), g_value_get_string (v)); },
+              [] (GObject *o, GValue *v) { g_value_take_string (v, gtk_font_chooser_get_language (GTK_FONT_CHOOSER (o))); });
+  if (!g_signal_lookup ("font-activated", G_TYPE_FROM_CLASS (klass)))
+    g_signal_new ("font-activated", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_FIRST, 0, nullptr, nullptr, nullptr, G_TYPE_NONE, 1, G_TYPE_STRING);
+}
+static void gtk_font_chooser_widget_class_init (GtkFontChooserWidgetClass *klass)
+{
+  font_chooser_props (klass);
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), font_embedded_create);
+}
+
+extern "C" {
+GtkWidget *gtk_font_selection_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_FONT_SELECTION, nullptr); }
+gchar *gtk_font_selection_get_font_name (GtkFontSelection *f) { return gtkqt_fontsel_get (GTK_WIDGET (f)); }
+gboolean gtk_font_selection_set_font_name (GtkFontSelection *f, const gchar *name) { return gtkqt_fontsel_set (GTK_WIDGET (f), name); }
+const gchar *gtk_font_selection_get_preview_text (GtkFontSelection *f)
+{
+  gchar *t = gtk_font_chooser_get_preview_text (GTK_FONT_CHOOSER (f));
+  g_object_set_data_full (G_OBJECT (f), "gtkqt-preview-ret", t, g_free);
+  return t;
+}
+void gtk_font_selection_set_preview_text (GtkFontSelection *f, const gchar *text) { gtk_font_chooser_set_preview_text (GTK_FONT_CHOOSER (f), text); }
+gint gtk_font_selection_get_size (GtkFontSelection *f) { return gtk_font_chooser_get_font_size (GTK_FONT_CHOOSER (f)); }
+GtkWidget *gtk_font_chooser_widget_new (void) { return (GtkWidget *) g_object_new (gtk_font_chooser_widget_get_type (), nullptr); }
+} /* extern "C" */
+
+/* ======================================================================
  * GtkFontSelectionDialog: a QFontDialog
  * ====================================================================== */
 G_DEFINE_TYPE (GtkFontSelectionDialog, gtk_font_selection_dialog, GTK_TYPE_DIALOG)
@@ -4737,6 +4953,12 @@ static QObject *font_dialog_create (GtkWidget *w)
 
 static void gtk_font_selection_dialog_init (GtkFontSelectionDialog *d)
 {
+  /* fontsel: GTK 2 programs read the choice through it */
+  making_fontsel_standin = true;
+  d->fontsel = (GtkWidget *) g_object_new (GTK_TYPE_FONT_SELECTION, nullptr);
+  making_fontsel_standin = false;
+  g_object_ref_sink (d->fontsel);
+  g_object_set_data (G_OBJECT (d->fontsel), "gtkqt-font-owner", d);
   d->ok_button = (GtkWidget *) g_object_ref_sink (gtk_button_new_from_stock ("gtk-ok"));
   d->cancel_button = (GtkWidget *) g_object_ref_sink (gtk_button_new_from_stock ("gtk-cancel"));
   d->apply_button = (GtkWidget *) g_object_ref_sink (gtk_button_new_from_stock ("gtk-apply"));
@@ -4744,7 +4966,7 @@ static void gtk_font_selection_dialog_init (GtkFontSelectionDialog *d)
 static void font_dialog_dispose (GObject *o)
 {
   auto *d = GTK_FONT_SELECTION_DIALOG (o);
-  GtkWidget **owned[] = { &d->ok_button, &d->cancel_button, &d->apply_button };
+  GtkWidget **owned[] = { &d->ok_button, &d->cancel_button, &d->apply_button, &d->fontsel };
   for (GtkWidget **w : owned)
     if (*w) { GtkWidget *t = *w; *w = nullptr; gtk_widget_destroy (t); g_object_unref (t); }
   G_OBJECT_CLASS (gtk_font_selection_dialog_parent_class)->dispose (o);
@@ -4767,27 +4989,24 @@ GtkWidget *gtk_font_selection_dialog_new (const gchar *title)
   return w;
 }
 
-gchar *gtk_font_selection_dialog_get_font_name (GtkFontSelectionDialog *d)
-{
-  auto *fd = gtkqt_q<QFontDialog> (GTK_WIDGET (d));
-  if (!fd) return nullptr;
-  PangoFontDescription *desc = gtkqt_pango_from_font (fd->currentFont ());
-  gchar *s = pango_font_description_to_string (desc);
-  pango_font_description_free (desc);
-  return s;
-}
-
+gchar *gtk_font_selection_dialog_get_font_name (GtkFontSelectionDialog *d) { return gtkqt_fontsel_get (GTK_WIDGET (d)); }
 gboolean gtk_font_selection_dialog_set_font_name (GtkFontSelectionDialog *d, const gchar *fontname)
 {
-  auto *fd = gtkqt_q<QFontDialog> (GTK_WIDGET (d));
-  if (!fd || !fontname) return FALSE;
-  PangoFontDescription *desc = pango_font_description_from_string (fontname);
-  fd->setCurrentFont (gtkqt_font_from_pango (desc));
-  pango_font_description_free (desc);
-  return TRUE;
+  return gtkqt_fontsel_set (GTK_WIDGET (d), fontname);
 }
-
-void gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *, const gchar *) {}
+void gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *d, const gchar *text)
+{
+  gtk_font_chooser_set_preview_text (GTK_FONT_CHOOSER (d), text);
+}
+const gchar *gtk_font_selection_dialog_get_preview_text (GtkFontSelectionDialog *d)
+{
+  gchar *t = gtk_font_chooser_get_preview_text (GTK_FONT_CHOOSER (d));
+  g_object_set_data_full (G_OBJECT (d), "gtkqt-preview-ret", t, g_free);
+  return t;
+}
+GtkWidget *gtk_font_selection_dialog_get_font_selection (GtkFontSelectionDialog *d) { return d->fontsel; }
+GtkWidget *gtk_font_selection_dialog_get_ok_button (GtkFontSelectionDialog *d) { return d->ok_button; }
+GtkWidget *gtk_font_selection_dialog_get_cancel_button (GtkFontSelectionDialog *d) { return d->cancel_button; }
 } /* extern "C" */
 
 /* GtkFontChooserDialog: the same Qt font dialog */
@@ -4795,7 +5014,7 @@ typedef struct { GtkFontSelectionDialog parent_instance; } GtkFontChooserDialog;
 typedef struct { GtkFontSelectionDialogClass parent_class; } GtkFontChooserDialogClass;
 G_DEFINE_TYPE (GtkFontChooserDialog, gtk_font_chooser_dialog, GTK_TYPE_FONT_SELECTION_DIALOG)
 static void gtk_font_chooser_dialog_init (GtkFontChooserDialog *) {}
-static void gtk_font_chooser_dialog_class_init (GtkFontChooserDialogClass *) {}
+static void gtk_font_chooser_dialog_class_init (GtkFontChooserDialogClass *klass) { font_chooser_props (klass); }
 
 extern "C" {
 GtkWidget *gtk_font_chooser_dialog_new (const gchar *title, GtkWindow *parent)

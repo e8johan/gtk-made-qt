@@ -112,6 +112,28 @@ int main (int argc, char **argv)
   gtk_init (&argc, &argv);
   if (test_state_colours ()) return 1;
 
+  /* the font selection dialog's fontsel speaks for the dialog; the GTK 2
+   * widget on its own too */
+  {
+    GtkWidget *d = gtk_font_selection_dialog_new ("Font");
+    GtkFontSelectionDialog *fsd = GTK_FONT_SELECTION_DIALOG (d);
+    CHECK (GTK_IS_FONT_SELECTION (fsd->fontsel));
+    CHECK (gtk_font_selection_dialog_get_font_selection (fsd) == fsd->fontsel);
+    gtk_font_selection_set_font_name (GTK_FONT_SELECTION (fsd->fontsel), "Serif Italic 13");
+    gchar *n = gtk_font_selection_dialog_get_font_name (fsd);
+    CHECK (n && strstr (n, "Italic") && strstr (n, "13"));
+    g_free (n);
+    gtk_font_selection_dialog_set_preview_text (fsd, "abc");
+    CHECK (strcmp (gtk_font_selection_get_preview_text (GTK_FONT_SELECTION (fsd->fontsel)), "abc") == 0);
+    gtk_widget_destroy (d);
+    GtkWidget *fs = gtk_font_selection_new ();
+    g_object_ref_sink (fs);
+    CHECK (gtk_font_selection_set_font_name (GTK_FONT_SELECTION (fs), "Monospace 11"));
+    CHECK (gtk_font_selection_get_size (GTK_FONT_SELECTION (fs)) == 11 * PANGO_SCALE);
+    gtk_widget_destroy (fs);
+    g_object_unref (fs);
+  }
+
   /* file filters match globs as fnmatch does, GIMP's case-folded ones
    * with "[..]" too */
   {
