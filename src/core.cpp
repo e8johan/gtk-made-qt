@@ -1272,13 +1272,43 @@ void gtkqt_sync_visible (GtkWidget *w)
   }
 }
 
+static void widget_real_size_request (GtkWidget *w, GtkRequisition *r);
+/* GTK 1/2: a program class that computes its own requisition (GimpFrame
+ * over our frame) */
+static bool program_requests_size (GtkWidget *w)
+{
+  return gtkqt_api <= 2 && GTK_WIDGET_GET_CLASS (w)->size_request != widget_real_size_request;
+}
+
+/* the requisition GTK 2 gives: the class's, or the size request set on it */
+static GtkRequisition program_requisition (GtkWidget *w)
+{
+  GtkRequisition r = { 0, 0 };
+  static thread_local QSet<GtkWidget *> busy;
+  if (!busy.contains (w)) {
+    busy.insert (w);
+    GTK_WIDGET_GET_CLASS (w)->size_request (w, &r);
+    busy.remove (w);
+  }
+  if (w->priv->width_request > 0) r.width = w->priv->width_request;
+  if (w->priv->height_request > 0) r.height = w->priv->height_request;
+  return r;
+}
+
 void gtkqt_apply_size_request (GtkWidget *w)
 {
   QWidget *qw = qobject_cast<QWidget *> (w->priv->obj.data ());
   if (!qw) return;
   GtkWidgetPrivate *p = w->priv;
-  qw->setMinimumSize (QSize (p->width_request > 0 ? p->width_request : 0,
-                             p->height_request > 0 ? p->height_request : 0));
+  QSize min (p->width_request > 0 ? p->width_request : 0, p->height_request > 0 ? p->height_request : 0);
+  /* the requisition of a program class over one of our Qt widgets is its
+   * minimum size, as GTK 2 never allocates less (a canvas asks itself) */
+  if (program_requests_size (w) && !p->destroyed && !qw->property ("_gtkqt_draws").toBool ()) {
+    GtkRequisition r = program_requisition (w);
+    w->requisition = r;
+    min = QSize (r.width, r.height);
+  }
+  qw->setMinimumSize (min);
   /* a fixed-size window without children (it is drawn on): the request is its size */
   if (qw->isWindow () && g_object_get_data (G_OBJECT (w), "gtkqt-fixed-size") && GTK_IS_CONTAINER (w) &&
       !GTK_BIN (w)->child && p->width_request > 0 && p->height_request > 0) {
@@ -1922,6 +1952,10 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 
   GdkEvent ev = {};
   switch (e->type ()) {
+  case QEvent::LayoutRequest:
+    /* a child's size changed: a program class asks for its size again */
+    if (watched == w->priv->obj.data () && program_requests_size (w)) gtkqt_apply_size_request (w);
+    return false;
   case QEvent::Paint:
     /* GTK emits "draw" on every widget: Qt paints the widget, then the
      * program's handlers, or its subclass's draw (GimpSpinScale chains up
@@ -2408,6 +2442,12 @@ void gtk_widget_set_usize (GtkWidget *widget, gint width, gint height) { gtk_wid
 
 void gtk_widget_size_request (GtkWidget *widget, GtkRequisition *req)
 {
+  if (program_requests_size (widget) && !widget->priv->destroyed) {
+    GtkRequisition r = program_requisition (widget);
+    widget->requisition = r;
+    if (req) *req = r;
+    return;
+  }
   QWidget *qw = gtkqt_qw (widget);
   QSize s = qw ? qw->sizeHint ().expandedTo (qw->minimumSize ()) : QSize ();
   if (req) { req->width = s.width (); req->height = s.height (); }
@@ -2630,6 +2670,7 @@ void gtk_widget_queue_draw_area (GtkWidget *widget, gint x, gint y, gint width, 
 
 void gtk_widget_queue_resize (GtkWidget *widget)
 {
+  if (program_requests_size (widget)) gtkqt_apply_size_request (widget);
   if (QWidget *qw = gtkqt_qw (widget)) qw->updateGeometry ();
   gtkqt_queue_check_resize (widget);
 }

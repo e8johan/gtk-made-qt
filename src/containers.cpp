@@ -844,12 +844,10 @@ static bool child_wants_space (GtkWidget *child, Qt::Orientation o)
   if (o == Qt::Horizontal ? child->priv->hexpand : child->priv->vexpand) return true;
   QWidget *cw = gtkqt_qw (child);
   if (!cw || cw->isHidden ()) return false;
-  /* GTK 3/4: expand set on the child or on something inside it */
+  /* GTK 3/4: expand set on the child or on something inside it; GTK 1/2
+   * gives spare room only to children packed to expand, whatever is
+   * inside the others (GIMP's tool options stay at the top) */
   if (gtkqt_api >= 3) return gtk_widget_compute_expand (child, o == Qt::Horizontal ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL);
-  QSizePolicy sp = cw->sizePolicy ();
-  if (o == Qt::Horizontal ? (sp.horizontalPolicy () & QSizePolicy::ExpandFlag) : (sp.verticalPolicy () & QSizePolicy::ExpandFlag))
-    return true;
-  if (cw->layout ()) return cw->layout ()->expandingDirections () & (o == Qt::Horizontal ? Qt::Horizontal : Qt::Vertical);
   return false;
 }
 
