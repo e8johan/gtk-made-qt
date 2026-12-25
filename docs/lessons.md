@@ -545,3 +545,137 @@ either copy.
   paned is hidden, it must wait for the paned's real size: dividing a size
   hint and letting Qt scale the shares moved GIMP's dock split. It is
   applied at the first show or resize.
+
+## A menu item's picture is drawn while it is "on screen"
+
+GTK 2 programs put any widget into a GtkImageMenuItem (GIMP 2.10's colour
+areas and pattern previews). We draw that widget into the QAction's icon,
+but the widget is never a visible Qt widget, and GIMP's expose handlers
+return early unless `gtk_widget_is_drawable`. While the picture is taken
+(`gtkqt_picture_widget`), the widget and its children count as mapped and
+drawable, as they would be inside a shown GTK menu. The pictures are taken
+again each time the menu opens. Shortcut text in GTK menus is written by
+`gtk_accelerator_get_label` (GtkQtMenu::initStyleOption), since Qt's own
+spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
+
+## GTK 2 colours: who paints a background, and in which state
+
+- Only a widget with its own window paints bg[NORMAL]. A GtkLabel has none;
+  filling its Qt widget with the theme's bg covered the event box it sits in
+  (GIMP 2.10's Preferences header, an event box set SELECTED). Entries and
+  spin buttons show base, which Qt's style paints; filling them with bg made
+  disabled ones grey blocks.
+- `gtk_widget_set_state` shows the state's fg/bg. The theme's colours may
+  arrive afterwards, one by one: re-apply the state colours after each.
+- A GTK 2 GtkFrame subclass with its own expose handler (GimpFrame) draws no
+  shadow; GtkFrame's label is a real GtkLabel, the label widget, whose
+  height programs use to place the child.
+- GTK 2 tree views paint rows (and the area below them) in the
+  `even-row-color` style property, ruled odd rows in `odd-row-color`,
+  without the rules hint too.
+- Real GTK under Xvfb without a window manager never has a focused window:
+  selections show their unfocused colours. Give it focus (xdotool
+  windowfocus) before comparing a focused selection.
+
+## File chooser details programs rely on
+
+- `gtk_file_chooser_set_filter` takes a filter that was never added (GIMP's
+  file type filter); with no listed filters GTK shows no file type row.
+- Globs are fnmatch's: convert them ourselves. Qt's conversion leaves
+  "[..]" (GIMP writes "*.[xX][cC][fF][..][gG][zZ]"), an invalid PCRE
+  collating element.
+- A file set before the folder has loaded must be selected once it has,
+  with selection-changed and update-preview: Qt's `selectFile` does not
+  make it current, so `currentChanged` never comes.
+- Thumbnails are trusted by their PNG text (Thumb::URI, Thumb::MTime):
+  pixbufs loaded from PNG need those as `tEXt::` options.
+- Buttons a program packs into a file dialog's action area itself (GIMP's
+  Help) belong in Qt's button box: the GTK action area is never shown.
+
+## Offsets, documents and list views
+
+- GTK's text and entry offsets count characters; QString counts UTF-16
+  units. Keep Qt positions inside and convert at the API: offsets,
+  stepping by characters, get_char (the whole code point), and Pango's
+  log attributes, which are per character, not per UTF-16 unit.
+- `QTextDocument::contentsChange` is emitted only once the document has a
+  layout, which a view gives it: a buffer no view shows never reports its
+  changes. Bookkeeping that must follow every edit belongs in our own
+  insert and delete paths.
+- GTK 4 list views reuse their list items: setup once, bind while the row
+  is in sight, unbind when it scrolls away. Programs count on bind/unbind
+  pairs and on setup not running again for every row; a column view keeps
+  each column's spare cells apart, so adding or hiding one column leaves
+  the others' cells alone.
+- The selection models and the views' constructors take their model
+  (transfer full); `gtk_list_box_bind_model`'s create function returns
+  transfer full too (sink it only if floating).
+
+## GTK 4 list models
+
+- `gtk_closure_expression_new` takes the closure with `g_closure_ref` +
+  `g_closure_sink`: that pair leaves exactly one reference owned by the
+  expression, so a wrapper that made the closure with `g_cclosure_new`
+  must not unref it afterwards.
+- GtkTreeListModel says its item type is `G_TYPE_OBJECT` even when
+  passthrough; real GTK 4 does.
+- A GtkTreeListRow can outlive its node (a collapsed parent frees the
+  nodes below). Keep one plain pointer each way and clear both sides in
+  the row's dispose and in node_free; a weak reference holding the node
+  pointer fires after the node is gone.
+- Adwaita sizes a tree expander as 8 px per indent level, one more level
+  in place of the arrow for rows that cannot expand, a 16 px arrow and 4 px
+  between parts (measured with gtk_widget_compute_bounds on real GTK).
+- GTKQT_SCRIPT "click <widget> 1 x y" now goes to the deepest child under
+  the point, as a real click: before, a click on an expander's arrow
+  reached the expander and bubbled up to the list view.
+
+## CSS states and structure
+
+- GTK 3 enters `:backdrop` only when a window loses the focus it had: a
+  window no window manager ever focused (Xvfb) is not in backdrop.
+  `gtk_widget_get_state_flags` now says the same (a "was active" mark set
+  on WindowActivate), else every headless window was backdrop.
+- `:focus-within` is GTK 4 only; GTK 3 drops the whole rule, so we do too.
+- Structural pseudo-classes and `+`/`~` count only visible siblings, as
+  GTK's CSS nodes do. GTK's visible flags are final before Qt shows a
+  window, so a widget's own first styling is right; siblings are only
+  restyled when show/hide/add/remove happens under a parent already on
+  screen (GTK signals, not Qt Show events: those fire for every child
+  while windows are built and cost GIMP 1.5 s of restyling).
+- Restyle only what a rule can name: each compound that tests hover,
+  another state, focus, backdrop or a position is kept without its state
+  as a trigger; a widget whose state changed is restyled only if it
+  matches one (and window activation walks the tree for backdrop
+  triggers instead of restyling it all).
+- A label shown as its button's own text (its QLabel hidden) passes its
+  CSS colour to the button's ButtonText, else `button:checked label`
+  would colour an invisible label.
+- GTK 3/4 paint a CSS background on any widget (a label too); GTK 2 only
+  on widgets with their own window.
+- A widget linked by hand to a parent outside the container's list (an
+  expander's label widget ...) kept a dangling `parent` when the parent
+  was finalized; GtkWidget's dispose now clears it on Qt descendants.
+- Show events also reach QWindow objects: an application event filter
+  must qobject_cast to QWidget before calling widget methods.
+
+## CSS boxes on widgets
+
+- GTK 3/4 put a widget's CSS margin, border and padding around its content.
+  We apply them where Qt draws a bare area (labels, images, boxes, grids,
+  event boxes) as contents margins, and draw the background inside the
+  margin and the border ourselves, before the widget paints (its fill is
+  turned off: Qt's autofill would cover the margin). Buttons and entries
+  take padding and min sizes in their size hints, with Qt's frame where
+  the CSS sets no border; others keep Qt's metrics.
+- GTK's own widget margins (gtk_widget_set_margin_*) are also outside the
+  CSS background: Mousepad's root warning label (margins 6/3, a red
+  background) is an inset bar in GTK, not a full-width one.
+- QPushButton::minimumSizeHint calls the virtual sizeHint: a size function
+  that works out "Qt's own margins" from the hint it is given gets its own
+  result back. Ask the base class's sizeHint explicitly.
+- gtk_widget_get_preferred_size/width/height raise the class's sizes to
+  the size request (and CSS min sizes), as GTK does; the class functions
+  themselves do not.
+- Compare GIMP runs in the same backend: the offscreen and xcb platforms
+  lay out GIMP's tool options a few pixels differently.

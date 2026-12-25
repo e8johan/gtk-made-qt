@@ -543,6 +543,24 @@ GtkWidget *gtk_font_selection_dialog_new (const gchar *title);
 gchar     *gtk_font_selection_dialog_get_font_name (GtkFontSelectionDialog *fsd);
 gboolean   gtk_font_selection_dialog_set_font_name (GtkFontSelectionDialog *fsd, const gchar *fontname);
 void       gtk_font_selection_dialog_set_preview_text (GtkFontSelectionDialog *fsd, const gchar *text);
+const gchar *gtk_font_selection_dialog_get_preview_text (GtkFontSelectionDialog *fsd);
+GtkWidget *gtk_font_selection_dialog_get_font_selection (GtkFontSelectionDialog *fsd);
+GtkWidget *gtk_font_selection_dialog_get_ok_button (GtkFontSelectionDialog *fsd);
+GtkWidget *gtk_font_selection_dialog_get_cancel_button (GtkFontSelectionDialog *fsd);
+
+/* ---------- GtkFontSelection (GTK 2): the font chooser as a widget ---------- */
+typedef struct _GtkFontSelection { GtkVBox parent_instance; } GtkFontSelection;
+typedef struct { GtkVBoxClass parent_class; } GtkFontSelectionClass;
+#define GTK_TYPE_FONT_SELECTION  (gtk_font_selection_get_type ())
+#define GTK_FONT_SELECTION(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FONT_SELECTION, GtkFontSelection))
+#define GTK_IS_FONT_SELECTION(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FONT_SELECTION))
+GType        gtk_font_selection_get_type (void) G_GNUC_CONST;
+GtkWidget   *gtk_font_selection_new (void);
+gchar       *gtk_font_selection_get_font_name (GtkFontSelection *fontsel);
+gboolean     gtk_font_selection_set_font_name (GtkFontSelection *fontsel, const gchar *fontname);
+const gchar *gtk_font_selection_get_preview_text (GtkFontSelection *fontsel);
+void         gtk_font_selection_set_preview_text (GtkFontSelection *fontsel, const gchar *text);
+gint         gtk_font_selection_get_size (GtkFontSelection *fontsel);
 
 /* ---------- misc GTK 2 calls ---------- */
 void           gtk_button_box_set_child_secondary (GtkButtonBox *widget, GtkWidget *child, gboolean is_secondary);
@@ -1112,6 +1130,173 @@ void        gdk_window_get_root_coords (GdkWindow *window, gint x, gint y, gint 
 GdkPixmap  *gdk_offscreen_window_get_pixmap (GdkWindow *window);
 GdkRegion  *gdk_pango_layout_get_clip_region (PangoLayout *layout, gint x_origin, gint y_origin,
                                               const gint *index_ranges, gint n_ranges);
+
+/* GTK 4 clipboard: GdkClipboard (on QClipboard), GdkContentProvider and
+ * GdkContentFormats; contents are text, URIs (GFile, GdkFileList is a
+ * GSList of GFile), or bytes under any MIME type */
+typedef struct _GdkContentFormats GdkContentFormats;
+typedef struct _GdkContentFormatsBuilder GdkContentFormatsBuilder;
+typedef struct _GdkContentProvider GdkContentProvider;
+typedef struct _GdkContentProviderClass GdkContentProviderClass;
+struct _GdkContentProvider { GObject parent; };
+struct _GdkContentProviderClass {
+  GObjectClass parent_class;
+  void (*content_changed) (GdkContentProvider *provider);
+  void (*attach_clipboard) (GdkContentProvider *provider, gpointer clipboard);
+  void (*detach_clipboard) (GdkContentProvider *provider, gpointer clipboard);
+  GdkContentFormats *(*ref_formats) (GdkContentProvider *provider);
+  GdkContentFormats *(*ref_storable_formats) (GdkContentProvider *provider);
+  void (*write_mime_type_async) (GdkContentProvider *provider, const char *mime_type, GOutputStream *stream,
+                                 int io_priority, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+  gboolean (*write_mime_type_finish) (GdkContentProvider *provider, GAsyncResult *result, GError **error);
+  gboolean (*get_value) (GdkContentProvider *provider, GValue *value, GError **error);
+  gpointer padding[8];
+};
+typedef struct _GdkClipboard GdkClipboard;
+#define GDK_TYPE_CLIPBOARD          (gdk_clipboard_get_type ())
+#define GDK_CLIPBOARD(o)            (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_CLIPBOARD, GdkClipboard))
+#define GDK_IS_CLIPBOARD(o)         (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_CLIPBOARD))
+#define GDK_TYPE_CONTENT_PROVIDER   (gdk_content_provider_get_type ())
+#define GDK_CONTENT_PROVIDER(o)     (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_CONTENT_PROVIDER, GdkContentProvider))
+#define GDK_IS_CONTENT_PROVIDER(o)  (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_CONTENT_PROVIDER))
+#define GDK_CONTENT_PROVIDER_GET_CLASS(o) (G_TYPE_INSTANCE_GET_CLASS ((o), GDK_TYPE_CONTENT_PROVIDER, GdkContentProviderClass))
+#define GDK_TYPE_CONTENT_FORMATS    (gdk_content_formats_get_type ())
+#define GDK_TYPE_FILE_LIST          (gdk_file_list_get_type ())
+typedef struct _GdkFileList GdkFileList;
+GType               gdk_clipboard_get_type (void) G_GNUC_CONST;
+GType               gdk_content_provider_get_type (void) G_GNUC_CONST;
+GType               gdk_content_formats_get_type (void) G_GNUC_CONST;
+GType               gdk_file_list_get_type (void) G_GNUC_CONST;
+GdkContentFormats  *gdk_content_formats_new (const char **mime_types, guint n_mime_types);
+GdkContentFormats  *gdk_content_formats_new_for_gtype (GType type);
+GdkContentFormats  *gdk_content_formats_ref (GdkContentFormats *formats);
+void                gdk_content_formats_unref (GdkContentFormats *formats);
+const char * const *gdk_content_formats_get_mime_types (GdkContentFormats *formats, gsize *n_mime_types);
+const GType        *gdk_content_formats_get_gtypes (GdkContentFormats *formats, gsize *n_gtypes);
+gboolean            gdk_content_formats_contain_mime_type (GdkContentFormats *formats, const char *mime_type);
+gboolean            gdk_content_formats_contain_gtype (GdkContentFormats *formats, GType type);
+gboolean            gdk_content_formats_match (GdkContentFormats *first, GdkContentFormats *second);
+const char         *gdk_content_formats_match_mime_type (GdkContentFormats *first, GdkContentFormats *second);
+GdkContentFormats  *gdk_content_formats_union (GdkContentFormats *first, GdkContentFormats *second);
+char               *gdk_content_formats_to_string (GdkContentFormats *formats);
+gboolean            gdk_content_formats_is_empty (GdkContentFormats *formats);
+GdkContentFormatsBuilder *gdk_content_formats_builder_new (void);
+void                gdk_content_formats_builder_add_mime_type (GdkContentFormatsBuilder *builder, const char *mime_type);
+void                gdk_content_formats_builder_add_gtype (GdkContentFormatsBuilder *builder, GType type);
+void                gdk_content_formats_builder_add_formats (GdkContentFormatsBuilder *builder, GdkContentFormats *formats);
+GdkContentFormats  *gdk_content_formats_builder_free_to_formats (GdkContentFormatsBuilder *builder);
+GdkContentFormats  *gdk_content_formats_builder_to_formats (GdkContentFormatsBuilder *builder);
+void                gdk_content_formats_builder_unref (GdkContentFormatsBuilder *builder);
+GdkContentProvider *gdk_content_provider_new_for_value (const GValue *value);
+GdkContentProvider *gdk_content_provider_new_typed (GType type, ...);
+GdkContentProvider *gdk_content_provider_new_for_bytes (const char *mime_type, GBytes *bytes);
+GdkContentProvider *gdk_content_provider_new_union (GdkContentProvider **providers, gsize n_providers);
+GdkContentFormats  *gdk_content_provider_ref_formats (GdkContentProvider *provider);
+GdkContentFormats  *gdk_content_provider_ref_storable_formats (GdkContentProvider *provider);
+void                gdk_content_provider_content_changed (GdkContentProvider *provider);
+gboolean            gdk_content_provider_get_value (GdkContentProvider *provider, GValue *value, GError **error);
+void                gdk_content_provider_write_mime_type_async (GdkContentProvider *provider, const char *mime_type,
+                                                                GOutputStream *stream, int io_priority, GCancellable *cancellable,
+                                                                GAsyncReadyCallback callback, gpointer user_data);
+gboolean            gdk_content_provider_write_mime_type_finish (GdkContentProvider *provider, GAsyncResult *result, GError **error);
+GdkFileList        *gdk_file_list_new_from_list (GSList *files);
+GdkFileList        *gdk_file_list_new_from_array (GFile **files, gsize n_files);
+GSList             *gdk_file_list_get_files (GdkFileList *file_list);
+GdkClipboard       *gdk_display_get_clipboard (GdkDisplay *display);
+GdkClipboard       *gdk_display_get_primary_clipboard (GdkDisplay *display);
+GdkClipboard       *gtkqt_widget_get_clipboard4 (GtkWidget *widget);
+GdkClipboard       *gtkqt_widget_get_primary_clipboard4 (GtkWidget *widget);
+#if GTKQT_API_VERSION >= 4
+#define gtk_widget_get_clipboard(w)          gtkqt_widget_get_clipboard4 (GTK_WIDGET (w))
+#define gtk_widget_get_primary_clipboard(w)  gtkqt_widget_get_primary_clipboard4 (GTK_WIDGET (w))
+#endif
+GdkDisplay         *gdk_clipboard_get_display (GdkClipboard *clipboard);
+GdkContentFormats  *gdk_clipboard_get_formats (GdkClipboard *clipboard);
+gboolean            gdk_clipboard_is_local (GdkClipboard *clipboard);
+GdkContentProvider *gdk_clipboard_get_content (GdkClipboard *clipboard);
+gboolean            gdk_clipboard_set_content (GdkClipboard *clipboard, GdkContentProvider *provider);
+void                gdk_clipboard_set (GdkClipboard *clipboard, GType type, ...);
+void                gdk_clipboard_set_value (GdkClipboard *clipboard, const GValue *value);
+void                gdk_clipboard_set_text (GdkClipboard *clipboard, const char *text);
+void                gdk_clipboard_store_async (GdkClipboard *clipboard, int io_priority, GCancellable *cancellable,
+                                               GAsyncReadyCallback callback, gpointer user_data);
+gboolean            gdk_clipboard_store_finish (GdkClipboard *clipboard, GAsyncResult *result, GError **error);
+void                gdk_clipboard_read_async (GdkClipboard *clipboard, const char **mime_types, int io_priority,
+                                              GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+GInputStream       *gdk_clipboard_read_finish (GdkClipboard *clipboard, GAsyncResult *result, const char **out_mime_type, GError **error);
+void                gdk_clipboard_read_value_async (GdkClipboard *clipboard, GType type, int io_priority,
+                                                    GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+const GValue       *gdk_clipboard_read_value_finish (GdkClipboard *clipboard, GAsyncResult *result, GError **error);
+void                gdk_clipboard_read_text_async (GdkClipboard *clipboard, GCancellable *cancellable,
+                                                   GAsyncReadyCallback callback, gpointer user_data);
+char               *gdk_clipboard_read_text_finish (GdkClipboard *clipboard, GAsyncResult *result, GError **error);
+
+/* GTK 4 drag and drop: GtkDragSource, GtkDropTarget, GdkDrag, GdkDrop */
+typedef struct _GdkDrag GdkDrag;
+typedef struct _GdkDrop GdkDrop;
+typedef struct _GdkPaintable GdkPaintable;
+typedef GtkEventController GtkDragSource;
+typedef GtkEventController GtkDropTarget;
+typedef enum { GDK_DRAG_CANCEL_NO_TARGET, GDK_DRAG_CANCEL_USER_CANCELLED, GDK_DRAG_CANCEL_ERROR } GdkDragCancelReason;
+#define GDK_TYPE_DRAG_ACTION     (gdk_drag_action_get_type ())
+#define GDK_TYPE_DRAG            (gdk_drag_get_type ())
+#define GDK_DRAG(o)              (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_DRAG, GdkDrag))
+#define GDK_IS_DRAG(o)           (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_DRAG))
+#define GDK_TYPE_DROP            (gdk_drop_get_type ())
+#define GDK_DROP(o)              (G_TYPE_CHECK_INSTANCE_CAST ((o), GDK_TYPE_DROP, GdkDrop))
+#define GDK_IS_DROP(o)           (G_TYPE_CHECK_INSTANCE_TYPE ((o), GDK_TYPE_DROP))
+#define GTK_TYPE_DRAG_SOURCE     (gtk_drag_source_get_type ())
+#define GTK_DRAG_SOURCE(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_DRAG_SOURCE, GtkDragSource))
+#define GTK_IS_DRAG_SOURCE(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_DRAG_SOURCE))
+#define GTK_TYPE_DROP_TARGET     (gtk_drop_target_get_type ())
+#define GTK_DROP_TARGET(o)       (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_DROP_TARGET, GtkDropTarget))
+#define GTK_IS_DROP_TARGET(o)    (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_DROP_TARGET))
+GType               gdk_drag_action_get_type (void) G_GNUC_CONST;
+GType               gdk_drag_get_type (void) G_GNUC_CONST;
+GType               gdk_drop_get_type (void) G_GNUC_CONST;
+GType               gtk_drag_source_get_type (void) G_GNUC_CONST;
+GType               gtk_drop_target_get_type (void) G_GNUC_CONST;
+GtkDragSource      *gtk_drag_source_new (void);
+void                gtk_drag_source_set_content (GtkDragSource *source, GdkContentProvider *content);
+GdkContentProvider *gtk_drag_source_get_content (GtkDragSource *source);
+void                gtk_drag_source_set_actions (GtkDragSource *source, GdkDragAction actions);
+GdkDragAction       gtk_drag_source_get_actions (GtkDragSource *source);
+void                gtk_drag_source_set_icon (GtkDragSource *source, GdkPaintable *paintable, int hot_x, int hot_y);
+void                gtk_drag_source_drag_cancel (GtkDragSource *source);
+GdkDrag            *gtk_drag_source_get_drag (GtkDragSource *source);
+GtkDropTarget      *gtk_drop_target_new (GType type, GdkDragAction actions);
+void                gtk_drop_target_set_gtypes (GtkDropTarget *self, GType *types, gsize n_types);
+const GType        *gtk_drop_target_get_gtypes (GtkDropTarget *self, gsize *n_types);
+GdkContentFormats  *gtk_drop_target_get_formats (GtkDropTarget *self);
+void                gtk_drop_target_set_actions (GtkDropTarget *self, GdkDragAction actions);
+GdkDragAction       gtk_drop_target_get_actions (GtkDropTarget *self);
+void                gtk_drop_target_set_preload (GtkDropTarget *self, gboolean preload);
+gboolean            gtk_drop_target_get_preload (GtkDropTarget *self);
+GdkDrop            *gtk_drop_target_get_current_drop (GtkDropTarget *self);
+GdkDrop            *gtk_drop_target_get_drop (GtkDropTarget *self);
+const GValue       *gtk_drop_target_get_value (GtkDropTarget *self);
+void                gtk_drop_target_reject (GtkDropTarget *self);
+GdkContentProvider *gdk_drag_get_content (GdkDrag *drag);
+GdkDragAction       gdk_drag_get_actions (GdkDrag *drag);
+GdkDragAction       gdk_drag_get_selected_action (GdkDrag *drag);
+GdkContentFormats  *gdk_drag_get_formats (GdkDrag *drag);
+GdkDisplay         *gdk_drag_get_display (GdkDrag *drag);
+GdkDevice          *gdk_drag_get_device (GdkDrag *drag);
+void                gdk_drag_drop_done (GdkDrag *drag, gboolean success);
+void                gdk_drag_set_hotspot (GdkDrag *drag, int hot_x, int hot_y);
+GdkContentFormats  *gdk_drop_get_formats (GdkDrop *self);
+GdkDragAction       gdk_drop_get_actions (GdkDrop *self);
+GdkDrag            *gdk_drop_get_drag (GdkDrop *self);
+GdkDisplay         *gdk_drop_get_display (GdkDrop *self);
+GdkDevice          *gdk_drop_get_device (GdkDrop *self);
+void                gdk_drop_status (GdkDrop *self, GdkDragAction actions, GdkDragAction preferred);
+void                gdk_drop_finish (GdkDrop *self, GdkDragAction action);
+void                gdk_drop_read_value_async (GdkDrop *self, GType type, int io_priority, GCancellable *cancellable,
+                                               GAsyncReadyCallback callback, gpointer user_data);
+const GValue       *gdk_drop_read_value_finish (GdkDrop *self, GAsyncResult *result, GError **error);
+void                gdk_drop_read_async (GdkDrop *self, const char **mime_types, int io_priority, GCancellable *cancellable,
+                                         GAsyncReadyCallback callback, gpointer user_data);
+GInputStream       *gdk_drop_read_finish (GdkDrop *self, GAsyncResult *result, const char **out_mime_type, GError **error);
 
 G_END_DECLS
 

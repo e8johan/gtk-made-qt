@@ -34,6 +34,32 @@ static void gtk_dialog_init (GtkDialog *d)
   gtk_widget_show (d->vbox);
 }
 
+static void file_dialog_take_actions (GtkWidget *w, gpointer)
+{
+  GtkDialog *d = GTK_DIALOG (w);
+  auto *fd = gtkqt_q<QFileDialog> (w);
+  auto *box = fd ? fd->findChild<QDialogButtonBox *> (QStringLiteral ("buttonBox")) : nullptr;
+  /* GTK's save dialog starts in the name field, the name selected up to
+   * its extension: typing replaces it */
+  if (fd && fd->acceptMode () == QFileDialog::AcceptSave)
+    QTimer::singleShot (0, fd, [fd] {
+      auto *e = fd->findChild<QLineEdit *> (QStringLiteral ("fileNameEdit"));
+      if (!e) return;
+      e->setFocus (Qt::OtherFocusReason);
+      int dot = e->text ().lastIndexOf ('.');
+      e->setSelection (0, dot > 0 ? dot : e->text ().size ());
+    });
+  if (!box || !d->action_area) return;
+  for (GList *l = d->action_area->priv->children; l; l = l->next) {
+    auto *child = (GtkWidget *) l->data;
+    auto *qb = qobject_cast<QAbstractButton *> (gtkqt_qw (child));
+    if (!qb || box->buttons ().contains (qb)) continue;
+    bool secondary = GTK_IS_BUTTON_BOX (d->action_area) && gtk_button_box_get_child_secondary (GTK_BUTTON_BOX (d->action_area), child);
+    box->addButton (qb, secondary ? QDialogButtonBox::HelpRole : QDialogButtonBox::ActionRole);
+    qb->setVisible (gtk_widget_get_visible (child));
+  }
+}
+
 /* the Qt window exists now (the class's own create hook): put the box in */
 static void dialog_constructed (GObject *o)
 {
@@ -43,7 +69,10 @@ static void dialog_constructed (GObject *o)
     gtk_container_add (GTK_CONTAINER (d), d->vbox);
     g_object_unref (d->vbox);   /* the window holds it now */
   }
-  /* file chooser: Qt draws everything itself; the box stays ours */
+  /* file chooser: Qt draws everything itself; the box stays ours, but
+   * buttons the program packs into its action area itself (GIMP's Help)
+   * go to Qt's button box when the dialog is shown */
+  else if (qw) g_signal_connect (d, "show", G_CALLBACK (file_dialog_take_actions), nullptr);
 }
 
 static void dialog_dispose (GObject *o)
@@ -177,6 +206,18 @@ void gtk_dialog_add_action_widget (GtkDialog *dialog, GtkWidget *child, gint res
       if (const char *label = gtk_button_get_label (GTK_BUTTON (child))) {
         QString text = g_str_has_prefix (label, "gtk-") ? gtkqt_stock_label (label) : gtkqt_mnemonic (label);
         fd->setLabelText (QFileDialog::Accept, text.remove ('&'));
+      }
+    } else if (response_id == GTK_RESPONSE_HELP) {
+      /* a button of its own (GIMP's file dialogs have Help): in the
+       * dialog's button box, apart at the start as GTK puts it */
+      auto *box = fd->findChild<QDialogButtonBox *> (QStringLiteral ("buttonBox"));
+      auto *qb = qobject_cast<QAbstractButton *> (gtkqt_qw (child));
+      if (box && qb) {
+        g_object_ref_sink (child);
+        g_object_set_data_full (G_OBJECT (dialog), "gtkqt-help-action", child, g_object_unref);
+        box->addButton (qb, QDialogButtonBox::HelpRole);
+        qb->setVisible (gtk_widget_get_visible (child));
+        return;
       }
     } else {
       g_object_set_data (G_OBJECT (dialog), "gtkqt-cancel-id", GINT_TO_POINTER (response_id));
@@ -669,13 +710,42 @@ static void file_dialog_connect (GtkWidget *w, QFileDialog *fd)
 
 /* GTK's filter rules on the dialog's file list: globs, and mime types by
  * content type with inheritance (Qt's name filters only know globs) */
+/* a glob as GTK reads it (fnmatch): * ? [set] [!set]; ours, since Qt's
+ * conversion leaves "[..]" (GIMP's "*.[xX][cC][fF][..][gG][zZ]"), which
+ * PCRE takes for a collating element */
+static QRegularExpression glob_regex (const QString &glob)
+{
+  QString re;
+  for (int i = 0; i < glob.size (); i++) {
+    QChar c = glob[i];
+    if (c == '*') re += QStringLiteral (".*");
+    else if (c == '?') re += '.';
+    else if (c == '[') {
+      int j = i + 1;
+      if (j < glob.size () && (glob[j] == '!' || glob[j] == '^')) j++;
+      if (j < glob.size () && glob[j] == ']') j++;
+      while (j < glob.size () && glob[j] != ']') j++;
+      if (j >= glob.size ()) { re += QStringLiteral ("\\["); continue; }
+      QString set = glob.mid (i + 1, j - i - 1);
+      bool neg = set.startsWith ('!') || set.startsWith ('^');
+      if (neg) set.remove (0, 1);
+      QString body;
+      for (QChar s : set) body += s == '-' ? QStringLiteral ("-") : (s.isLetterOrNumber () ? QString (s) : QStringLiteral ("\\") + s);
+      re += '[' + QString (neg ? "^" : "") + body + ']';
+      i = j;
+    } else re += QRegularExpression::escape (QString (c));
+  }
+  return QRegularExpression (QRegularExpression::anchoredPattern (re));
+}
+
 static bool filter_matches (GtkFileFilter *f, const QFileInfo &fi)
 {
+  static QHash<QString, QRegularExpression> compiled;   /* programs give hundreds (GIMP) */
   for (guint i = 0; i < f->patterns->len; i++) {
-    QRegularExpression re (QRegularExpression::wildcardToRegularExpression (gtkqt_str ((const char *) f->patterns->pdata[i]),
-                                                                            QRegularExpression::UnanchoredWildcardConversion));
-    QRegularExpression anchored (QRegularExpression::anchoredPattern (re.pattern ()));
-    if (anchored.match (fi.fileName ()).hasMatch ()) return true;
+    QString pat = gtkqt_str ((const char *) f->patterns->pdata[i]);
+    auto it = compiled.find (pat);
+    if (it == compiled.end ()) it = compiled.insert (pat, glob_regex (pat));
+    if (it->match (fi.fileName ()).hasMatch ()) return true;
   }
   if (!f->mime_types->len) return false;
   static QMimeDatabase db;
@@ -687,12 +757,51 @@ static bool filter_matches (GtkFileFilter *f, const QFileInfo &fi)
   return false;
 }
 
+/* GTK 2/3: whether a file passes, from what the caller knows of it */
+extern "C" gboolean gtk_file_filter_filter (GtkFileFilter *f, const GtkFileFilterInfo *info)
+{
+  if (!f || !info) return FALSE;
+  const gchar *name = (info->contains & GTK_FILE_FILTER_DISPLAY_NAME) && info->display_name ? info->display_name
+                      : (info->contains & GTK_FILE_FILTER_FILENAME) && info->filename ? info->filename : nullptr;
+  if (name) {
+    QString base = QFileInfo (QString::fromUtf8 (name)).fileName ();
+    for (guint i = 0; i < f->patterns->len; i++)
+      if (glob_regex (gtkqt_str ((const char *) f->patterns->pdata[i])).match (base).hasMatch ()) return TRUE;
+  }
+  if ((info->contains & GTK_FILE_FILTER_MIME_TYPE) && info->mime_type) {
+    static QMimeDatabase db;
+    QMimeType t = db.mimeTypeForName (QString::fromUtf8 (info->mime_type));
+    for (guint i = 0; i < f->mime_types->len; i++) {
+      QString m = gtkqt_str ((const char *) f->mime_types->pdata[i]);
+      if (m.endsWith ("/*") ? QString::fromUtf8 (info->mime_type).startsWith (m.chopped (1)) : (t.isValid () ? t.inherits (m) : m == info->mime_type))
+        return TRUE;
+    }
+  }
+  return FALSE;
+}
+extern "C" GtkFileFilterFlags gtk_file_filter_get_needed (GtkFileFilter *f)
+{
+  int n = GTK_FILE_FILTER_DISPLAY_NAME;
+  if (f && f->mime_types->len) n |= GTK_FILE_FILTER_MIME_TYPE;
+  return (GtkFileFilterFlags) n;
+}
+
 namespace {
 class GtkQtFileFilterProxy : public QSortFilterProxyModel {
 public:
   QFileDialog *fd;
   explicit GtkQtFileFilterProxy (QFileDialog *d) : QSortFilterProxyModel (d), fd (d) {}
 protected:
+  /* folders first, as GTK lists them (and QFileSystemModel itself does) */
+  bool lessThan (const QModelIndex &l, const QModelIndex &r) const override
+  {
+    if (auto *fsm = qobject_cast<QFileSystemModel *> (sourceModel ())) {
+      bool ld = fsm->isDir (l), rd = fsm->isDir (r);
+      if (ld != rd) return sortOrder () == Qt::AscendingOrder ? ld : rd;
+      if (l.column () == 0) return QString::localeAwareCompare (fsm->fileName (l), fsm->fileName (r)) < 0;
+    }
+    return QSortFilterProxyModel::lessThan (l, r);
+  }
   bool filterAcceptsRow (int row, const QModelIndex &parent) const override
   {
     auto *fsm = qobject_cast<QFileSystemModel *> (sourceModel ());
@@ -701,6 +810,8 @@ protected:
     QFileInfo fi = fsm->fileInfo (idx);
     if (fi.isDir ()) return true;
     auto *owner = (GObject *) fd->property ("_gtkqt_filter_owner").value<void *> ();
+    /* a filter the program set without listing it */
+    if (auto *only = owner ? (GtkFileFilter *) g_object_get_data (owner, "gtkqt-filter-unlisted") : nullptr) return filter_matches (only, fi);
     auto *a = owner ? (GPtrArray *) g_object_get_data (owner, "gtkqt-filters") : nullptr;
     if (!a || !a->len) return true;
     QString cur = fd->selectedNameFilter ();
@@ -1014,7 +1125,27 @@ void gtk_file_chooser_set_current_name (GtkFileChooser *c, const gchar *name) { 
 gboolean gtk_file_chooser_set_filename (GtkFileChooser *c, const char *filename)
 {
   if (is_file_button (c)) button_set_path (GTK_WIDGET (c), filename, false);
-  if (QFileDialog *fd = chooser (c)) fd->selectFile (gtkqt_str (filename));
+  if (QFileDialog *fd = chooser (c)) {
+    QString path = gtkqt_str (filename);
+    fd->selectFile (path);
+    /* the folder's list loads later: select the file (and so show its
+     * preview, as GTK does) once it is there */
+    if (auto *fsm = fd->findChild<QFileSystemModel *> (); fsm && !QFileInfo (path).isDir () && !path.isEmpty ()) {
+      auto *once = new QMetaObject::Connection;
+      GtkWidget *cw = GTK_WIDGET (c);
+      *once = QObject::connect (fsm, &QFileSystemModel::directoryLoaded, fd, [fd, cw, path, once] (const QString &dir) {
+        if (QFileInfo (path).absolutePath () != QFileInfo (dir).absoluteFilePath ()) return;
+        QObject::disconnect (*once);
+        delete once;
+        if (fd->selectedFiles ().value (0) != path) return;
+        fd->selectFile (path);
+        /* Qt selects without making it current: tell the program */
+        g_object_set_data_full (G_OBJECT (cw), "gtkqt-preview", g_strdup (path.toUtf8 ().constData ()), g_free);
+        g_signal_emit_by_name (cw, "selection-changed");
+        g_signal_emit_by_name (cw, "update-preview");
+      });
+    }
+  }
   return TRUE;
 }
 gboolean gtk_file_chooser_set_current_folder (GtkFileChooser *c, const gchar *filename)
@@ -1172,9 +1303,17 @@ static GPtrArray *chooser_filters (GtkFileChooser *c)
   return a;
 }
 
+/* GTK shows the file type choice only when the program lists filters */
+static void file_type_row (QFileDialog *fd, bool shown)
+{
+  for (const char *n : { "fileTypeCombo", "fileTypeLabel" })
+    if (auto *w = fd->findChild<QWidget *> (QLatin1String (n))) w->setVisible (shown);
+}
+
 void gtk_file_chooser_add_filter (GtkFileChooser *c, GtkFileFilter *filter)
 {
   QFileDialog *fd = chooser (c);
+  if (fd) file_type_row (fd, true);
   g_ptr_array_add (chooser_filters (c), g_object_ref_sink (filter));
   if (fd) file_dialog_use_filters (fd, G_OBJECT (c));
   if (fd) fd->setNameFilters (fd->nameFilters ().filter (QRegularExpression (".")) << filter_string (filter));
@@ -1188,11 +1327,23 @@ void gtk_file_chooser_add_filter (GtkFileChooser *c, GtkFileFilter *filter)
 
 void gtk_file_chooser_set_filter (GtkFileChooser *c, GtkFileFilter *filter)
 {
-  if (QFileDialog *fd = chooser (c)) fd->selectNameFilter (filter_string (filter));
+  QFileDialog *fd = chooser (c);
+  GPtrArray *a = chooser_filters (c);
+  bool listed = filter && a && g_ptr_array_find (a, filter, nullptr);
+  /* GTK takes a filter that is not in the list too (GIMP's file dialogs
+   * set one for the chosen file type): the list shows what it matches */
+  if (!listed && filter) g_object_set_data_full (G_OBJECT (c), "gtkqt-filter-unlisted", g_object_ref_sink (filter), g_object_unref);
+  else g_object_set_data (G_OBJECT (c), "gtkqt-filter-unlisted", nullptr);
+  if (!fd) return;
+  if (listed) fd->selectNameFilter (filter_string (filter));
+  file_dialog_use_filters (fd, G_OBJECT (c));
+  if (!a || !a->len) file_type_row (fd, false);
+  if (auto *proxy = dynamic_cast<GtkQtFileFilterProxy *> (fd->proxyModel ())) proxy->invalidate ();
 }
 
 GtkFileFilter *gtk_file_chooser_get_filter (GtkFileChooser *c)
 {
+  if (auto *f = (GtkFileFilter *) g_object_get_data (G_OBJECT (c), "gtkqt-filter-unlisted")) return f;
   QFileDialog *fd = chooser (c);
   GPtrArray *a = chooser_filters (c);
   if (!fd || !a->len) return nullptr;
@@ -1819,15 +1970,18 @@ void gtk_font_button_set_use_font (GtkFontButton *b, gboolean v) { font_button_f
 void gtk_font_button_set_use_size (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-use-size", v); }
 void gtk_font_button_set_show_style (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-hide-style", !v); }
 void gtk_font_button_set_show_size (GtkFontButton *b, gboolean v) { font_button_flag (b, "gtkqt-hide-size", !v); }
+/* the font choosers built on a QFontDialog (gtk2.cpp) */
+gchar   *gtkqt_fontsel_get (GtkWidget *w);
+gboolean gtkqt_fontsel_set (GtkWidget *w, const gchar *fontname);
 gchar *gtk_font_chooser_get_font (GtkFontChooser *c)
 {
-  if (GTK_IS_FONT_SELECTION_DIALOG (c)) return gtk_font_selection_dialog_get_font_name (GTK_FONT_SELECTION_DIALOG (c));
-  return GTK_IS_FONT_BUTTON (c) ? g_strdup (gtk_font_button_get_font_name (GTK_FONT_BUTTON (c))) : nullptr;
+  if (GTK_IS_FONT_BUTTON (c)) return g_strdup (gtk_font_button_get_font_name (GTK_FONT_BUTTON (c)));
+  return gtkqt_fontsel_get (GTK_WIDGET (c));
 }
 void gtk_font_chooser_set_font (GtkFontChooser *c, const gchar *fontname)
 {
-  if (GTK_IS_FONT_SELECTION_DIALOG (c)) gtk_font_selection_dialog_set_font_name (GTK_FONT_SELECTION_DIALOG (c), fontname);
-  else if (GTK_IS_FONT_BUTTON (c)) gtk_font_button_set_font_name (GTK_FONT_BUTTON (c), fontname);
+  if (GTK_IS_FONT_BUTTON (c)) gtk_font_button_set_font_name (GTK_FONT_BUTTON (c), fontname);
+  else gtkqt_fontsel_set (GTK_WIDGET (c), fontname);
 }
 PangoFontDescription *gtk_font_chooser_get_font_desc (GtkFontChooser *c)
 {
@@ -1842,8 +1996,6 @@ void gtk_font_chooser_set_font_desc (GtkFontChooser *c, const PangoFontDescripti
   gtk_font_chooser_set_font (c, name);
   g_free (name);
 }
-void gtk_font_chooser_set_preview_text (GtkFontChooser *, const gchar *) {}
-void gtk_font_chooser_set_show_preview_entry (GtkFontChooser *, gboolean) {}
 } /* extern "C" */
 
 extern "C" {

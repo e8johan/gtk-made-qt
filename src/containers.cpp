@@ -394,7 +394,14 @@ static void window_place (GtkWidget *w, bool again)
     if (QScreen *s = QGuiApplication::primaryScreen ())
       qw->move (s->availableGeometry ().center () - QPoint (sz.width () / 2, sz.height () / 2));
   } else if (d->position == GTK_WIN_POS_MOUSE) {
-    qw->move (QCursor::pos () - QPoint (sz.width () / 2, sz.height () / 2));
+    /* under the pointer, but on its screen, as GTK clamps it (GIMP's dialogs) */
+    QPoint p = QCursor::pos () - QPoint (sz.width () / 2, sz.height () / 2);
+    if (QScreen *s = QGuiApplication::screenAt (QCursor::pos ()) ? QGuiApplication::screenAt (QCursor::pos ()) : QGuiApplication::primaryScreen ()) {
+      QRect a = s->availableGeometry ();
+      p.setX (qMax (a.left (), qMin (p.x (), a.right () + 1 - sz.width ())));
+      p.setY (qMax (a.top (), qMin (p.y (), a.bottom () + 1 - sz.height ())));
+    }
+    qw->move (p);
   }
   d->placed_pos = qw->pos ();
 }
@@ -1546,7 +1553,13 @@ public:
   {
     if (isFlat ()) return true;
     auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
-    if (!gw || gtkqt_api < 3) return false;
+    if (!gw) return false;
+    /* GTK 2: a subclass with its own expose handler draws itself (GIMP
+     * 2.10's GimpFrame chains past GtkFrame, so it has no shadow) */
+    if (gtkqt_api < 3) {
+      auto *fk = (GtkWidgetClass *) g_type_class_peek (GTK_TYPE_FRAME);
+      return fk && G_OBJECT_TYPE (gw) != GTK_TYPE_FRAME && GTK_WIDGET_GET_CLASS (gw)->expose_event != fk->expose_event;
+    }
     const GtkQtCssBox &b = border_cache.get (gw, { "border" });
     return b.set && !b.border[0] && !b.border[1] && !b.border[2] && !b.border[3] && !b.padding[0] && !b.padding[1] && !b.padding[2] && !b.padding[3];
   }
@@ -1577,9 +1590,19 @@ public:
     QStyleOptionGroupBox opt;
     initStyleOption (&opt);
     if (borderless ()) opt.subControls &= ~QStyle::SC_GroupBoxFrame;
-    if (bold_title) { QFont f = font (); f.setBold (true); p.setFont (f); }
+    if (bold_title) { QFont f = font (); f.setBold (true); p.setFont (f); opt.fontMetrics = QFontMetrics (f); }
     p.drawComplexControl (QStyle::CC_GroupBox, opt);
   }
+  /* a bold title is wider than Qt measures it */
+  int bold_extra () const
+  {
+    if (!bold_title || title ().isEmpty ()) return 0;
+    QFont f = font ();
+    f.setBold (true);
+    return qMax (0, QFontMetrics (f).horizontalAdvance (title ()) - fontMetrics ().horizontalAdvance (title ()));
+  }
+  QSize minimumSizeHint () const override { QSize s = QGroupBox::minimumSizeHint (); s.rwidth () += bold_extra (); return s; }
+  QSize sizeHint () const override { QSize s = QGroupBox::sizeHint (); s.rwidth () += bold_extra (); return s; }
 };
 
 static QObject *frame_create (GtkWidget *)
@@ -1628,7 +1651,14 @@ static void gtk_frame_class_init (GtkFrameClass *klass)
               [] (GObject *o, const GValue *v) { gtk_frame_set_shadow_type (GTK_FRAME (o), (GtkShadowType) g_value_get_enum (v)); },
               [] (GObject *o, GValue *v) { g_value_set_enum (v, gtk_frame_get_shadow_type (GTK_FRAME (o))); });
   gtkqt_prop (klass, g_param_spec_float ("label-xalign", nullptr, nullptr, 0, 1, 0, RW),
-              [] (GObject *o, const GValue *v) { gtk_frame_set_label_align (GTK_FRAME (o), g_value_get_float (v), 0.5); }, nullptr);
+              [] (GObject *o, const GValue *v) { gtk_frame_set_label_align (GTK_FRAME (o), g_value_get_float (v), 0.5); },
+              [] (GObject *o, GValue *v) { gfloat x; gtk_frame_get_label_align (GTK_FRAME (o), &x, nullptr); g_value_set_float (v, x); });
+  gtkqt_prop (klass, g_param_spec_float ("label-yalign", nullptr, nullptr, 0, 1, 0.5, RW),
+              [] (GObject *, const GValue *) {},
+              [] (GObject *o, GValue *v) { gfloat y; gtk_frame_get_label_align (GTK_FRAME (o), nullptr, &y); g_value_set_float (v, y); });
+  gtkqt_prop (klass, g_param_spec_object ("label-widget", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
+              [] (GObject *o, const GValue *v) { gtk_frame_set_label_widget (GTK_FRAME (o), (GtkWidget *) g_value_get_object (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_frame_get_label_widget (GTK_FRAME (o))); });
 }
 
 static QObject *alignment_create (GtkWidget *)
@@ -1685,12 +1715,27 @@ GtkWidget *gtk_frame_new (const gchar *label)
   return w;
 }
 
-void gtk_frame_set_label (GtkFrame *frame, const gchar *label)
+static void frame_set_title (GtkFrame *frame, const gchar *label)
 {
   if (auto *g = gtkqt_q<QGroupBox> (GTK_WIDGET (frame))) {
     g->setTitle (gtkqt_str (label));
     if (auto *f = dynamic_cast<GtkQtFrame *> (g)) f->flat_margins ();
   }
+}
+
+/* as in GTK, the text becomes a GtkLabel, the frame's label widget (which
+ * shows as the title): programs ask for it, its size and its attributes
+ * (GIMP 2.10's frames place their child below it and make it bold) */
+void gtk_frame_set_label (GtkFrame *frame, const gchar *label)
+{
+  if (!label || !*label) { gtk_frame_set_label_widget (frame, nullptr); frame_set_title (frame, label); return; }
+  if (auto *old = (GtkWidget *) g_object_get_data (G_OBJECT (frame), "gtkqt-frame-title"); old && GTK_IS_LABEL (old)) {
+    gtk_label_set_text (GTK_LABEL (old), label);
+    return;
+  }
+  GtkWidget *l = gtk_label_new (label);
+  gtk_widget_show (l);
+  gtk_frame_set_label_widget (frame, l);
 }
 
 const gchar *gtk_frame_get_label (GtkFrame *frame)
@@ -1714,7 +1759,7 @@ static void frame_title_sync (GtkWidget *label, GParamSpec *pspec, GtkFrame *fra
 {
   if (pspec && strcmp (pspec->name, "label") && strcmp (pspec->name, "attributes") && strcmp (pspec->name, "use-markup")) return;
   if (g_object_get_data (G_OBJECT (frame), "gtkqt-frame-title") != label) return;
-  gtk_frame_set_label (frame, gtk_label_get_text (GTK_LABEL (label)));
+  frame_set_title (frame, gtk_label_get_text (GTK_LABEL (label)));
   auto *g = dynamic_cast<GtkQtFrame *> (gtkqt_q<QGroupBox> (GTK_WIDGET (frame)));
   if (!g) return;
   bool bold = attrs_bold (gtk_label_get_attributes (GTK_LABEL (label)));
@@ -1727,7 +1772,18 @@ static void frame_title_sync (GtkWidget *label, GParamSpec *pspec, GtkFrame *fra
   g->update ();
 }
 
+static void frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget);
+/* programs follow the label widget (GIMP 2.10's frames make it bold) */
 void gtk_frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
+{
+  GtkWidget *before = gtk_frame_get_label_widget (frame);
+  frame_set_label_widget (frame, label_widget);
+  if (gtk_frame_get_label_widget (frame) != before) {
+    g_object_notify (G_OBJECT (frame), "label-widget");
+    g_object_notify (G_OBJECT (frame), "label");
+  }
+}
+static void frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
 {
   GObject *o = G_OBJECT (frame);
   if (auto *old = (GtkWidget *) g_object_get_data (o, "gtkqt-frame-label")) {
@@ -1738,7 +1794,7 @@ void gtk_frame_set_label_widget (GtkFrame *frame, GtkWidget *label_widget)
     g_object_set_data (o, "gtkqt-frame-title", nullptr);
     g_object_unref (old);
   }
-  gtk_frame_set_label (frame, nullptr);
+  frame_set_title (frame, nullptr);
   if (!label_widget) return;
   if (GTK_IS_LABEL (label_widget)) {
     g_object_set_data (o, "gtkqt-frame-title", g_object_ref_sink (label_widget));
@@ -2216,6 +2272,24 @@ class GtkQtNotebook : public QTabWidget {
 public:
   GtkWidget *nb;
   explicit GtkQtNotebook (GtkWidget *w) : nb (w) { setTabBar (new GtkQtTabBar (w)); setAcceptDrops (true); }
+  /* without tabs (gtk_notebook_set_show_tabs) the notebook is as large as
+   * its pages; Qt counts the hidden bar too (GIMP 2.10's Preferences,
+   * whose bar holds every page's title, was 2500 px wide) */
+  QSize pages_size (bool min) const
+  {
+    QSize s;
+    for (int i = 0; i < count (); i++)
+      if (QWidget *p = widget (i)) {
+        if (p->sizePolicy ().verticalPolicy () == QSizePolicy::Ignored) continue;
+        s = s.expandedTo (min ? p->minimumSizeHint ().expandedTo (p->minimumSize ()) : p->sizeHint ().expandedTo (p->minimumSize ()));
+      }
+    QStyleOptionTabWidgetFrame opt;
+    initStyleOption (&opt);
+    opt.tabBarSize = QSize ();
+    return style ()->sizeFromContents (QStyle::CT_TabWidget, &opt, s, this);
+  }
+  QSize sizeHint () const override { return tabBar ()->isHidden () ? pages_size (false) : QTabWidget::sizeHint (); }
+  QSize minimumSizeHint () const override { return tabBar ()->isHidden () ? pages_size (true) : QTabWidget::minimumSizeHint (); }
   /* a tab is taken anywhere on the notebook, as in GTK */
   QPoint bar_pos (const QPointF &p) const { return tabBar ()->mapFrom (this, p.toPoint ()); }
   void dragEnterEvent (QDragEnterEvent *e) override
@@ -2614,7 +2688,7 @@ void gtk_notebook_set_tab_pos (GtkNotebook *notebook, GtkPositionType pos)
 void gtk_notebook_set_show_tabs (GtkNotebook *notebook, gboolean show_tabs)
 {
   notebook->show_tabs = show_tabs;
-  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) t->tabBar ()->setVisible (show_tabs);
+  if (auto *t = gtkqt_q<QTabWidget> (GTK_WIDGET (notebook))) { t->tabBar ()->setVisible (show_tabs); t->updateGeometry (); }
 }
 
 void gtk_notebook_set_show_border (GtkNotebook *notebook, gboolean show_border)

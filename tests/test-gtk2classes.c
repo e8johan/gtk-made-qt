@@ -65,9 +65,132 @@ static void uri_hook (GtkLinkButton *b, const gchar *link, gpointer d)
   hooked_uri = g_strdup (link);
 }
 
+static int combo_changes;
+static void combo_changed_cb (GtkComboBox *c, gpointer d) { (void) c; (void) d; combo_changes++; }
+
+static guint pixel_at (GtkWidget *w, int x, int y)
+{
+  GdkPixbuf *pb = gdk_pixbuf_get_from_drawable (NULL, gtk_widget_get_window (w), NULL, x, y, 0, 0, 1, 1);
+  if (!pb) return 0;
+  const guchar *d = gdk_pixbuf_get_pixels (pb);
+  guint v = (d[0] << 16) | (d[1] << 8) | d[2];
+  g_object_unref (pb);
+  return v;
+}
+static gboolean quit_soon (gpointer d) { (void) d; gtk_main_quit (); return FALSE; }
+
+/* an event box set SELECTED shows bg[SELECTED], also when its theme's
+ * colours come later; the label inside paints no bg[NORMAL] over it (a
+ * label has no window); GIMP 2.10's Preferences page header */
+static int test_state_colours (void)
+{
+  gtk_rc_parse_string ("style \"gtkqt-state-test\" { bg[NORMAL] = \"#404040\" bg[SELECTED] = \"#808080\" }\n"
+                       "widget \"*statetest*\" style \"gtkqt-state-test\"\n");
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *e = gtk_event_box_new ();
+  gtk_widget_set_name (e, "statetest");
+  gtk_widget_set_state (e, GTK_STATE_SELECTED);
+  gtk_container_add (GTK_CONTAINER (win), e);
+  GtkWidget *l = gtk_label_new ("header");
+  gtk_misc_set_alignment (GTK_MISC (l), 0, 0.5);
+  gtk_container_add (GTK_CONTAINER (e), l);
+  gtk_widget_set_size_request (win, 200, 40);
+  gtk_widget_show_all (win);
+  g_timeout_add (300, quit_soon, NULL);
+  gtk_main ();
+  CHECK (pixel_at (e, 190, 2) == 0x808080);
+  gtk_widget_set_state (e, GTK_STATE_NORMAL);
+  g_timeout_add (100, quit_soon, NULL);
+  gtk_main ();
+  CHECK (pixel_at (e, 190, 2) == 0x404040);
+  gtk_widget_destroy (win);
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
+  if (test_state_colours ()) return 1;
+
+  /* the font selection dialog's fontsel speaks for the dialog; the GTK 2
+   * widget on its own too */
+  {
+    GtkWidget *d = gtk_font_selection_dialog_new ("Font");
+    GtkFontSelectionDialog *fsd = GTK_FONT_SELECTION_DIALOG (d);
+    CHECK (GTK_IS_FONT_SELECTION (fsd->fontsel));
+    CHECK (gtk_font_selection_dialog_get_font_selection (fsd) == fsd->fontsel);
+    gtk_font_selection_set_font_name (GTK_FONT_SELECTION (fsd->fontsel), "Serif Italic 13");
+    gchar *n = gtk_font_selection_dialog_get_font_name (fsd);
+    CHECK (n && strstr (n, "Italic") && strstr (n, "13"));
+    g_free (n);
+    gtk_font_selection_dialog_set_preview_text (fsd, "abc");
+    CHECK (strcmp (gtk_font_selection_get_preview_text (GTK_FONT_SELECTION (fsd->fontsel)), "abc") == 0);
+    gtk_widget_destroy (d);
+    GtkWidget *fs = gtk_font_selection_new ();
+    g_object_ref_sink (fs);
+    CHECK (gtk_font_selection_set_font_name (GTK_FONT_SELECTION (fs), "Monospace 11"));
+    CHECK (gtk_font_selection_get_size (GTK_FONT_SELECTION (fs)) == 11 * PANGO_SCALE);
+    gtk_widget_destroy (fs);
+    g_object_unref (fs);
+  }
+
+  /* file filters match globs as fnmatch does, GIMP's case-folded ones
+   * with "[..]" too */
+  {
+    GtkFileFilter *f = gtk_file_filter_new ();
+    gtk_file_filter_add_pattern (f, "*.[xX][cC][fF][..][gG][zZ]");
+    gtk_file_filter_add_pattern (f, "photo-?.[!t]*");
+    GtkFileFilterInfo info = { GTK_FILE_FILTER_DISPLAY_NAME, NULL, NULL, "Pic.XCF.gz", NULL };
+    CHECK (gtk_file_filter_filter (f, &info));
+    info.display_name = "pic.xcfxgz";
+    CHECK (!gtk_file_filter_filter (f, &info));
+    info.display_name = "photo-1.png";
+    CHECK (gtk_file_filter_filter (f, &info));
+    info.display_name = "photo-1.txt";
+    CHECK (!gtk_file_filter_filter (f, &info));
+    g_object_ref_sink (f);
+    g_object_unref (f);
+  }
+
+  /* a notebook without tabs is as wide as its pages, not as its tab
+   * labels (GIMP 2.10's Preferences: 30 pages under one hidden bar) */
+  {
+    GtkWidget *nb = gtk_notebook_new ();
+    gtk_notebook_set_show_tabs (GTK_NOTEBOOK (nb), FALSE);
+    for (int i = 0; i < 30; i++) {
+      GtkWidget *page = gtk_label_new ("page");
+      gtk_widget_set_size_request (page, 100, 50);
+      gtk_notebook_append_page (GTK_NOTEBOOK (nb), page, gtk_label_new ("A long page title"));
+    }
+    gtk_widget_show_all (nb);
+    GtkRequisition r;
+    gtk_widget_size_request (nb, &r);
+    CHECK (r.width >= 100 && r.width < 200);
+    gtk_notebook_set_show_tabs (GTK_NOTEBOOK (nb), TRUE);
+    gtk_widget_size_request (nb, &r);
+    CHECK (r.width > 200);
+    gtk_widget_destroy (nb);
+  }
+
+  /* rows added to an empty combo do not make one active (GIMP 2.10's
+   * container combos read the active row's values in "changed", before the
+   * new row has them) */
+  {
+    GtkListStore *st = gtk_list_store_new (1, G_TYPE_STRING);
+    GtkWidget *combo = gtk_combo_box_new_with_model (GTK_TREE_MODEL (st));
+    g_signal_connect (combo, "changed", G_CALLBACK (combo_changed_cb), NULL);
+    GtkTreeIter it;
+    gtk_list_store_append (st, &it);
+    gtk_list_store_set (st, &it, 0, "first", -1);
+    gtk_list_store_append (st, &it);
+    CHECK (combo_changes == 0);
+    CHECK (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == -1);
+    gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 0);
+    CHECK (combo_changes == 1);
+    CHECK (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
+    gtk_widget_destroy (combo);
+    g_object_unref (st);
+  }
 
   /* child properties */
   GtkWidget *box = g_object_new (my_box_get_type (), NULL);

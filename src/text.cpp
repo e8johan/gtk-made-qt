@@ -4,8 +4,10 @@
  * GtkTextView (a QTextEdit). Like GTK, one buffer can be shown by several
  * views.
  *
- * Note: offsets are QString (UTF-16) positions, which equal GTK character
- * offsets except for characters outside the Basic Multilingual Plane.
+ * Iterators and marks hold QTextDocument (UTF-16) positions; the offsets
+ * the API takes and gives are GTK's, in characters: a character outside
+ * the Basic Multilingual Plane is two UTF-16 units but one GTK character.
+ * u2c/c2u convert, through where the buffer's surrogate pairs are.
  * Licensed under the LGPL 2.1 or later; see COPYING.
  */
 #include "gtkqt-private.h"
@@ -14,6 +16,8 @@
 #include <QTextDocument>
 #include <QTextCursor>
 #include <QTextBlock>
+#include <algorithm>
+#include <vector>
 
 #define RW (GParamFlags) (G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)
 
@@ -287,6 +291,9 @@ struct BufferData {
   bool modified = false;               /* GTK's: text changes only, not tags (Qt counts formats too) */
   QHash<QString, GdkPixbuf *> pixbufs;         /* inserted images, by resource name */
   QList<GtkTextChildAnchor *> anchors;
+  /* where surrogate pairs start; found again when the text changed */
+  std::vector<int> pairs;
+  bool pairs_valid = true;
 };
 
 static QSet<GtkTextBuffer *> live_buffers;   /* where tags are restyled */
@@ -294,6 +301,43 @@ static BufferData *bd (GtkTextBuffer *b) { return static_cast<BufferData *> (b->
 static QTextDocument *bdoc (GtkTextBuffer *b) { return bd (b)->doc; }
 QTextDocument *gtkqt_text_buffer_document (GtkTextBuffer *b) { return b ? bdoc (b) : nullptr; }
 static int end_offset (GtkTextBuffer *b) { return qMax (0, bdoc (b)->characterCount () - 1); }
+
+/* ---------- characters and UTF-16 positions ---------- */
+static const std::vector<int> &buffer_pairs (GtkTextBuffer *b)
+{
+  BufferData *d = bd (b);
+  if (!d->pairs_valid) {
+    d->pairs.clear ();
+    for (QTextBlock bl = d->doc->begin (); bl.isValid (); bl = bl.next ()) {
+      const QString t = bl.text ();
+      const QChar *c = t.constData ();
+      for (int i = 0, n = t.size (); i + 1 < n; i++)
+        if (c[i].isHighSurrogate () && c[i + 1].isLowSurrogate ()) { d->pairs.push_back (bl.position () + i); i++; }
+    }
+    d->pairs_valid = true;
+  }
+  return d->pairs;
+}
+/* the GTK character offset of a document position */
+static int u2c (GtkTextBuffer *b, int u)
+{
+  const std::vector<int> &p = buffer_pairs (b);
+  if (p.empty ()) return u;
+  /* each pair wholly before u counts one less */
+  return u - (int) (std::lower_bound (p.begin (), p.end (), u - 1) - p.begin ());
+}
+/* the document position of a GTK character offset */
+static int c2u (GtkTextBuffer *b, int c)
+{
+  const std::vector<int> &p = buffer_pairs (b);
+  if (p.empty ()) return c;
+  /* pair k is at character p[k] - k; count those before c */
+  size_t lo = 0, hi = p.size ();
+  while (lo < hi) { size_t m = (lo + hi) / 2; if (p[m] - (int) m < c) lo = m + 1; else hi = m; }
+  return c + (int) lo;
+}
+/* a document position moved by count characters */
+static int u_step (GtkTextBuffer *b, int u, int count) { return c2u (b, u2c (b, u) + count); }
 static QTextCharFormat char_format_at (GtkTextBuffer *b, int off);
 /* the text as GTK has it: line ends as they were inserted ("\r\n", "\r",
  * "\n"), no-break spaces kept */
@@ -328,6 +372,10 @@ static gunichar char_at (GtkTextBuffer *b, int off)
   QChar c = doc->characterAt (off);
   if (c == QChar::ParagraphSeparator) return doc->findBlock (off).blockFormat ().boolProperty (TERM_CR_PROPERTY) ? '\r' : '\n';
   if (c == CR_CHAR && char_format_at (b, off).boolProperty (CR_PROPERTY)) return '\r';
+  if (c.isHighSurrogate () && off + 1 < end_offset (b)) {
+    QChar lo = doc->characterAt (off + 1);
+    if (lo.isLowSurrogate ()) return QChar::surrogateToUcs4 (c, lo);
+  }
   return c.unicode ();
 }
 
@@ -406,6 +454,14 @@ static void gtk_text_buffer_init (GtkTextBuffer *b)
    * move nothing */
   QObject::connect (d->doc, &QTextDocument::contentsChange, d->doc, [self] (int pos, int removed, int added) {
     BufferData *bdd = bd (self);
+    /* a text with no surrogate pairs stays so unless the change brought
+       one: only what was added is looked at (Qt's range may be wider,
+       never narrower). Qt emits this only once a view has laid the
+       document out, so real_insert_text checks its own text too */
+    if (bdd->pairs_valid && bdd->pairs.empty ()) {
+      for (int i = pos, e = qMin (pos + added, bdd->doc->characterCount ()); i < e; i++)
+        if (bdd->doc->characterAt (i).isSurrogate ()) { bdd->pairs_valid = false; break; }
+    } else bdd->pairs_valid = false;
     if (bdd->own_edit || added == removed) return;
     buffer_set_modified (self, true);
     for (GList *l = bdd->marks; l; l = l->next) {
@@ -562,7 +618,7 @@ GtkTextBuffer *gtk_text_buffer_new (GtkTextTagTable *table)
   return b;
 }
 gint gtk_text_buffer_get_line_count (GtkTextBuffer *b) { return bdoc (b)->blockCount (); }
-gint gtk_text_buffer_get_char_count (GtkTextBuffer *b) { return end_offset (b); }
+gint gtk_text_buffer_get_char_count (GtkTextBuffer *b) { return u2c (b, end_offset (b)); }
 
 void gtk_text_buffer_set_text (GtkTextBuffer *b, const gchar *text, gint len)
 {
@@ -596,6 +652,7 @@ static void real_insert_text (GtkTextBuffer *b, GtkTextIter *iter, const gchar *
   QString s = len < 0 ? gtkqt_str (text) : QString::fromUtf8 (text, len);
   int pos = qBound (0, iter_off (iter), end_offset (b));
   QTextDocument *doc = bdoc (b);
+  for (QChar ch : s) if (ch.isSurrogate ()) { bd (b)->pairs_valid = false; break; }
   OwnEdit own (b);
   int before = end_offset (b);
   QTextCursor c (doc);
@@ -761,7 +818,7 @@ void gtk_text_buffer_get_bounds (GtkTextBuffer *b, GtkTextIter *start, GtkTextIt
 
 void gtk_text_buffer_get_iter_at_offset (GtkTextBuffer *b, GtkTextIter *iter, gint char_offset)
 {
-  iter_init (iter, b, char_offset < 0 ? end_offset (b) : char_offset);
+  iter_init (iter, b, char_offset < 0 ? end_offset (b) : c2u (b, char_offset));
 }
 
 void gtk_text_buffer_get_iter_at_line (GtkTextBuffer *b, GtkTextIter *iter, gint line_number)
@@ -773,7 +830,9 @@ void gtk_text_buffer_get_iter_at_line (GtkTextBuffer *b, GtkTextIter *iter, gint
 void gtk_text_buffer_get_iter_at_line_offset (GtkTextBuffer *b, GtkTextIter *iter, gint line_number, gint char_offset)
 {
   QTextBlock blk = bdoc (b)->findBlockByNumber (line_number);
-  iter_init (iter, b, blk.isValid () ? blk.position () + qMin (char_offset, blk.length () - 1) : end_offset (b));
+  if (!blk.isValid ()) { iter_init (iter, b, end_offset (b)); return; }
+  int u = c2u (b, u2c (b, blk.position ()) + qMax (0, char_offset));
+  iter_init (iter, b, qMin (u, blk.position () + blk.length () - 1));
 }
 
 void gtk_text_buffer_get_iter_at_mark (GtkTextBuffer *b, GtkTextIter *iter, GtkTextMark *mark)
@@ -1080,13 +1139,16 @@ static GtkTextBuffer *ib (const GtkTextIter *it) { return (GtkTextBuffer *) it->
 GtkTextBuffer *gtk_text_iter_get_buffer (const GtkTextIter *iter) { return ib (iter); }
 GtkTextIter *gtk_text_iter_copy (const GtkTextIter *iter) { return (GtkTextIter *) g_memdup2 (iter, sizeof (GtkTextIter)); }
 void gtk_text_iter_free (GtkTextIter *iter) { g_free (iter); }
-gint gtk_text_iter_get_offset (const GtkTextIter *iter) { return iter->offset; }
-void gtk_text_iter_set_offset (GtkTextIter *iter, gint char_offset) { iter_init (iter, ib (iter), char_offset); }
+gint gtk_text_iter_get_offset (const GtkTextIter *iter) { return u2c (ib (iter), iter->offset); }
+void gtk_text_iter_set_offset (GtkTextIter *iter, gint char_offset)
+{
+  iter_init (iter, ib (iter), char_offset < 0 ? end_offset (ib (iter)) : c2u (ib (iter), char_offset));
+}
 gint gtk_text_iter_get_line (const GtkTextIter *iter) { return bdoc (ib (iter))->findBlock (iter->offset).blockNumber (); }
 
 gint gtk_text_iter_get_line_offset (const GtkTextIter *iter)
 {
-  return iter->offset - bdoc (ib (iter))->findBlock (iter->offset).position ();
+  return u2c (ib (iter), iter->offset) - u2c (ib (iter), bdoc (ib (iter))->findBlock (iter->offset).position ());
 }
 
 gunichar gtk_text_iter_get_char (const GtkTextIter *iter)
@@ -1108,10 +1170,25 @@ static gboolean iter_move (GtkTextIter *iter, int to)
   return moved && to != e;
 }
 
-gboolean gtk_text_iter_forward_char (GtkTextIter *iter) { return iter_move (iter, iter->offset + 1); }
-gboolean gtk_text_iter_backward_char (GtkTextIter *iter) { int o = iter->offset; iter_move (iter, o - 1); return iter->offset != o; }
-gboolean gtk_text_iter_forward_chars (GtkTextIter *iter, gint count) { return iter_move (iter, iter->offset + count); }
-gboolean gtk_text_iter_backward_chars (GtkTextIter *iter, gint count) { int o = iter->offset; iter_move (iter, o - count); return iter->offset != o; }
+gboolean gtk_text_iter_forward_char (GtkTextIter *iter) { return iter_move (iter, u_step (ib (iter), iter->offset, 1)); }
+gboolean gtk_text_iter_backward_char (GtkTextIter *iter)
+{
+  int o = iter->offset;
+  iter_move (iter, u_step (ib (iter), o, -1));
+  return iter->offset != o;
+}
+gboolean gtk_text_iter_forward_chars (GtkTextIter *iter, gint count)
+{
+  if (count < 0) return gtk_text_iter_backward_chars (iter, -count);
+  return iter_move (iter, u_step (ib (iter), iter->offset, count));
+}
+gboolean gtk_text_iter_backward_chars (GtkTextIter *iter, gint count)
+{
+  if (count < 0) return gtk_text_iter_forward_chars (iter, -count);
+  int o = iter->offset;
+  iter_move (iter, u_step (ib (iter), o, -count));
+  return iter->offset != o;
+}
 
 gboolean gtk_text_iter_forward_line (GtkTextIter *iter)
 {
@@ -1214,7 +1291,8 @@ void gtk_text_iter_set_line (GtkTextIter *iter, gint line)
 void gtk_text_iter_set_line_offset (GtkTextIter *iter, gint char_on_line)
 {
   QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
-  iter_init (iter, ib (iter), blk.position () + qBound (0, char_on_line, blk.length () - 1));
+  int u = c2u (ib (iter), u2c (ib (iter), blk.position ()) + qMax (0, char_on_line));
+  iter_init (iter, ib (iter), qMin (u, blk.position () + blk.length () - 1));
 }
 void gtk_text_iter_set_visible_line_offset (GtkTextIter *iter, gint c) { gtk_text_iter_set_line_offset (iter, c); }
 gint gtk_text_iter_get_visible_line_offset (const GtkTextIter *iter) { return gtk_text_iter_get_line_offset (iter); }
@@ -1223,7 +1301,8 @@ gint gtk_text_iter_get_chars_in_line (const GtkTextIter *iter)
 {
   QTextBlock blk = bdoc (ib (iter))->findBlock (iter->offset);
   /* includes the paragraph delimiter, except on the last line */
-  return blk.next ().isValid () ? blk.length () : blk.length () - 1;
+  int n = blk.next ().isValid () ? blk.length () : blk.length () - 1;
+  return u2c (ib (iter), blk.position () + n) - u2c (ib (iter), blk.position ());
 }
 
 gint gtk_text_iter_get_line_index (const GtkTextIter *iter)
@@ -1357,7 +1436,7 @@ static PangoLogAttr attr_at (GtkTextBuffer *b, int off)
   QTextBlock bl = bdoc (b)->findBlock (off);
   int n = 0;
   QVector<PangoLogAttr> a = line_attrs (b, bl, &n);
-  int rel = qBound (0, off - bl.position (), n);
+  int rel = qBound (0, u2c (b, off) - u2c (b, bl.position ()), n);   /* Pango's are per character */
   return a[rel];
 }
 typedef bool (*AttrFinder) (const PangoLogAttr *attrs, int offset, int len, int *found, bool moved);
@@ -1395,13 +1474,14 @@ static gboolean find_by_attrs (GtkTextIter *iter, AttrFinder f, bool forward)
   GtkTextBuffer *b = ib (iter);
   int orig = iter->offset, end = end_offset (b);
   QTextBlock bl = bdoc (b)->findBlock (orig);
-  int off = orig - bl.position ();
+  /* Pango's attributes are per character: offsets in the line by character */
+  int off = u2c (b, orig) - u2c (b, bl.position ());
   bool moved = false;
   while (bl.isValid ()) {
     int n = 0, found = 0;
     QVector<PangoLogAttr> a = line_attrs (b, bl, &n);
     if (f (a.data (), qBound (forward ? -1 : 0, off, n), n + 1, &found, moved)) {
-      iter->offset = qMin (bl.position () + found, end);
+      iter->offset = qMin (c2u (b, u2c (b, bl.position ()) + found), end);
       return iter->offset != orig && (!forward || iter->offset != end);
     }
     if (forward) { bl = bl.next (); off = 0; }
@@ -1427,7 +1507,7 @@ static bool inside_f (GtkTextBuffer *b, int offset, bool word)
   QTextBlock bl = bdoc (b)->findBlock (offset);
   int n = 0;
   QVector<PangoLogAttr> a = line_attrs (b, bl, &n);
-  int off = qBound (0, offset - bl.position (), n);
+  int off = qBound (0, u2c (b, offset) - u2c (b, bl.position ()), n);
   if (word) while (off >= 0 && !(a[off].is_word_start || a[off].is_word_end)) off--;
   else while (off >= 0 && !(a[off].is_sentence_start || a[off].is_sentence_end)) off--;
   return off >= 0 && (word ? a[off].is_word_start : a[off].is_sentence_start);
@@ -1451,7 +1531,7 @@ gboolean gtk_text_iter_forward_find_char (GtkTextIter *iter, GtkTextCharPredicat
 {
   int lim = limit ? limit->offset : end_offset (ib (iter));
   while (iter->offset < lim) {
-    iter->offset++;
+    iter->offset = u_step (ib (iter), iter->offset, 1);
     if (iter->offset >= lim) break;
     if (pred (gtk_text_iter_get_char (iter), data)) return TRUE;
   }
@@ -1463,7 +1543,7 @@ gboolean gtk_text_iter_backward_find_char (GtkTextIter *iter, GtkTextCharPredica
 {
   int lim = limit ? limit->offset : 0;
   while (iter->offset > lim) {
-    iter->offset--;
+    iter->offset = qMax (lim, u_step (ib (iter), iter->offset, -1));
     if (pred (gtk_text_iter_get_char (iter), data)) return TRUE;
   }
   iter->offset = lim;

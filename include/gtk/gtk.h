@@ -39,6 +39,7 @@
 #include <gtk/gtkqt-gtk2.h>
 #include <gtk/gtkqt-print.h>
 #include <gtk/gtkqt-gtk1.h>
+#include <gtk/gtkqt-listmodels.h>
 #include <gtk/gtkqt-gtk3widgets.h>
 #include <gtk/gtkqt-accessible.h>
 #include <gtk/gtkqt-compat.h>

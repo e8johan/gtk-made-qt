@@ -616,15 +616,54 @@ static void menu_set_selected (QWidget *menu, QAction *a)
 }
 
 static void menu_item_sync_box (GtkWidget *item);
+static QIcon menu_widget_icon (GtkWidget *w);
+/* a GTK menu writes shortcuts as GTK does ("Shift+Ctrl+C", "Delete"),
+ * not as Qt does ("Ctrl+Shift+C", "Del"); GIMP 2.10's accel-path items */
+class GtkQtMenu : public QMenu {
+public:
+  using QMenu::QMenu;
+protected:
+  void initStyleOption (QStyleOptionMenuItem *o, const QAction *a) const override
+  {
+    QMenu::initStyleOption (o, a);
+    if (!a || a->text ().contains ('\t') || a->shortcut ().isEmpty ()) return;
+    int t = o->text.indexOf ('\t');
+    if (t < 0) return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    int combo = a->shortcut ()[0].toCombined ();
+#else
+    int combo = a->shortcut ()[0];
+#endif
+    Qt::KeyboardModifiers qm (combo & Qt::KeyboardModifierMask);
+    guint mods = 0;
+    if (qm & Qt::ShiftModifier) mods |= GDK_SHIFT_MASK;
+    if (qm & Qt::ControlModifier) mods |= GDK_CONTROL_MASK;
+    if (qm & Qt::AltModifier) mods |= GDK_MOD1_MASK;
+    if (qm & Qt::MetaModifier) mods |= GDK_SUPER_MASK;
+    int key = combo & ~Qt::KeyboardModifierMask;
+    QString txt = key >= 0x20 && key < 0x7f ? QString (QChar (key)).toLower () : QString ();
+    guint kv = gtkqt_qt_key_to_keyval (key, txt, Qt::NoModifier);
+    if (!kv) return;
+    gchar *l = gtk_accelerator_get_label (kv, (GdkModifierType) mods);
+    o->text = o->text.left (t + 1) + QString::fromUtf8 (l);
+    g_free (l);
+  }
+};
+
 static QObject *menu_create (GtkWidget *w)
 {
-  auto *m = new QMenu;
+  auto *m = new GtkQtMenu;
   /* a popup shows the menu widget: "show" before it is laid out (programs
    * fill it then, like Mousepad's text view menu), "hide" after */
   gtkqt_connect (w, m, &QMenu::aboutToShow, [] (GtkWidget *mw) {
     /* items holding boxes draw their pictures afresh (GIMP's colour swatches) */
     for (GList *l = mw->priv->children; l; l = l->next)
-      if (GTK_IS_MENU_ITEM (l->data) && !((GtkWidget *) l->data)->priv->destroyed) menu_item_sync_box ((GtkWidget *) l->data);
+      if (GTK_IS_MENU_ITEM (l->data) && !((GtkWidget *) l->data)->priv->destroyed) {
+        menu_item_sync_box ((GtkWidget *) l->data);
+        GtkWidget *img = (GtkWidget *) g_object_get_data (G_OBJECT (l->data), "gtkqt-image");
+        if (img && !GTK_IS_IMAGE (img))
+          if (auto *a = gtkqt_q<QAction> ((GtkWidget *) l->data)) a->setIcon (menu_widget_icon (img));
+      }
     if (mw->priv->visible) return;
     mw->priv->visible = true;
     mw->flags |= GTK_VISIBLE;
@@ -940,7 +979,10 @@ static QIcon menu_widget_icon (GtkWidget *w)
   GtkAllocation a = { 0, 0, sz.width (), sz.height () };
   gtk_widget_size_allocate (w, &a);
   s_menu_icon_grabbing = true;
+  GtkWidget *was = gtkqt_picture_widget;
+  gtkqt_picture_widget = w;
   QPixmap pm = qw->grab (QRect (QPoint (0, 0), sz));
+  gtkqt_picture_widget = was;
   s_menu_icon_grabbing = false;
   return pm.isNull () ? QIcon () : QIcon (pm);
 }
@@ -1445,6 +1487,9 @@ void gtk_image_menu_item_set_image (GtkImageMenuItem *item, GtkWidget *image)
   g_object_set_data_full (G_OBJECT (item), "gtkqt-image", image, image ? g_object_unref : nullptr);
   auto *l = image ? gtkqt_q<QLabel> (image) : nullptr;
   if (!a) return;
+  /* any other widget (GIMP's colour areas and previews) is drawn into
+   * the icon, again each time the menu opens */
+  if (image && !GTK_IS_IMAGE (image)) { a->setIcon (menu_widget_icon (image)); return; }
   if (!l) { a->setIcon (QIcon ()); return; }
   QPixmap pm = l->pixmap (Qt::ReturnByValue);
   /* an image from a stock id or icon name is the icon itself, at any size */

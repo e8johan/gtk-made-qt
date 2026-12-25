@@ -332,7 +332,10 @@ static void call_render (GtkCellRenderer *c, cairo_t *cr, GtkWidget *w, const Gd
   GdkPixmap *pm = gdk_pixmap_new (nullptr, area->width, area->height, 24);
   cairo_t *pcr = gdk_cairo_create (pm);
   QWidget *qw = cell_qwidget (w);
-  QColor base = (qw ? qw->palette () : QApplication::palette ()).color ((flags & GTK_CELL_RENDERER_SELECTED) ? QPalette::Highlight : QPalette::Base);
+  /* the row's background: GTK 2 shows an unfocused view's selection in
+   * base[ACTIVE], Qt's Inactive highlight */
+  QPalette::ColorGroup grp = qw && !qw->hasFocus () && !qw->isAncestorOf (QApplication::focusWidget ()) ? QPalette::Inactive : QPalette::Active;
+  QColor base = (qw ? qw->palette () : QApplication::palette ()).color (grp, (flags & GTK_CELL_RENDERER_SELECTED) ? QPalette::Highlight : QPalette::Base);
   cairo_set_source_rgb (pcr, base.redF (), base.greenF (), base.blueF ());
   cairo_paint (pcr);
   cairo_destroy (pcr);
@@ -365,16 +368,18 @@ static void renderer_finalize (GObject *o) { delete rd (o); G_OBJECT_CLASS (gtk_
 static GtkSizeRequestMode base_request_mode (GtkCellRenderer *) { return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH; }
 static void base_pref_width (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
 {
-  gint wd = 0;
-  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, &wd, nullptr);
+  /* both sizes: GTK 2's views always ask for both, and renderers write
+   * them unchecked (GIMP 2.10's dashes renderer) */
+  gint wd = 0, h = 0;
+  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, &wd, &h);
   if (c->width >= 0) wd = c->width;
   if (min) *min = wd;
   if (nat) *nat = wd;
 }
 static void base_pref_height (GtkCellRenderer *c, GtkWidget *w, gint *min, gint *nat)
 {
-  gint h = 0;
-  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, nullptr, &h);
+  gint h = 0, wd = 0;
+  if (GTK_CELL_RENDERER_GET_CLASS (c)->get_size) GTK_CELL_RENDERER_GET_CLASS (c)->get_size (c, w, nullptr, nullptr, nullptr, &wd, &h);
   if (c->height >= 0) h = c->height;
   if (min) *min = h;
   if (nat) *nat = h;
@@ -1049,6 +1054,12 @@ public:
   static void on_inserted (GtkTreeModel *m, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
   {
     auto *a = static_cast<GtkQtItemModel *> (data);
+    /* the model may have changed again before this handler ran (GIMP's
+     * int store drops its "(Empty)" row in its own row-inserted handler,
+     * which runs first): where iters persist, the row's path now */
+    GtkTreePath *now = a->persist ? gtk_tree_model_get_path (m, iter) : nullptr;
+    if (now) path = now;
+    struct FreePath { GtkTreePath *p; ~FreePath () { if (p) gtk_tree_path_free (p); } } free_now { now };
     MNode *parent = parent_node (a, path);
     if (!parent) return;
     GtkTreeIter pit;
@@ -1541,6 +1552,18 @@ public:
 class GtkQtCellDelegate : public QStyledItemDelegate {
 public:
   using QStyledItemDelegate::QStyledItemDelegate;
+protected:
+  /* GTK 2 draws the selection of a view without keyboard focus in the
+   * ACTIVE colours (base[ACTIVE]: Qt's Inactive highlight) */
+  void initStyleOption (QStyleOptionViewItem *o, const QModelIndex &i) const override
+  {
+    QStyledItemDelegate::initStyleOption (o, i);
+    if (gtkqt_api <= 2 && o->widget && !o->widget->hasFocus ()) {
+      o->state &= ~QStyle::State_Active;
+      o->palette.setCurrentColorGroup (QPalette::Inactive);
+    }
+  }
+public:
   QWidget *createEditor (QWidget *parent, const QStyleOptionViewItem &opt, const QModelIndex &i) const override
   {
     auto *a = dynamic_cast<const GtkQtItemModel *> (i.model ());
@@ -1780,6 +1803,11 @@ static void view_apply_columns (GtkWidget *w)
                                        ? QHeaderView::Interactive : QHeaderView::ResizeToContents);
   }
   h->setStretchLastSection (!any_expand);
+  /* the expander (and the indentation of child rows) goes in the column
+   * the program chose, else the first visible one, as in GTK */
+  int tree_pos = d->expander_column ? (int) d->columns.indexOf (d->expander_column) : -1;
+  if (tree_pos >= n || (tree_pos >= 0 && !d->columns[tree_pos]->visible)) tree_pos = -1;
+  tv->setTreePosition (tree_pos);
   bool clickable = d->headers_clickable;
   for (GtkTreeViewColumn *c : d->columns) clickable = clickable || c->clickable;
   h->setSectionsClickable (clickable);
@@ -1870,6 +1898,35 @@ class GtkQtTreeView : public QTreeView {
 public:
   GtkWidget *gw;
   explicit GtkQtTreeView (GtkWidget *w) : gw (w) { setStyle (focus_visible_style ()); }
+  /* GTK 2's rows are in the theme's even-row-color (the area below them
+   * too), and with the rules hint every other one in odd-row-color: GIMP
+   * 2.10's Dark theme makes both #1f1f1f */
+  QColor row_color (const char *name) const
+  {
+    if (gtkqt_api > 2 || !gw || gw->priv->destroyed) return QColor ();
+    GdkColor *c = nullptr;
+    gtk_widget_style_get (gw, name, &c, nullptr);
+    if (!c) return QColor ();
+    QColor q (c->red >> 8, c->green >> 8, c->blue >> 8);
+    gdk_color_free (c);
+    return q;
+  }
+  void paintEvent (QPaintEvent *e) override
+  {
+    if (QColor even = row_color ("even-row-color"); even.isValid ()) {
+      QPainter p (viewport ());
+      p.fillRect (e->rect (), even);
+    }
+    QTreeView::paintEvent (e);
+  }
+  void drawRow (QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+  {
+    QColor odd = alternatingRowColors () ? row_color ("odd-row-color") : QColor ();
+    if (!odd.isValid ()) { QTreeView::drawRow (p, option, index); return; }
+    QStyleOptionViewItem o = option;
+    for (QPalette::ColorGroup g : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) o.palette.setColor (g, QPalette::AlternateBase, odd);
+    QTreeView::drawRow (p, o, index);
+  }
   /* gtk_tree_view_focus_to_cursor: focus with no cursor puts it on the
    * first row (Qt does that much) and, unless the selection is multiple
    * or none, selects it (GIMP's preferences show their first page so) */
@@ -2585,14 +2642,33 @@ struct SeparatorFunc {
  * active row; it is not a change of the selection */
 static void icon_cells_changed (GtkIconView *v);
 static void cell_view_changed (GtkWidget *w);
+static GtkWidget *combo_cell_view (GtkCellLayout *l);
 /* a combo box whose text cell ellipsizes can be as narrow as "…" (GIMP's
  * "Blend Color Space" in the paint options) */
 bool gtkqt_combo_ellipsizes (GtkWidget *combo)
 {
   if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
-  for (const Cell &c : *layout_cells (GTK_CELL_LAYOUT (combo)))
+  /* GTK 2: the face shows the cells of its cell view (GIMP 2.10's mode menu) */
+  GtkWidget *cv = combo_cell_view (GTK_CELL_LAYOUT (combo));
+  for (const Cell &c : *layout_cells (GTK_CELL_LAYOUT (cv ? cv : combo)))
     if (rd (G_OBJECT (c.renderer))->kind == R_TEXT && rd (G_OBJECT (c.renderer))->ellipsize != PANGO_ELLIPSIZE_NONE) return true;
   return false;
+}
+
+/* a combo box whose face shows only pixbuf cells (GIMP 2.10's icon-only
+ * enum combos) is as wide as its icons, not as its rows' labels */
+bool gtkqt_combo_icon_only (GtkWidget *combo)
+{
+  if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
+  GtkWidget *cv = combo_cell_view (GTK_CELL_LAYOUT (combo));
+  QList<Cell> *cells = layout_cells (GTK_CELL_LAYOUT (cv ? cv : combo));
+  bool any = false;
+  for (const Cell &c : *cells) {
+    int k = rd (G_OBJECT (c.renderer))->kind;
+    if (k != R_PIXBUF) return false;
+    any = true;
+  }
+  return any;
 }
 
 /* draws prepared cells into r (laid out as GtkCellAreaBox does) */
@@ -2661,6 +2737,32 @@ void gtkqt_combo_drop_cell_view (GtkWidget *combo)
  * a label at the start, the value right-aligned at the end) draws its
  * current row with the cells laid out as GtkCellAreaBox does; false when
  * Qt's own face (icon and text) will do */
+/* the widest row as the face's cells draw it (GTK 2: the cell view's
+ * cells, with their padding), or 0 when Qt's own text measure applies */
+int gtkqt_combo_cells_width (GtkWidget *combo)
+{
+  if (!combo || !GTK_IS_COMBO_BOX (combo)) return 0;
+  GtkWidget *cv = combo_cell_view (GTK_CELL_LAYOUT (combo));
+  if (!cv) return 0;
+  QList<Cell> *cells = layout_cells (GTK_CELL_LAYOUT (cv));
+  GtkTreeModel *model = gtk_combo_box_get_model (GTK_COMBO_BOX (combo));
+  if (cells->isEmpty () || !model) return 0;
+  int best = 0, n = 0;
+  GtkTreeIter it;
+  for (gboolean ok = gtk_tree_model_get_iter_first (model, &it); ok && n < 500; ok = gtk_tree_model_iter_next (model, &it), n++) {
+    cells_prepare_row (*cells, G_OBJECT (combo), model, &it);
+    int w = 0;
+    for (const Cell &c : *cells) {
+      if (!c.renderer->visible) continue;
+      GtkRequisition nat;
+      gtk_cell_renderer_get_preferred_size (c.renderer, combo, nullptr, &nat);
+      w += nat.width;
+    }
+    best = qMax (best, w);
+  }
+  return best;
+}
+
 bool gtkqt_combo_paint_cells (GtkWidget *combo, QPainter *p, const QRect &r, bool enabled)
 {
   if (!combo || !GTK_IS_COMBO_BOX (combo)) return false;
@@ -3305,7 +3407,16 @@ void gtk_tree_view_set_column_drag_function (GtkTreeView *view, GtkTreeViewColum
   d->column_drop_destroy = destroy;
 }
 
-void gtk_tree_view_set_expander_column (GtkTreeView *view, GtkTreeViewColumn *column) { if (ViewData *d = vd (GTK_WIDGET (view))) d->expander_column = column; }
+void gtk_tree_view_set_expander_column (GtkTreeView *view, GtkTreeViewColumn *column)
+{
+  ViewData *d = vd (GTK_WIDGET (view));
+  if (!d || d->expander_column == column) return;
+  d->expander_column = column;
+  if (auto *tv = gtkqt_q<QTreeView> (GTK_WIDGET (view))) {
+    int pos = column ? (int) d->columns.indexOf (column) : -1;
+    tv->setTreePosition (pos < tv->header ()->count () ? pos : -1);
+  }
+}
 GtkTreeViewColumn *gtk_tree_view_get_expander_column (GtkTreeView *view) { ViewData *d = vd (GTK_WIDGET (view)); return d ? d->expander_column : nullptr; }
 
 /* ---------- rows ---------- */

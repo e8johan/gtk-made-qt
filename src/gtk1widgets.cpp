@@ -1242,6 +1242,418 @@ void gtk_list_item_deselect (GtkListItem *item)
 } /* extern "C" */
 
 /* ======================================================================
+ * GtkTree / GtkTreeItem (GTK 1.2). As in GTK, an item's subtree is a
+ * GtkTree that is a child of the item's own tree, shown below the item
+ * while it is expanded; the root tree keeps the selection.
+ * ====================================================================== */
+static const int tree_expander = 11;   /* the +/- box */
+
+static int tree_level (GtkWidget *item)
+{
+  return item && item->parent && GTK_IS_TREE (item->parent) ? (int) GTK_TREE (item->parent)->level : 0;
+}
+
+class GtkQtTreeItem : public QWidget {
+public:
+  bool selected = false;
+  int indent_px () const
+  {
+    GtkWidget *w = gtkqt_from_qobject (const_cast<GtkQtTreeItem *> (this));
+    int ind = w && w->parent && GTK_IS_TREE (w->parent) ? (int) GTK_TREE (w->parent)->indent_value : 9;
+    return tree_level (w) * (ind + tree_expander) + 2;
+  }
+  QRect expander_rect () const
+  {
+    return QRect (indent_px (), (height () - tree_expander) / 2, tree_expander, tree_expander);
+  }
+  void relayout ()
+  {
+    if (layout ()) layout ()->setContentsMargins (indent_px () + tree_expander + 4, 1, 2, 1);
+    update ();
+  }
+protected:
+  void paintEvent (QPaintEvent *) override
+  {
+    QPainter p (this);
+    GtkWidget *w = gtkqt_from_qobject (this);
+    if (selected) {
+      int x = layout () ? layout ()->contentsMargins ().left () - 2 : 0;
+      p.fillRect (QRect (x, 0, width () - x, height ()), palette ().color (QPalette::Highlight));
+    }
+    if (!w || !GTK_IS_TREE_ITEM (w) || !GTK_TREE_ITEM (w)->subtree) return;
+    QRect r = expander_rect ();
+    p.setPen (palette ().color (QPalette::WindowText));
+    p.setBrush (palette ().color (QPalette::Base));
+    p.drawRect (r.adjusted (0, 0, -1, -1));
+    int cy = r.center ().y (), cx = r.center ().x ();
+    p.drawLine (r.left () + 2, cy, r.right () - 2, cy);
+    if (!GTK_TREE_ITEM (w)->expanded) p.drawLine (cx, r.top () + 2, cx, r.bottom () - 2);
+  }
+  void mousePressEvent (QMouseEvent *e) override
+  {
+    GtkWidget *w = gtkqt_from_qobject (this);
+    if (w && e->button () == Qt::LeftButton) {
+      auto *item = GTK_TREE_ITEM (w);
+      if (item->subtree && expander_rect ().adjusted (-2, -2, 2, 2).contains (e->position ().toPoint ())) {
+        if (item->expanded) gtk_tree_item_collapse (item);
+        else gtk_tree_item_expand (item);
+      } else if (w->parent && GTK_IS_TREE (w->parent)) {
+        GtkTree *root = GTK_TREE_ROOT_TREE (w->parent);
+        if (root->selection_mode == GTK_SELECTION_MULTIPLE && selected) gtk_tree_unselect_child (GTK_TREE (w->parent), w);
+        else gtk_tree_select_child (GTK_TREE (w->parent), w);
+      }
+    }
+    QWidget::mousePressEvent (e);
+  }
+  void mouseDoubleClickEvent (QMouseEvent *e) override
+  {
+    GtkWidget *w = gtkqt_from_qobject (this);
+    if (w && GTK_TREE_ITEM (w)->subtree && !expander_rect ().contains (e->position ().toPoint ())) {
+      if (GTK_TREE_ITEM (w)->expanded) gtk_tree_item_collapse (GTK_TREE_ITEM (w));
+      else gtk_tree_item_expand (GTK_TREE_ITEM (w));
+    }
+    QWidget::mouseDoubleClickEvent (e);
+  }
+};
+
+static void tree_item_paint (GtkWidget *item, bool sel)
+{
+  auto *q = dynamic_cast<GtkQtTreeItem *> (gtkqt_qw (item));
+  if (!q) return;
+  q->selected = sel;
+  QPalette p = q->palette ();
+  p.setColor (QPalette::WindowText, QApplication::palette ().color (sel ? QPalette::HighlightedText : QPalette::WindowText));
+  for (QLabel *l : q->findChildren<QLabel *> ()) l->setPalette (p);
+  q->update ();
+}
+
+static QObject *tree_item_create (GtkWidget *)
+{
+  auto *q = new GtkQtTreeItem;
+  auto *l = new QVBoxLayout (q);
+  l->setSpacing (0);
+  l->setContentsMargins (tree_expander + 6, 1, 2, 1);
+  q->setMinimumHeight (tree_expander + 4);
+  return q;
+}
+
+/* the tree's rows in order: each item, then its subtree */
+static void tree_restack (GtkTree *t)
+{
+  QWidget *qw = gtkqt_qw (GTK_WIDGET (t));
+  auto *l = qw ? qobject_cast<QVBoxLayout *> (qw->layout ()) : nullptr;
+  if (!l) return;
+  int pos = 0;
+  for (GList *c = t->children; c; c = c->next) {
+    auto *item = (GtkWidget *) c->data;
+    if (QWidget *iw = gtkqt_qw (item)) {
+      l->removeWidget (iw);
+      l->insertWidget (pos++, iw);
+      if (auto *ti = dynamic_cast<GtkQtTreeItem *> (iw)) ti->relayout ();
+    }
+    GtkWidget *sub = GTK_TREE_ITEM (item)->subtree;
+    if (QWidget *sw = sub && sub->parent == GTK_WIDGET (t) ? gtkqt_qw (sub) : nullptr) {
+      l->removeWidget (sw);
+      l->insertWidget (pos++, sw);
+    }
+  }
+}
+
+/* a subtree takes its place in the hierarchy: level, root, indents */
+static void tree_set_root (GtkTree *t, GtkTree *root, guint level)
+{
+  if (!root) root = t;
+  /* the root keeps the selection: what this tree had selected moves there */
+  if (root != t && t->selection) {
+    for (GList *l = t->selection; l; l = l->next)
+      if (!g_list_find (root->selection, l->data)) root->selection = g_list_append (root->selection, l->data);
+      else g_object_unref (l->data);
+    g_list_free (t->selection);
+    t->selection = nullptr;
+  }
+  t->root_tree = root;
+  t->level = level;
+  for (GList *c = t->children; c; c = c->next) {
+    GtkWidget *sub = GTK_TREE_ITEM (c->data)->subtree;
+    if (sub) tree_set_root (GTK_TREE (sub), root, level + 1);
+    if (auto *ti = dynamic_cast<GtkQtTreeItem *> (gtkqt_qw ((GtkWidget *) c->data))) ti->relayout ();
+  }
+}
+
+static QObject *tree_create (GtkWidget *)
+{
+  auto *w = new QWidget;
+  auto *l = new QVBoxLayout (w);
+  l->setContentsMargins (0, 0, 0, 0);
+  l->setSpacing (0);
+  l->addStretch (1);
+  return w;
+}
+
+static void tree_place (GtkContainer *c, GtkWidget *child)
+{
+  QWidget *qw = gtkqt_qw (GTK_WIDGET (c)), *cw = gtkqt_qw (child);
+  auto *l = qw ? qobject_cast<QVBoxLayout *> (qw->layout ()) : nullptr;
+  if (!l || !cw) return;
+  l->insertWidget (l->count () - 1, cw);
+  tree_restack (GTK_TREE (c));
+}
+
+static void tree_unplace (GtkContainer *c, GtkWidget *child)
+{
+  auto *t = GTK_TREE (c);
+  if (g_list_find (t->children, child)) {
+    t->children = g_list_remove (t->children, child);
+    GtkTree *root = GTK_TREE_ROOT_TREE (t);
+    if (g_list_find (root->selection, child)) {
+      root->selection = g_list_remove (root->selection, child);
+      g_object_unref (child);
+    }
+  }
+  if (QWidget *cw = gtkqt_qw (child)) { cw->hide (); cw->setParent (nullptr); }
+}
+
+static void tree_add (GtkContainer *c, GtkWidget *child)
+{
+  auto *t = GTK_TREE (c);
+  bool subtree = GTK_IS_TREE (child);
+  if (!subtree && !g_list_find (t->children, child)) t->children = g_list_append (t->children, child);
+  GTK_CONTAINER_CLASS (g_type_class_peek (GTK_TYPE_CONTAINER))->add (c, child);
+  if (subtree) return;
+  /* an item that brings its subtree: it comes along into this tree */
+  if (GtkWidget *sub = GTK_TREE_ITEM (child)->subtree) {
+    tree_set_root (GTK_TREE (sub), GTK_TREE_ROOT_TREE (t), t->level + 1);
+    if (!sub->parent) gtk_container_add (c, sub);
+    if (GTK_TREE_ITEM (child)->expanded) gtk_widget_show (sub);
+    else gtk_widget_hide (sub);
+  }
+  tree_restack (t);
+}
+
+/* a subtree leaving its root: its selected items leave the root's selection */
+static void tree_drop_selection (GtkTree *t, GtkTree *root)
+{
+  for (GList *l = t->children; l; l = l->next) {
+    auto *item = (GtkWidget *) l->data;
+    if (GList *f = g_list_find (root->selection, item)) {
+      root->selection = g_list_delete_link (root->selection, f);
+      tree_item_paint (item, false);
+      g_object_unref (item);
+    }
+    if (GtkWidget *sub = GTK_TREE_ITEM (item)->subtree) tree_drop_selection (GTK_TREE (sub), root);
+  }
+}
+
+static void tree_remove (GtkContainer *c, GtkWidget *child)
+{
+  /* an item leaves with its subtree, as in GTK */
+  if (GTK_IS_TREE_ITEM (child))
+    if (GtkWidget *sub = GTK_TREE_ITEM (child)->subtree; sub && sub->parent == GTK_WIDGET (c)) {
+      g_object_ref (sub);
+      tree_drop_selection (GTK_TREE (sub), GTK_TREE_ROOT_TREE (GTK_TREE (c)));
+      GTK_CONTAINER_CLASS (g_type_class_peek (GTK_TYPE_CONTAINER))->remove (c, sub);
+      tree_set_root (GTK_TREE (sub), nullptr, 0);
+      g_object_unref (sub);
+    }
+  GTK_CONTAINER_CLASS (g_type_class_peek (GTK_TYPE_CONTAINER))->remove (c, child);
+}
+
+static void tree_select_child_real (GtkTree *tree, GtkWidget *child)
+{
+  GtkTree *root = GTK_TREE_ROOT_TREE (tree);
+  if (root->selection_mode != GTK_SELECTION_MULTIPLE)
+    while (root->selection) {
+      auto *old = (GtkWidget *) root->selection->data;
+      if (old == child) { root->selection = g_list_remove (root->selection, old); g_object_unref (old); continue; }
+      root->selection = g_list_remove (root->selection, old);
+      tree_item_paint (old, false);
+      g_signal_emit_by_name (old, "deselect");
+      g_object_unref (old);
+    }
+  if (!g_list_find (root->selection, child)) root->selection = g_list_append (root->selection, g_object_ref (child));
+  tree_item_paint (child, true);
+  g_signal_emit_by_name (child, "select");
+  g_signal_emit_by_name (root, "selection-changed");
+}
+
+static void tree_unselect_child_real (GtkTree *tree, GtkWidget *child)
+{
+  GtkTree *root = GTK_TREE_ROOT_TREE (tree);
+  if (!g_list_find (root->selection, child)) return;
+  root->selection = g_list_remove (root->selection, child);
+  tree_item_paint (child, false);
+  g_signal_emit_by_name (child, "deselect");
+  g_signal_emit_by_name (root, "selection-changed");
+  g_object_unref (child);
+}
+
+G_DEFINE_TYPE (GtkTree, gtk_tree, GTK_TYPE_CONTAINER)
+static void gtk_tree_init (GtkTree *t)
+{
+  t->selection_mode = GTK_SELECTION_SINGLE;
+  t->indent_value = 9;
+  t->view_line = TRUE;
+  t->view_mode = GTK_TREE_VIEW_LINE;
+  t->root_tree = t;
+}
+static void gtk_tree_class_init (GtkTreeClass *klass)
+{
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), tree_create);
+  gtkqt_set_place (GTK_CONTAINER_CLASS (klass), tree_place, tree_unplace);
+  GTK_CONTAINER_CLASS (klass)->add = tree_add;
+  GTK_CONTAINER_CLASS (klass)->remove = tree_remove;
+  /* the items only, as GTK 1.2: show_all leaves collapsed subtrees hidden */
+  GTK_CONTAINER_CLASS (klass)->forall = [] (GtkContainer *c, gboolean, GtkCallback cb, gpointer data) {
+    GList *copy = g_list_copy (GTK_TREE (c)->children);
+    for (GList *l = copy; l; l = l->next) cb ((GtkWidget *) l->data, data);
+    g_list_free (copy);
+  };
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("selection-changed", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkTreeClass, selection_changed), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("select-child", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkTreeClass, select_child), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
+  g_signal_new ("unselect-child", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkTreeClass, unselect_child), nullptr, nullptr, nullptr, G_TYPE_NONE, 1, GTK_TYPE_WIDGET);
+  klass->select_child = tree_select_child_real;
+  klass->unselect_child = tree_unselect_child_real;
+}
+
+static void tree_item_dispose (GObject *o)
+{
+  auto *item = GTK_TREE_ITEM (o);
+  if (GtkWidget *sub = item->subtree) {
+    item->subtree = nullptr;
+    GTK_TREE (sub)->tree_owner = nullptr;
+    if (sub->parent) gtk_widget_destroy (sub);
+    g_object_unref (sub);
+  }
+  G_OBJECT_CLASS (g_type_class_peek (GTK_TYPE_ITEM))->dispose (o);
+}
+
+static void tree_item_expand_real (GtkTreeItem *item)
+{
+  if (!item->subtree || item->expanded) return;
+  item->expanded = TRUE;
+  gtk_widget_show (item->subtree);
+  if (QWidget *q = gtkqt_qw (GTK_WIDGET (item))) q->update ();
+}
+static void tree_item_collapse_real (GtkTreeItem *item)
+{
+  if (!item->subtree || !item->expanded) return;
+  item->expanded = FALSE;
+  gtk_widget_hide (item->subtree);
+  if (QWidget *q = gtkqt_qw (GTK_WIDGET (item))) q->update ();
+}
+
+G_DEFINE_TYPE (GtkTreeItem, gtk_tree_item, GTK_TYPE_ITEM)
+static void gtk_tree_item_init (GtkTreeItem *) {}
+static void gtk_tree_item_class_init (GtkTreeItemClass *klass)
+{
+  G_OBJECT_CLASS (klass)->dispose = tree_item_dispose;
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), tree_item_create);
+  GType t = G_TYPE_FROM_CLASS (klass);
+  g_signal_new ("expand", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkTreeItemClass, expand), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  g_signal_new ("collapse", t, G_SIGNAL_RUN_FIRST, G_STRUCT_OFFSET (GtkTreeItemClass, collapse), nullptr, nullptr, nullptr, G_TYPE_NONE, 0);
+  klass->expand = tree_item_expand_real;
+  klass->collapse = tree_item_collapse_real;
+}
+
+extern "C" {
+
+GtkWidget *gtk_tree_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_TREE, nullptr); }
+void gtk_tree_insert (GtkTree *tree, GtkWidget *item, gint position)
+{
+  g_return_if_fail (GTK_IS_TREE_ITEM (item));
+  int n = (int) g_list_length (tree->children);
+  tree->children = g_list_insert (tree->children, item, position < 0 || position > n ? n : position);
+  gtk_container_add (GTK_CONTAINER (tree), item);
+}
+void gtk_tree_append (GtkTree *tree, GtkWidget *item) { gtk_tree_insert (tree, item, -1); }
+void gtk_tree_prepend (GtkTree *tree, GtkWidget *item) { gtk_tree_insert (tree, item, 0); }
+void gtk_tree_remove_items (GtkTree *tree, GList *items)
+{
+  GList *copy = g_list_copy (items);
+  for (GList *l = copy; l; l = l->next) {
+    auto *w = (GtkWidget *) l->data;
+    if (w->parent == GTK_WIDGET (tree)) gtk_container_remove (GTK_CONTAINER (tree), w);
+  }
+  g_list_free (copy);
+}
+void gtk_tree_remove_item (GtkTree *tree, GtkWidget *child)
+{
+  GList one = { child, nullptr, nullptr };
+  gtk_tree_remove_items (tree, &one);
+}
+void gtk_tree_clear_items (GtkTree *tree, gint start, gint end)
+{
+  GList *victims = nullptr;
+  int i = 0;
+  for (GList *l = tree->children; l; l = l->next, i++)
+    if (i >= start && (end < 0 || i <= end)) victims = g_list_append (victims, l->data);
+  gtk_tree_remove_items (tree, victims);
+  g_list_free (victims);
+}
+void gtk_tree_select_child (GtkTree *tree, GtkWidget *child) { g_signal_emit_by_name (tree, "select-child", child); }
+void gtk_tree_unselect_child (GtkTree *tree, GtkWidget *child) { g_signal_emit_by_name (tree, "unselect-child", child); }
+void gtk_tree_select_item (GtkTree *tree, gint item) { if (auto *w = (GtkWidget *) g_list_nth_data (tree->children, item)) gtk_tree_select_child (tree, w); }
+void gtk_tree_unselect_item (GtkTree *tree, gint item) { if (auto *w = (GtkWidget *) g_list_nth_data (tree->children, item)) gtk_tree_unselect_child (tree, w); }
+gint gtk_tree_child_position (GtkTree *tree, GtkWidget *child) { return g_list_index (tree->children, child); }
+void gtk_tree_set_selection_mode (GtkTree *tree, GtkSelectionMode mode) { tree->selection_mode = mode; }
+void gtk_tree_set_view_mode (GtkTree *tree, GtkTreeViewMode mode) { tree->view_mode = mode; }
+void gtk_tree_set_view_lines (GtkTree *tree, gboolean flag) { tree->view_line = flag ? 1 : 0; }
+
+GtkWidget *gtk_tree_item_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_TREE_ITEM, nullptr); }
+GtkWidget *gtk_tree_item_new_with_label (const gchar *label)
+{
+  GtkWidget *item = gtk_tree_item_new ();
+  GtkWidget *l = gtk_label_new (label);
+  gtk_misc_set_alignment (GTK_MISC (l), 0, 0.5);
+  gtk_container_add (GTK_CONTAINER (item), l);
+  gtk_widget_show (l);
+  return item;
+}
+void gtk_tree_item_set_subtree (GtkTreeItem *item, GtkWidget *subtree)
+{
+  g_return_if_fail (GTK_IS_TREE (subtree));
+  if (item->subtree) gtk_tree_item_remove_subtree (item);
+  item->subtree = GTK_WIDGET (g_object_ref_sink (subtree));
+  GTK_TREE (subtree)->tree_owner = GTK_WIDGET (item);
+  GtkWidget *w = GTK_WIDGET (item);
+  if (w->parent && GTK_IS_TREE (w->parent)) {
+    GtkTree *t = GTK_TREE (w->parent);
+    tree_set_root (GTK_TREE (subtree), GTK_TREE_ROOT_TREE (t), t->level + 1);
+    gtk_container_add (GTK_CONTAINER (t), subtree);
+    tree_restack (t);
+  }
+  if (item->expanded) gtk_widget_show (subtree);
+  else gtk_widget_hide (subtree);
+  if (QWidget *q = gtkqt_qw (w)) q->update ();
+}
+void gtk_tree_item_remove_subtree (GtkTreeItem *item)
+{
+  GtkWidget *sub = item->subtree;
+  if (!sub) return;
+  item->subtree = nullptr;
+  item->expanded = FALSE;
+  GTK_TREE (sub)->tree_owner = nullptr;
+  if (sub->parent) gtk_widget_destroy (sub);
+  g_object_unref (sub);
+  if (QWidget *q = gtkqt_qw (GTK_WIDGET (item))) q->update ();
+}
+void gtk_tree_item_select (GtkTreeItem *item)
+{
+  GtkWidget *w = GTK_WIDGET (item);
+  if (w->parent && GTK_IS_TREE (w->parent)) gtk_tree_select_child (GTK_TREE (w->parent), w);
+}
+void gtk_tree_item_deselect (GtkTreeItem *item)
+{
+  GtkWidget *w = GTK_WIDGET (item);
+  if (w->parent && GTK_IS_TREE (w->parent)) gtk_tree_unselect_child (GTK_TREE (w->parent), w);
+}
+void gtk_tree_item_expand (GtkTreeItem *item) { g_signal_emit_by_name (item, "expand"); }
+void gtk_tree_item_collapse (GtkTreeItem *item) { g_signal_emit_by_name (item, "collapse"); }
+
+} /* extern "C" */
+
+/* ======================================================================
  * GtkText (GTK 1): a QTextEdit with an insertion point
  * ====================================================================== */
 static QTextEdit *text_edit1 (GtkText *t) { return gtkqt_q<QTextEdit> (GTK_WIDGET (t)); }

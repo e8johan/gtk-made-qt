@@ -105,6 +105,23 @@ void           gtk_file_filter_add_pattern (GtkFileFilter *filter, const gchar *
 void           gtk_file_filter_add_suffix (GtkFileFilter *filter, const gchar *suffix);
 void           gtk_file_filter_add_mime_type (GtkFileFilter *filter, const gchar *mime_type);
 void           gtk_file_filter_add_pixbuf_formats (GtkFileFilter *filter);
+#if GTKQT_API_VERSION < 4
+typedef enum {
+  GTK_FILE_FILTER_FILENAME     = 1 << 0,
+  GTK_FILE_FILTER_URI          = 1 << 1,
+  GTK_FILE_FILTER_DISPLAY_NAME = 1 << 2,
+  GTK_FILE_FILTER_MIME_TYPE    = 1 << 3
+} GtkFileFilterFlags;
+typedef struct {
+  GtkFileFilterFlags contains;
+  const gchar *filename;
+  const gchar *uri;
+  const gchar *display_name;
+  const gchar *mime_type;
+} GtkFileFilterInfo;
+gboolean           gtk_file_filter_filter (GtkFileFilter *filter, const GtkFileFilterInfo *filter_info);
+GtkFileFilterFlags gtk_file_filter_get_needed (GtkFileFilter *filter);
+#endif
 
 /* GtkFileChooser: implemented by GtkFileChooserDialog and GtkFileChooserNative */
 typedef struct _GtkFileChooser GtkFileChooser;
@@ -296,6 +313,26 @@ void         gtk_font_chooser_set_show_preview_entry (GtkFontChooser *fontchoose
 GType        gtk_font_chooser_dialog_get_type (void) G_GNUC_CONST;
 GtkWidget   *gtk_font_chooser_dialog_new (const gchar *title, GtkWindow *parent);
 void         gtk_font_chooser_set_font (GtkFontChooser *fontchooser, const gchar *fontname);
+/* GtkFontChooserWidget (GTK 3/4): the Qt font chooser as a widget;
+ * "font-activated" on a double click or Return in its lists */
+typedef enum {
+  GTK_FONT_CHOOSER_LEVEL_FAMILY = 0, GTK_FONT_CHOOSER_LEVEL_STYLE = 1 << 0, GTK_FONT_CHOOSER_LEVEL_SIZE = 1 << 1,
+  GTK_FONT_CHOOSER_LEVEL_VARIATIONS = 1 << 2, GTK_FONT_CHOOSER_LEVEL_FEATURES = 1 << 3
+} GtkFontChooserLevel;
+#define GTK_TYPE_FONT_CHOOSER_WIDGET  (gtk_font_chooser_widget_get_type ())
+#define GTK_FONT_CHOOSER_WIDGET(o)    (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_FONT_CHOOSER_WIDGET, GtkWidget))
+#define GTK_IS_FONT_CHOOSER_WIDGET(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_FONT_CHOOSER_WIDGET))
+#define GTK_IS_FONT_CHOOSER(o)        (GTK_IS_FONT_CHOOSER_WIDGET (o) || GTK_IS_FONT_CHOOSER_DIALOG (o) || GTK_IS_FONT_BUTTON (o))
+GType        gtk_font_chooser_widget_get_type (void) G_GNUC_CONST;
+GtkWidget   *gtk_font_chooser_widget_new (void);
+gchar       *gtk_font_chooser_get_preview_text (GtkFontChooser *fontchooser);
+gboolean     gtk_font_chooser_get_show_preview_entry (GtkFontChooser *fontchooser);
+gint         gtk_font_chooser_get_font_size (GtkFontChooser *fontchooser);
+void         gtk_font_chooser_set_level (GtkFontChooser *fontchooser, GtkFontChooserLevel level);
+GtkFontChooserLevel gtk_font_chooser_get_level (GtkFontChooser *fontchooser);
+void         gtk_font_chooser_set_language (GtkFontChooser *fontchooser, const char *language);
+char        *gtk_font_chooser_get_language (GtkFontChooser *fontchooser);
+char        *gtk_font_chooser_get_font_features (GtkFontChooser *fontchooser);
 
 /* Stock item ids (GTK 2/3) */
 #define GTK_STOCK_ABOUT       "gtk-about"

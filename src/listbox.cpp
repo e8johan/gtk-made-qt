@@ -25,6 +25,7 @@ struct ListData {
   gpointer header_data = nullptr;
   GDestroyNotify header_destroy = nullptr;
   GtkWidget *placeholder = nullptr;
+  bool separators = false;
   GtkListBoxRow *cursor = nullptr;
   GListModel *model = nullptr;
   GtkListBoxCreateWidgetFunc create = nullptr;
@@ -36,14 +37,16 @@ struct ListData {
     if (filter_destroy) filter_destroy (filter_data);
     if (header_destroy) header_destroy (header_data);
     if (create_destroy) create_destroy (create_data);
-    if (model) g_object_unref (model);
+    if (model) { g_signal_handlers_disconnect_by_data (model, owner); g_object_unref (model); }
   }
+  gpointer owner = nullptr;
 };
 static ListData *ld (GtkListBox *b)
 {
   auto *d = static_cast<ListData *> (g_object_get_data (G_OBJECT (b), "gtkqt-listbox"));
   if (!d) {
     d = new ListData;
+    d->owner = b;
     g_object_set_data_full (G_OBJECT (b), "gtkqt-listbox", d, [] (gpointer p) { delete static_cast<ListData *> (p); });
   }
   return d;
@@ -96,6 +99,11 @@ protected:
       QStyleOptionFocusRect o;
       o.initFrom (this);
       style ()->drawPrimitive (QStyle::PE_FrameFocusRect, &o, &p, this);
+    }
+    GtkListBox *b = row_box (GTK_LIST_BOX_ROW (gw));
+    if (b && ld (b)->separators) {
+      p.setPen (pal.color (QPalette::Midlight));
+      p.drawLine (0, height () - 1, width (), height () - 1);
     }
   }
   void enterEvent (QEnterEvent *) override { update (); }
@@ -320,6 +328,9 @@ static void gtk_list_box_class_init (GtkListBoxClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("activate-on-single-click", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_list_box_set_activate_on_single_click (GTK_LIST_BOX (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_list_box_get_activate_on_single_click (GTK_LIST_BOX (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("show-separators", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_list_box_set_show_separators (GTK_LIST_BOX (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_list_box_get_show_separators (GTK_LIST_BOX (o))); });
 }
 
 extern "C" {
@@ -456,18 +467,32 @@ void gtk_list_box_drag_unhighlight_row (GtkListBox *b)
   for (GtkListBoxRow *r : rows (b)) gtk_drag_unhighlight (GTK_WIDGET (r));
 }
 
-/* rows made from a list model's items, kept in step with it */
+/* rows made from a list model's items, kept in step with it: only the
+   rows of the items that changed are made again, so the others keep their
+   selection and state, as in GTK */
+static void model_changed (GtkListBox *b, guint pos, guint removed, guint added)
+{
+  ListData *d = ld (b);
+  QList<GtkListBoxRow *> all = rows (b);
+  for (guint i = 0; i < removed && pos + i < (guint) all.size (); i++) gtk_widget_destroy (GTK_WIDGET (all[pos + i]));
+  if (!d->model || !d->create) return;
+  for (guint i = 0; i < added; i++) {
+    gpointer item = g_list_model_get_item (d->model, pos + i);
+    GtkWidget *w = d->create (item, d->create_data);
+    g_object_unref (item);
+    if (w) {
+      if (g_object_is_floating (w)) g_object_ref_sink (w);   /* transfer full: ours to drop once added */
+      gtk_widget_show (w);
+      gtk_list_box_insert (b, w, (gint) (pos + i));
+      g_object_unref (w);
+    }
+  }
+}
 static void model_rebuild (GtkListBox *b)
 {
   ListData *d = ld (b);
   for (GtkListBoxRow *r : rows (b)) gtk_widget_destroy (GTK_WIDGET (r));
-  if (!d->model || !d->create) return;
-  for (guint i = 0, n = g_list_model_get_n_items (d->model); i < n; i++) {
-    gpointer item = g_list_model_get_item (d->model, i);
-    GtkWidget *w = d->create (item, d->create_data);
-    g_object_unref (item);
-    if (w) { gtk_widget_show (w); gtk_list_box_insert (b, w, -1); }
-  }
+  if (d->model) model_changed (b, 0, 0, g_list_model_get_n_items (d->model));
 }
 void gtk_list_box_bind_model (GtkListBox *b, GListModel *model, GtkListBoxCreateWidgetFunc create, gpointer data, GDestroyNotify destroy)
 {
@@ -477,11 +502,43 @@ void gtk_list_box_bind_model (GtkListBox *b, GListModel *model, GtkListBoxCreate
   d->model = model ? G_LIST_MODEL (g_object_ref (model)) : nullptr;
   d->create = create; d->create_data = data; d->create_destroy = destroy;
   if (model)
-    g_signal_connect_swapped (model, "items-changed", G_CALLBACK (+[] (GtkListBox *box, guint, guint, guint) { model_rebuild (box); }), b);
+    g_signal_connect_swapped (model, "items-changed", G_CALLBACK (+[] (GtkListBox *box, guint pos, guint removed, guint added) {
+      model_changed (box, pos, removed, added);
+    }), b);
   model_rebuild (b);
 }
 
+/* GTK 4 */
+void gtk_list_box_append (GtkListBox *b, GtkWidget *child) { gtk_list_box_insert (b, child, -1); }
+/* the row, or the widget a row was made for */
+void gtk_list_box_remove (GtkListBox *b, GtkWidget *child)
+{
+  GtkWidget *row = child;
+  if (child->parent != GTK_WIDGET (b) && child->parent && GTK_IS_LIST_BOX_ROW (child->parent) && child->parent->parent == GTK_WIDGET (b))
+    row = child->parent;
+  if (row->parent != GTK_WIDGET (b)) { g_warning ("Tried to remove non-child %p", (void *) child); return; }
+  gtk_container_remove (GTK_CONTAINER (b), row);
+}
+void gtk_list_box_remove_all (GtkListBox *b)
+{
+  for (GtkListBoxRow *r : rows (b)) gtk_container_remove (GTK_CONTAINER (b), GTK_WIDGET (r));
+}
+void gtk_list_box_set_show_separators (GtkListBox *b, gboolean show)
+{
+  ld (b)->separators = show;
+  for (GtkListBoxRow *r : rows (b)) if (QWidget *q = gtkqt_qw (GTK_WIDGET (r))) q->update ();
+  g_object_notify (G_OBJECT (b), "show-separators");
+}
+gboolean gtk_list_box_get_show_separators (GtkListBox *b) { return ld (b)->separators; }
+
 /* ---------- rows ---------- */
+void gtk_list_box_row_set_child (GtkListBoxRow *r, GtkWidget *child)
+{
+  if (GtkWidget *old = gtk_bin_get_child (GTK_BIN (r))) gtk_container_remove (GTK_CONTAINER (r), old);
+  if (child) gtk_container_add (GTK_CONTAINER (r), child);
+  g_object_notify (G_OBJECT (r), "child");
+}
+GtkWidget *gtk_list_box_row_get_child (GtkListBoxRow *r) { return gtk_bin_get_child (GTK_BIN (r)); }
 gint gtk_list_box_row_get_index (GtkListBoxRow *r)
 {
   GtkListBox *b = row_box (r);
@@ -522,10 +579,20 @@ struct FlowData {
   GtkFlowBoxSortFunc sort = nullptr;
   gpointer sort_data = nullptr;
   GDestroyNotify sort_destroy = nullptr;
+  GListModel *model = nullptr;
+  GtkFlowBoxCreateWidgetFunc create = nullptr;
+  gpointer create_data = nullptr;
+  GDestroyNotify create_destroy = nullptr;
+  GtkAdjustment *hadj = nullptr, *vadj = nullptr;
+  gpointer owner = nullptr;
   ~FlowData ()
   {
     if (filter_destroy) filter_destroy (filter_data);
     if (sort_destroy) sort_destroy (sort_data);
+    if (create_destroy) create_destroy (create_data);
+    if (model) { g_signal_handlers_disconnect_by_data (model, owner); g_object_unref (model); }
+    if (hadj) g_object_unref (hadj);
+    if (vadj) g_object_unref (vadj);
   }
 };
 static FlowData *fd (GtkFlowBox *b)
@@ -533,6 +600,7 @@ static FlowData *fd (GtkFlowBox *b)
   auto *d = static_cast<FlowData *> (g_object_get_data (G_OBJECT (b), "gtkqt-flowbox"));
   if (!d) {
     d = new FlowData;
+    d->owner = b;
     g_object_set_data_full (G_OBJECT (b), "gtkqt-flowbox", d, [] (gpointer p) { delete static_cast<FlowData *> (p); });
   }
   return d;
@@ -855,6 +923,84 @@ void gtk_flow_box_insert (GtkFlowBox *b, GtkWidget *widget, gint position)
     flow_relayout (b);
   }
 }
+
+/* GTK 4 */
+void gtk_flow_box_append (GtkFlowBox *b, GtkWidget *child) { gtk_flow_box_insert (b, child, -1); }
+void gtk_flow_box_prepend (GtkFlowBox *b, GtkWidget *child) { gtk_flow_box_insert (b, child, 0); }
+/* the child, or the widget a child was made for */
+void gtk_flow_box_remove (GtkFlowBox *b, GtkWidget *widget)
+{
+  GtkWidget *child = widget;
+  if (widget->parent != GTK_WIDGET (b) && widget->parent && GTK_IS_FLOW_BOX_CHILD (widget->parent) && widget->parent->parent == GTK_WIDGET (b))
+    child = widget->parent;
+  if (child->parent != GTK_WIDGET (b)) { g_warning ("Tried to remove non-child %p", (void *) widget); return; }
+  gtk_container_remove (GTK_CONTAINER (b), child);
+}
+void gtk_flow_box_remove_all (GtkFlowBox *b)
+{
+  for (GtkFlowBoxChild *c : flow_children (b)) gtk_container_remove (GTK_CONTAINER (b), GTK_WIDGET (c));
+}
+/* the adjustments of the scrolled window around the box: kept for the
+   program to read back; Qt's scroll area scrolls to the focused child */
+void gtk_flow_box_set_hadjustment (GtkFlowBox *b, GtkAdjustment *a)
+{
+  FlowData *d = fd (b);
+  if (a) g_object_ref_sink (a);
+  if (d->hadj) g_object_unref (d->hadj);
+  d->hadj = a;
+}
+void gtk_flow_box_set_vadjustment (GtkFlowBox *b, GtkAdjustment *a)
+{
+  FlowData *d = fd (b);
+  if (a) g_object_ref_sink (a);
+  if (d->vadj) g_object_unref (d->vadj);
+  d->vadj = a;
+}
+/* children made from a list model's items, kept in step with it */
+static void flow_model_changed (GtkFlowBox *b, guint pos, guint removed, guint added)
+{
+  FlowData *d = fd (b);
+  QList<GtkFlowBoxChild *> all;
+  for (GList *c = GTK_WIDGET (b)->priv->children; c; c = c->next)
+    if (GTK_IS_FLOW_BOX_CHILD (c->data)) all << GTK_FLOW_BOX_CHILD (c->data);
+  for (guint i = 0; i < removed && pos + i < (guint) all.size (); i++) gtk_widget_destroy (GTK_WIDGET (all[pos + i]));
+  if (!d->model || !d->create) return;
+  for (guint i = 0; i < added; i++) {
+    gpointer item = g_list_model_get_item (d->model, pos + i);
+    GtkWidget *w = d->create (item, d->create_data);
+    g_object_unref (item);
+    if (w) {
+      if (g_object_is_floating (w)) g_object_ref_sink (w);   /* transfer full: ours to drop once added */
+      gtk_widget_show (w);
+      gtk_flow_box_insert (b, w, (gint) (pos + i));
+      g_object_unref (w);
+    }
+  }
+}
+void gtk_flow_box_bind_model (GtkFlowBox *b, GListModel *model, GtkFlowBoxCreateWidgetFunc create, gpointer data, GDestroyNotify destroy)
+{
+  FlowData *d = fd (b);
+  if (d->model) { g_signal_handlers_disconnect_by_data (d->model, b); g_object_unref (d->model); }
+  if (d->create_destroy) d->create_destroy (d->create_data);
+  d->model = model ? G_LIST_MODEL (g_object_ref (model)) : nullptr;
+  d->create = create; d->create_data = data; d->create_destroy = destroy;
+  /* a bound box is in the model's order */
+  gtk_flow_box_set_sort_func (b, nullptr, nullptr, nullptr);
+  gtk_flow_box_remove_all (b);
+  if (model) {
+    g_signal_connect_swapped (model, "items-changed", G_CALLBACK (+[] (GtkFlowBox *box, guint pos, guint removed, guint added) {
+      flow_model_changed (box, pos, removed, added);
+    }), b);
+    flow_model_changed (b, 0, 0, g_list_model_get_n_items (model));
+  }
+}
+void gtk_flow_box_child_set_child (GtkFlowBoxChild *c, GtkWidget *child)
+{
+  if (GtkWidget *old = gtk_bin_get_child (GTK_BIN (c))) gtk_container_remove (GTK_CONTAINER (c), old);
+  if (child) gtk_container_add (GTK_CONTAINER (c), child);
+  g_object_notify (G_OBJECT (c), "child");
+}
+GtkWidget *gtk_flow_box_child_get_child (GtkFlowBoxChild *c) { return gtk_bin_get_child (GTK_BIN (c)); }
 
 GtkFlowBoxChild *gtk_flow_box_get_child_at_index (GtkFlowBox *b, gint idx)
 {

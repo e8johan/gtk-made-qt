@@ -13,6 +13,7 @@
  *   focus <widget>             give a widget the keyboard focus
  *   file <name>                accept the open file dialog with that file
  *   accept | reject            close the active dialog (OK / Cancel)
+ *   hover <widget> | none      move the pointer onto a widget, or away
  *   shot <file.png>            save the visible windows
  *   dump                       print the widget tree
  *   quit                       exit(0)
@@ -206,11 +207,23 @@ static void run_steps (QStringList steps)
         QWidget *target = t;
         if (auto *sa = qobject_cast<QAbstractScrollArea *> (t)) target = sa->viewport ();
         QPointF pos = a.size () > 3 ? QPointF (a[2].toInt (), a[3].toInt ()) : QPointF (target->width () / 2.0, target->height () / 2.0);
+        /* as a real click: the deepest widget under the point gets it */
+        if (QWidget *c = target->childAt (pos.toPoint ())) { pos = c->mapFrom (target, pos.toPoint ()); target = c; }
         QMouseEvent press (QEvent::MouseButtonPress, pos, target->mapToGlobal (pos), button, button, Qt::NoModifier);
         QMouseEvent release (QEvent::MouseButtonRelease, pos, target->mapToGlobal (pos), button, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent (target, &press);
         QApplication::sendEvent (target, &release);
       }
+    } else if (cmd == "hover") {
+      /* move the pointer onto the widget (or off every window: "hover none"),
+         so Qt sends enter / leave as for a real mouse */
+      QString name = a.join (' ');
+      if (name == "none") { QCursor::setPos (-100, -100); next (steps, 100); return; }
+      QWidget *t = find_widget (name);
+      if (!t) { fprintf (stderr, "script: no widget: %s\n", qPrintable (name)); continue; }
+      QCursor::setPos (t->mapToGlobal (t->rect ().center ()));
+      next (steps, 100);
+      return;
     } else if (cmd == "drag") {
       /* drag <widget> x0 y0 x1 y1 [button]: press, ten moves, release */
       QStringList name;
@@ -313,6 +326,8 @@ static void run_steps (QStringList steps)
           printf ("%*s%s %s%s%s %dx%d+%d+%d%s%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
                   text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (), qPrintable (hints),
                   QApplication::focusWidget () == w ? " [focus]" : !w->isVisible () ? " [hidden]" : "");
+          if (w->autoFillBackground ()) printf ("%*s  (fills %s%s)\n", depth * 2, "", qPrintable (w->palette ().color (w->backgroundRole ()).name ()),
+                                                w->isEnabled () ? "" : ", disabled");
           for (QObject *c : w->children ()) if (auto *cw = qobject_cast<QWidget *> (c); cw && !cw->isWindow ()) dump (cw, depth + 1);
         };
         dump (top, 0);

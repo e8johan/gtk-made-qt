@@ -403,8 +403,12 @@ GListModel *gtk_drop_down_get_model (GtkDropDown *self);
 GtkStringList *gtk_string_list_new (const char * const *strings);
 void        gtk_string_list_append (GtkStringList *self, const char *string);
 void        gtk_string_list_remove (GtkStringList *self, guint position);
+void        gtk_string_list_splice (GtkStringList *self, guint position, guint n_removals, const char * const *additions);
+void        gtk_string_list_take (GtkStringList *self, char *string);
+guint       gtk_string_list_find (GtkStringList *self, const char *string);
 const char *gtk_string_list_get_string (GtkStringList *self, guint position);
 const char *gtk_string_object_get_string (GtkStringObject *self);
+GtkStringObject *gtk_string_object_new (const char *string);
 
 /* GtkImage */
 GTKQT_SIMPLE_TYPE (GtkImage, GtkWidget)
@@ -487,6 +491,7 @@ typedef enum {
 } GtkEventControllerScrollFlags;
 #define GTK_TYPE_EVENT_CONTROLLER (gtk_event_controller_get_type ())
 #define GTK_EVENT_CONTROLLER(o)   ((GtkEventController *) (o))
+#define GTK_IS_EVENT_CONTROLLER(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_EVENT_CONTROLLER))
 #define GTK_GESTURE(o)            ((GtkGesture *) (o))
 #define GTK_GESTURE_SINGLE(o)     ((GtkGestureSingle *) (o))
 #define GTK_GESTURE_CLICK(o)      ((GtkGestureClick *) (o))

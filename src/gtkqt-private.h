@@ -46,6 +46,19 @@ void gtkqt_ensure_app (void);      /* create the QApplication if needed */
 /* ---------- per-widget private data ---------- */
 class GtkQtBridge;
 
+struct GtkQtCssBox {
+  int padding[4] = { 0, 0, 0, 0 }, border[4] = { 0, 0, 0, 0 }, margin[4] = { 0, 0, 0, 0 };
+  int min_width = -1, min_height = -1;
+  unsigned bg = 0;      /* background-color as 0xAARRGGBB, if bg_set */
+  bool bg_set = false;
+  unsigned border_color = 0;   /* 0xAARRGGBB, if border_color_set */
+  bool border_color_set = false;
+  bool set = false;
+};
+/* GTK 3/4: the CSS box of a widget's own node, as last applied
+ * (gtkqt_css_box_update, after each restyle) */
+void gtkqt_css_box_update (GtkWidget *w);
+
 struct _GtkWidgetPrivate {
   QPointer<QObject> obj;           /* QWidget, or QAction for menu items */
   QPointer<QObject> inner;         /* type-specific "interesting" object if different */
@@ -63,6 +76,8 @@ struct _GtkWidgetPrivate {
   bool hexpand_set = false, vexpand_set = false;
   GtkAlign halign = GTK_ALIGN_FILL, valign = GTK_ALIGN_FILL;
   int margin_start = 0, margin_end = 0, margin_top = 0, margin_bottom = 0;
+  GtkQtCssBox css_box;          /* plain widgets: margin, border, padding, min size */
+  bool css_paints = false;      /* draws its own background inside the margin, or a border */
   int width_request = -1, height_request = -1;
   gint events = 0;
 
@@ -165,6 +180,7 @@ void gtkqt_defer_delete (QObject *obj);
 void gtkqt_queue_check_resize (GtkWidget *widget);   /* "check-resize" on its toplevel, from an idle */
 void gtkqt_sync_visible (GtkWidget *widget);      /* push priv->visible to the Qt widget */
 void gtkqt_apply_size_request (GtkWidget *widget);
+QSize gtkqt_request_floor (GtkWidget *widget);   /* size request and CSS min sizes */
 class QScrollBar;
 GtkAdjustment *gtkqt_scrollbar_adjustment (GObject *owner, const char *key, QScrollBar *sb);   /* in step with the scroll bar */
 void gtkqt_sync_public_children (GtkWidget *w);   /* GTK 2 public children fields (GtkBox, GtkMenuShell) */
@@ -181,6 +197,10 @@ int  gtkqt_child_stretch (GtkWidget *child, Qt::Orientation orientation, gboolea
 void gtkqt_box_relayout (GtkWidget *box);         /* recompute stretches after hexpand changes */
 void gtkqt_bin_place_simple (GtkContainer *container, GtkWidget *child);
 void gtkqt_bin_unplace_simple (GtkContainer *container, GtkWidget *child);
+/* listmodels4.cpp: GtkColumnView's sorter */
+GtkSorter *gtkqt_column_view_sorter_new (void);
+void gtkqt_column_view_sorter_set_primary (GtkSorter *sorter, gpointer column, GtkSortType order);
+void gtkqt_column_view_sorter_remove (GtkSorter *sorter, gpointer column);
 QWidget *gtkqt_content (GtkWidget *container);   /* where children go (defaults to the QWidget) */
 void gtkqt_window_before_show (GtkWidget *window);
 Qt::WindowModality gtkqt_window_modality (GtkWindow *window);   /* by its window group */
@@ -223,6 +243,39 @@ void     gtkqt_property_change (GdkWindow *window, GdkAtom property, GdkAtom typ
                                 const guchar *data, gint nelements);
 extern bool gtkqt_synthetic_key;                 /* gtk_widget_event's own key event is on its way to Qt */
 guint    gtkqt_qt_mods_to_gdk (Qt::KeyboardModifiers mods, Qt::MouseButtons buttons);
+/* controllers defined outside drawing.cpp (GTK 4 drag source, drop target):
+ * their own event handler, told when added to and removed from a widget */
+struct GtkQtControllerHooks {
+  bool (*event) (GtkEventController *c, GtkWidget *w, QEvent *e);   /* true: consumed */
+  void (*attach) (GtkEventController *c, GtkWidget *w);
+  void (*detach) (GtkEventController *c, GtkWidget *w);
+};
+GType gtkqt_controller_subtype (GType parent, const char *name, GClassInitFunc class_init);
+GtkEventController *gtkqt_controller_new_custom (GType t, const GtkQtControllerHooks *hooks);
+guint gtkqt_controller_button (GtkEventController *c);
+void gtkqt_controller_set_current_button (GtkEventController *c, guint button);
+/* a GTK 4 content provider as a QMimeData asking it for each format on request */
+class QMimeData;
+QMimeData *gtkqt_provider_mime_new (GdkContentProvider *provider);
+GdkContentFormats *gtkqt_mime_formats (const QMimeData *mime);
+/* GTK counts characters, QString UTF-16 units: a character outside the
+ * Basic Multilingual Plane is one of GTK's but two of Qt's */
+inline int gtkqt_qs_u2c (const QString &s, int u)
+{
+  u = qBound (0, u, (int) s.size ());
+  int c = 0;
+  for (int i = 0; i < u; i++, c++)
+    if (s[i].isHighSurrogate () && i + 1 < s.size () && s[i + 1].isLowSurrogate () && i + 1 < u) i++;
+  return c;
+}
+inline int gtkqt_qs_c2u (const QString &s, int c)
+{
+  int i = 0;
+  for (; i < s.size () && c > 0; i++, c--)
+    if (s[i].isHighSurrogate () && i + 1 < s.size () && s[i + 1].isLowSurrogate ()) i++;
+  return i;
+}
+inline int gtkqt_qs_chars (const QString &s) { return gtkqt_qs_u2c (s, s.size ()); }
 void     gtkqt_controllers_dispatch (GtkWidget *widget, QEvent *event, bool *consumed);
 
 /* ---------- actions (GAction lookup from a widget, "app."/"win."/custom prefixes) ---------- */
@@ -312,15 +365,6 @@ QList<GtkBindingSet *> gtkqt_css_binding_sets (GtkWidget *widget);  /* -gtk-key-
 /* the CSS box of an internal node below a widget, e.g. {"header", "tabs",
  * "tab"} under a notebook: sides are top, right, bottom, left; false when
  * no rule sets any of it. The generation changes when providers do. */
-struct GtkQtCssBox {
-  int padding[4] = { 0, 0, 0, 0 }, border[4] = { 0, 0, 0, 0 }, margin[4] = { 0, 0, 0, 0 };
-  int min_width = -1, min_height = -1;
-  unsigned bg = 0;      /* background-color as 0xAARRGGBB, if bg_set */
-  bool bg_set = false;
-  unsigned border_color = 0;   /* 0xAARRGGBB, if border_color_set */
-  bool border_color_set = false;
-  bool set = false;
-};
 /* the box of a widget's node, looked up again when the style sheets change
  * or the widget moves to another window (its ancestors decide) */
 /* sent to a widget whose size may have changed without Qt knowing (it
@@ -336,6 +380,9 @@ bool gtkqt_css_subnode_box (GtkWidget *widget, const QList<QByteArray> &subnodes
 int gtkqt_css_generation (void);
 extern int gtkqt_icon_style;   /* CSS -gtk-icon-style on *: 0 requested, 1 regular, 2 symbolic */
 bool gtkqt_combo_ellipsizes (GtkWidget *combo);   /* its text cell ellipsizes */
+extern GtkWidget *gtkqt_picture_widget;          /* being drawn into a picture: counts as mapped */
+bool gtkqt_combo_icon_only (GtkWidget *combo);
+int  gtkqt_combo_cells_width (GtkWidget *combo);   /* widest row as its cells draw it, or 0 */    /* its face shows only icons */
 class QPainter;
 /* a tree view given its window's first focus puts its cursor on the first row (treeview.cpp) */
 void gtkqt_tree_view_focus_to_cursor (QWidget *w);

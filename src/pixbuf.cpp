@@ -95,8 +95,12 @@ static QImage from_pixdata (const guint8 *data, gint length, QString *why)
 }
 
 /* what the image file says about itself, as gdk-pixbuf's loaders report it */
-static void read_options (GdkPixbuf *p, QImageReader &reader)
+static void read_options (GdkPixbuf *p, QImageReader &reader, const QImage &img)
 {
+  /* PNG text chunks, as "tEXt::Key" (thumbnails carry Thumb::URI, Thumb::MTime ...) */
+  if (reader.format ().toLower () == "png" || QImageReader::imageFormat (reader.fileName ()) == "png")
+    for (const QString &k : img.textKeys ())
+      if (!k.isEmpty ()) p->options->insert ("tEXt::" + k.toUtf8 (), img.text (k).toUtf8 ());
   int o = 1;
   switch (reader.transformation ()) {
   case QImageIOHandler::TransformationNone: o = 1; break;
@@ -215,7 +219,7 @@ GdkPixbuf *gdk_pixbuf_new_from_file (const char *filename, GError **error)
     return nullptr;
   }
   GdkPixbuf *p = gtkqt_pixbuf_from_image (img);
-  read_options (p, reader);
+  read_options (p, reader, img);
   return p;
 }
 
@@ -270,7 +274,10 @@ static GdkPixbuf *pixbuf_from_data (const QByteArray &data, int width, int heigh
     g_set_error (error, GDK_PIXBUF_ERROR, GDK_PIXBUF_ERROR_UNKNOWN_TYPE, "Unrecognized image file format");
     return nullptr;
   }
-  return gtkqt_pixbuf_from_image (img);
+  GdkPixbuf *p = gtkqt_pixbuf_from_image (img);
+  read_options (p, reader, img);
+  p->options->remove ("orientation");   /* applied already (auto transform) */
+  return p;
 }
 
 GdkPixbuf *gdk_pixbuf_new_from_stream_at_scale (GInputStream *stream, gint width, gint height, gboolean preserve_aspect_ratio,
