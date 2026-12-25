@@ -1906,11 +1906,31 @@ void gtk_accel_group_connect (GtkAccelGroup *group, guint key, GdkModifierType m
   gtkqt_accel_group_add_action (group, act);
 }
 
+/* the closure's actions keep existing (the group holds them) but answer no key */
 gboolean gtk_accel_group_disconnect (GtkAccelGroup *, GClosure *closure)
 {
+  gboolean found = FALSE;
   for (QAction *a : qApp->findChildren<QAction *> (QString (), Qt::FindDirectChildrenOnly))
-    if (a->property ("gtkqt-closure").value<void *> () == (void *) closure) { a->setShortcut (QKeySequence ()); return TRUE; }
-  return FALSE;
+    if (a->property ("gtkqt-closure").value<void *> () == (void *) closure) {
+      a->setShortcut (QKeySequence ());
+      a->setProperty ("gtkqt-closure", QVariant::fromValue<void *> (nullptr));
+      found = TRUE;
+    }
+  return found;
+}
+
+/* a closure connected by accel path takes the path's new key */
+void gtkqt_accel_closure_rebind (GClosure *closure, guint key, GdkModifierType mods)
+{
+  GtkAccelGroup *group = gtk_accel_group_from_accel_closure (closure);
+  gchar *name = gtk_accelerator_name (key, mods);
+  QKeySequence seq = key ? gtkqt_accel_to_keyseq (name) : QKeySequence ();
+  g_free (name);
+  for (QAction *a : qApp->findChildren<QAction *> (QString (), Qt::FindDirectChildrenOnly))
+    if (a->property ("gtkqt-closure").value<void *> () == (void *) closure) {
+      a->setShortcut (seq);
+      gtkqt_accel_set_info (a, closure, group, key, mods);
+    }
 }
 
 gboolean gtk_widget_remove_accelerator (GtkWidget *widget, GtkAccelGroup *, guint key, GdkModifierType mods)

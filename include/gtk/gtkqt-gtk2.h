@@ -187,6 +187,7 @@ typedef gboolean (*GtkAccelGroupActivate) (GtkAccelGroup *accel_group, GObject *
 void     gtk_accel_group_connect (GtkAccelGroup *accel_group, guint accel_key, GdkModifierType accel_mods,
                                   guint accel_flags, GClosure *closure);
 gboolean gtk_accel_group_disconnect (GtkAccelGroup *accel_group, GClosure *closure);
+void     gtk_accel_group_connect_by_path (GtkAccelGroup *accel_group, const gchar *accel_path, GClosure *closure);
 GSList  *gtk_accel_groups_from_object (GObject *object);
 void     gtk_window_remove_accel_group (GtkWindow *window, GtkAccelGroup *accel_group);
 gboolean gtk_widget_remove_accelerator (GtkWidget *widget, GtkAccelGroup *accel_group, guint accel_key, GdkModifierType accel_mods);
@@ -362,7 +363,7 @@ typedef void (*GtkItemFactoryCallback) (void);
 #endif
 typedef void (*GtkItemFactoryCallback1) (gpointer callback_data, guint callback_action, GtkWidget *widget);
 typedef void (*GtkItemFactoryCallback2) (GtkWidget *widget, gpointer callback_data, guint callback_action);
-typedef gchar *(*GtkTranslateFunc) (const gchar *path, gpointer func_data);
+/* GtkTranslateFunc: gtkqt-menus.h */
 typedef struct {
   gchar *path;
   gchar *accelerator;

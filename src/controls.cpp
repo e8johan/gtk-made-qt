@@ -759,7 +759,7 @@ static void button_place (GtkContainer *c, GtkWidget *child)
   cw->setAttribute (Qt::WA_TransparentForMouseEvents);
 }
 
-G_DEFINE_TYPE (GtkButton, gtk_button, GTK_TYPE_BIN)
+G_DEFINE_TYPE_WITH_CODE (GtkButton, gtk_button, GTK_TYPE_BIN, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
 static void gtk_button_init (GtkButton *) {}
 static void gtk_button_class_init (GtkButtonClass *klass)
 {
@@ -807,9 +807,7 @@ static void gtk_button_class_init (GtkButtonClass *klass)
   gtkqt_prop (klass, g_param_spec_string ("action-name", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_actionable_set_action_name ((GtkActionable *) o, g_value_get_string (v)); },
               [] (GObject *o, GValue *v) { g_value_set_string (v, gtk_actionable_get_action_name ((GtkActionable *) o)); });
-  /* GtkActivatable (GTK 2.16-3): Glade writes these; the GtkAction link is not kept */
-  gtkqt_prop (klass, g_param_spec_boolean ("use-action-appearance", nullptr, nullptr, TRUE, RW), [] (GObject *, const GValue *) {}, nullptr);
-  gtkqt_prop (klass, g_param_spec_object ("related-action", nullptr, nullptr, G_TYPE_OBJECT, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_activatable_install_props (klass);
   gtkqt_prop (klass, g_param_spec_variant ("action-target", nullptr, nullptr, G_VARIANT_TYPE_ANY, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_actionable_set_action_target_value ((GtkActionable *) o, g_value_get_variant (v)); }, nullptr);
 }

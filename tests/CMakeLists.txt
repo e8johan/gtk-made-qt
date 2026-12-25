@@ -126,3 +126,10 @@ endif()
 gtkqt_add_program(test-vfuncs ${CMAKE_CURRENT_SOURCE_DIR}/test-vfuncs.c 3)
 target_compile_options(test-vfuncs PRIVATE -Werror=incompatible-pointer-types)
 add_test(NAME vfuncs COMMAND test-vfuncs)
+
+# GtkAction, GtkActionGroup and GtkUIManager as GIMP 2.10 uses them: class
+# structures subclassed, merges into placeholders and their removal, smart
+# separators, empty menus hidden, accelerators from the accel map
+gtkqt_add_program(test-gtk2actions ${CMAKE_CURRENT_SOURCE_DIR}/test-gtk2actions.c 2)
+add_test(NAME gtk2actions COMMAND test-gtk2actions)
+set_tests_properties(gtk2actions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)

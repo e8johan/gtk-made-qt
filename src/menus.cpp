@@ -1012,7 +1012,7 @@ static void menu_item_unplace (GtkContainer *, GtkWidget *) {}
 
 static void menu_item_dispose (GObject *o);
 
-G_DEFINE_TYPE (GtkMenuItem, gtk_menu_item, GTK_TYPE_ITEM)
+G_DEFINE_TYPE_WITH_CODE (GtkMenuItem, gtk_menu_item, GTK_TYPE_ITEM, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
 static void gtk_menu_item_init (GtkMenuItem *) {}
 static void gtk_menu_item_class_init (GtkMenuItemClass *klass)
 {
@@ -1032,11 +1032,7 @@ static void gtk_menu_item_class_init (GtkMenuItemClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_object (v, gtk_menu_item_get_submenu (GTK_MENU_ITEM (o))); });
   gtkqt_prop (klass, g_param_spec_string ("action-name", nullptr, nullptr, nullptr, RW),
               [] (GObject *o, const GValue *v) { gtk_actionable_set_action_name ((GtkActionable *) o, g_value_get_string (v)); }, nullptr);
-  /* GtkActivatable (GTK 2.16-3): Glade writes these; the GtkAction link is not kept */
-  gtkqt_prop (klass, g_param_spec_boolean ("use-action-appearance", nullptr, nullptr, TRUE, RW),
-              [] (GObject *, const GValue *) {}, nullptr);
-  gtkqt_prop (klass, g_param_spec_object ("related-action", nullptr, nullptr, G_TYPE_OBJECT, RW),
-              [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_activatable_install_props (klass);
 }
 static void menu_item_dispose (GObject *o)
 {
@@ -1073,6 +1069,12 @@ static void gtk_check_menu_item_class_init (GtkCheckMenuItemClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("active", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_check_menu_item_set_active (GTK_CHECK_MENU_ITEM (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("draw-as-radio", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_check_menu_item_set_draw_as_radio (GTK_CHECK_MENU_ITEM (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_check_menu_item_get_draw_as_radio (GTK_CHECK_MENU_ITEM (o))); });
+  gtkqt_prop (klass, g_param_spec_boolean ("inconsistent", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_check_menu_item_set_inconsistent (GTK_CHECK_MENU_ITEM (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_check_menu_item_get_inconsistent (GTK_CHECK_MENU_ITEM (o))); });
 }
 
 G_DEFINE_TYPE (GtkRadioMenuItem, gtk_radio_menu_item, GTK_TYPE_CHECK_MENU_ITEM)
@@ -1276,6 +1278,15 @@ void gtk_check_menu_item_set_draw_as_radio (GtkCheckMenuItem *item, gboolean dra
     delete qa->actionGroup ();
   }
 }
+/* Qt menus draw no third state; the setting is kept and reported back */
+void gtk_check_menu_item_set_inconsistent (GtkCheckMenuItem *item, gboolean setting)
+{
+  g_object_set_data (G_OBJECT (item), "gtkqt-inconsistent", GINT_TO_POINTER (setting != FALSE));
+}
+gboolean gtk_check_menu_item_get_inconsistent (GtkCheckMenuItem *item)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (item), "gtkqt-inconsistent"));
+}
 gboolean gtk_check_menu_item_get_draw_as_radio (GtkCheckMenuItem *item) { return g_object_get_data (G_OBJECT (item), "gtkqt-draw-as-radio") != nullptr; }
 
 static void radio_menu_join (GtkWidget *w, GSList *group)
@@ -1396,6 +1407,16 @@ void gtk_image_menu_item_set_image (GtkImageMenuItem *item, GtkWidget *image)
   /* an image from a stock id or icon name is the icon itself, at any size */
   if (const char *name = (const char *) g_object_get_data (G_OBJECT (image), "gtkqt-icon-name")) a->setIcon (gtkqt_icon (name));
   else if (!pm.isNull ()) a->setIcon (QIcon (pm));
+}
+
+/* Qt menus show every item's icon; the setting is kept for programs that ask */
+void gtk_image_menu_item_set_always_show_image (GtkImageMenuItem *item, gboolean always_show)
+{
+  g_object_set_data (G_OBJECT (item), "gtkqt-always-show-image", GINT_TO_POINTER (always_show != FALSE));
+}
+gboolean gtk_image_menu_item_get_always_show_image (GtkImageMenuItem *item)
+{
+  return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (item), "gtkqt-always-show-image"));
 }
 
 GtkWidget *gtk_image_menu_item_get_image (GtkImageMenuItem *item)
@@ -1788,7 +1809,7 @@ static QObject *separator_tool_create (GtkWidget *)
 }
 
 G_DEFINE_TYPE (GtkToolbar, gtk_toolbar, GTK_TYPE_CONTAINER)
-G_DEFINE_TYPE (GtkToolItem, gtk_tool_item, GTK_TYPE_BIN)
+G_DEFINE_TYPE_WITH_CODE (GtkToolItem, gtk_tool_item, GTK_TYPE_BIN, G_IMPLEMENT_INTERFACE (GTK_TYPE_ACTIVATABLE, gtkqt_activatable_iface_init))
 G_DEFINE_TYPE (GtkToolButton, gtk_tool_button, GTK_TYPE_TOOL_ITEM)
 G_DEFINE_TYPE (GtkToggleToolButton, gtk_toggle_tool_button, GTK_TYPE_TOOL_BUTTON)
 G_DEFINE_TYPE (GtkSeparatorToolItem, gtk_separator_tool_item, GTK_TYPE_TOOL_ITEM)
@@ -1811,6 +1832,7 @@ static void gtk_tool_item_init (GtkToolItem *) {}
 static void gtk_tool_item_class_init (GtkToolItemClass *klass)
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), tool_item_create);
+  gtkqt_activatable_install_props (klass);
   gtkqt_prop (klass, g_param_spec_boolean ("visible-horizontal", nullptr, nullptr, TRUE, RW),
               [] (GObject *o, const GValue *v) { gtk_tool_item_set_visible_horizontal (GTK_TOOL_ITEM (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_tool_item_get_visible_horizontal (GTK_TOOL_ITEM (o))); });

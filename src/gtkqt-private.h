@@ -350,6 +350,10 @@ int        gtkqt_dialog_run_loop (GtkDialog *dialog);
 GtkAccelGroup *gtkqt_accel_group_dummy (void);
 void       gtkqt_accel_group_attach (GtkAccelGroup *group, QWidget *window);
 void       gtkqt_accel_group_add_action (GtkAccelGroup *group, QAction *action);
+extern "C" void gtkqt_accel_closure_rebind (GClosure *closure, guint key, GdkModifierType mods);   /* gtk_accel_group_connect_by_path */
+extern "C" gboolean gtkqt_action_owns_accel (GtkAction *action);   /* its closure answers its key */
+void       gtkqt_activatable_iface_init (gpointer g_iface, gpointer data);   /* GtkActivatable on menu/tool items, buttons */
+void       gtkqt_activatable_install_props (gpointer klass);   /* their related-action, use-action-appearance */
 
 #define GTKQT_WARN_UNSUPPORTED(what) \
   do { static bool once = false; if (!once) { once = true; g_message ("gtk-made-qt: %s is not supported yet", what); } } while (0)

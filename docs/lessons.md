@@ -476,3 +476,13 @@ closing its own dialog before it was seen, and looked like a broken
 plug-in. They are now removed once read; GTKQT_CHILD_SCRIPT is passed on as
 the children's script.
 
+
+## An action's key in two places fires neither
+
+A GtkAction's accelerator is a closure in the UI manager's accel group, and
+its menu item shows the same key through its accel path. Both became
+QAction shortcuts in the same window, and Qt treats a key two actions claim
+as ambiguous: it fires neither. A proxy menu item now keeps its shortcut
+for the open menu only (Qt::WidgetShortcut) when its action's closure owns
+the key; the window answers through the closure. tests/test-gtk2actions.c
+presses the key and counts one activation.

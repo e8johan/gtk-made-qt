@@ -41,6 +41,7 @@ set(GTKQT_SOURCES
     src/treeview.cpp
     src/builder.cpp
     src/uimanager.cpp
+    src/actions.cpp
     src/gtk2.cpp
     src/rcstyle.cpp
     src/print.cpp
