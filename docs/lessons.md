@@ -750,3 +750,6 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   open dialog) squeezed its places sidebar to a few letters and cut its
   size and type columns: the sidebar gets its preferred width when shown,
   the columns their contents' width when a folder has loaded.
+- A dialog with a parent window was always centred on it, even when the
+  program asked for GTK_WIN_POS_MOUSE (GIMP's filter and tool dialogs):
+  only CENTER_ON_PARENT and NONE centre on the parent now.

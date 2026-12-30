@@ -407,7 +407,8 @@ static void window_place (GtkWidget *w, bool again)
   if (again && sz == d->placed_size) return;
   d->placed_size = sz;
   if (g_object_get_data (G_OBJECT (w), "gtkqt-positioned")) { d->placed_pos = qw->pos (); return; }
-  if (parent && (d->position == GTK_WIN_POS_CENTER_ON_PARENT || d->position == GTK_WIN_POS_NONE || GTK_IS_DIALOG (w))) {
+  /* (an explicit position wins over the parent: GIMP's tool dialogs open at the mouse) */
+  if (parent && (d->position == GTK_WIN_POS_CENTER_ON_PARENT || d->position == GTK_WIN_POS_NONE)) {
     QRect pr = parent->frameGeometry ();
     QPoint p = pr.center () - QPoint (sz.width () / 2, sz.height () / 2);
     /* a big window over a small one (a dialog over XMMS's player) stays on the screen */
