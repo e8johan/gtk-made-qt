@@ -664,7 +664,7 @@ protected:
      * inside a text[] outline (Qt's outline, a shade of the window colour,
      * vanishes on a dark theme's base) */
     bool rc = (!b || (!b->bg_set && !b->border_color_set)) && gtkqt_api <= 2 && gw &&
-              this->palette ().color (QPalette::Base) != QApplication::palette ().color (QPalette::Base);
+              this->palette ().color (QPalette::Active, QPalette::Base) != QApplication::palette ().color (QPalette::Active, QPalette::Base);
     if (!rc && (!b || (!b->bg_set && !b->border_color_set))) { Base::paintEvent (e); return; }
     QStylePainter p (this);
     QStyleOptionButton opt;

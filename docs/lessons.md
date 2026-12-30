@@ -782,3 +782,8 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   button's line edit already was).
 - QWidget::grab (gdk_pixbuf_get_from_drawable on a Qt-painted window) does
   not show drawing a program does over a child widget; the screen does.
+- QWidget::palette().color(role) is the current colour group's: for a
+  disabled widget that is the Disabled colour, so comparing it against
+  QApplication::palette().color(role) (Active) says "different" for every
+  disabled widget. Compare one group (XMMS's disabled check boxes took the
+  gtkrc-theme indicator path).
