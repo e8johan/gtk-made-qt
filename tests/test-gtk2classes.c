@@ -157,6 +157,60 @@ static int test_state_colours (void)
   return 0;
 }
 
+/* a GTK 2 scale subclass drawing over itself (GIMP's colour scales): a
+ * range has no window, so it draws at its allocation in its parent's
+ * window, over the slider, and its trough is as thick as the slider */
+static gboolean draw_scale_on_surface;
+typedef GtkScale DrawScale;
+typedef GtkScaleClass DrawScaleClass;
+G_DEFINE_TYPE (DrawScale, draw_scale, GTK_TYPE_SCALE)
+static void draw_scale_init (DrawScale *s) { (void) s; }
+static gboolean draw_scale_expose (GtkWidget *w, GdkEventExpose *e)
+{
+  (void) e;
+  GdkRectangle r;
+  gtk_range_get_range_rect (GTK_RANGE (w), &r);
+  cairo_t *cr = gdk_cairo_create (gtk_widget_get_window (w));
+  cairo_set_source_rgb (cr, 1, 0, 0);
+  cairo_rectangle (cr, w->allocation.x + r.x + 10, w->allocation.y + r.y, 40, r.height);
+  cairo_fill (cr);
+  /* (the point drawn lies on the surface the drawing goes to) */
+  double x = w->allocation.x + r.x + 30, y = w->allocation.y + r.y + r.height / 2;
+  cairo_user_to_device (cr, &x, &y);
+  cairo_surface_t *t = cairo_get_target (cr);
+  double sx = 1, sy = 1;
+  cairo_surface_get_device_scale (t, &sx, &sy);
+  if (cairo_surface_get_type (t) == CAIRO_SURFACE_TYPE_IMAGE && x >= 0 && y >= 0
+      && x < cairo_image_surface_get_width (t) && y < cairo_image_surface_get_height (t))
+    draw_scale_on_surface = TRUE;
+  cairo_destroy (cr);
+  return FALSE;
+}
+static void draw_scale_class_init (DrawScaleClass *k) { GTK_WIDGET_CLASS (k)->expose_event = draw_scale_expose; }
+
+static int test_scale_draws_over (void)
+{
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *box = gtk_hbox_new (FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), gtk_label_new ("A long label first"), FALSE, FALSE, 0);
+  GtkWidget *sc = g_object_new (draw_scale_get_type (), "orientation", GTK_ORIENTATION_HORIZONTAL, "draw-value", FALSE,
+                                "adjustment", gtk_adjustment_new (0, 0, 100, 1, 10, 0), NULL);
+  gtk_box_pack_start (GTK_BOX (box), sc, TRUE, TRUE, 0);
+  gtk_container_add (GTK_CONTAINER (win), box);
+  gtk_widget_set_size_request (win, 300, 30);
+  gtk_widget_show_all (win);
+  g_timeout_add (300, quit_soon, NULL);
+  gtk_main ();
+  CHECK (!gtk_widget_get_has_window (sc));
+  GdkRectangle r;
+  gtk_range_get_range_rect (GTK_RANGE (sc), &r);
+  CHECK (r.height >= 10);
+  CHECK (sc->allocation.x > 20);
+  CHECK (draw_scale_on_surface);
+  gtk_widget_destroy (win);
+  return 0;
+}
+
 /* a UI manager with add-tearoffs puts a tear-off item first in its menus
  * and popups, as GTK 2 does (GIMP's menus) */
 static int test_tearoffs (void)
@@ -217,6 +271,7 @@ int main (int argc, char **argv)
   if (test_state_colours ()) return 1;
   if (test_tearoffs ()) return 1;
   if (test_tab_widgets ()) return 1;
+  if (test_scale_draws_over ()) return 1;
 
   /* the font selection dialog's fontsel speaks for the dialog; the GTK 2
    * widget on its own too */

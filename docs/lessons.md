@@ -772,3 +772,13 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   GIMP's dock tab icons overlapped after a dockable was added. The tab bar
   now places its tab widgets again whenever one is moved. The script's
   dump prints each tab's rectangle.
+- GIMP 2.10's colour scales (GimpColorScale, a GtkScale drawing its own
+  gradient in expose_event) stayed plain grey, for three reasons:
+  GtkRange had a window of its own here, so GIMP's drawing at its
+  allocation fell off the surface (GTK's ranges have none); a scale's
+  range rect was Qt's thin groove, so GIMP's gradient had no height (GTK's
+  trough is as thick as the slider); and the QSlider inside our scale
+  covered drawing done on the scale (it now gets drawn over, as a spin
+  button's line edit already was).
+- QWidget::grab (gdk_pixbuf_get_from_drawable on a Qt-painted window) does
+  not show drawing a program does over a child widget; the screen does.

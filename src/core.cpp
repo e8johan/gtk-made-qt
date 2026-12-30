@@ -2006,6 +2006,23 @@ bool GtkQtDrawOverlay::eventFilter (QObject *o, QEvent *e)
   return true;
 }
 
+/* a child that covers the widget (a spin button's line edit, the slider
+ * inside a scale) would paint over the program's drawing: it gets drawn
+ * over too (GIMP 2.10's spin scale labels and colour scales). No update
+ * on every paint: a child that is not opaque repaints its parent, and that
+ * would never end. */
+static void overlay_covering_child (GtkWidget *w, QWidget *qw)
+{
+  QWidget *child = nullptr;
+  if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw)) child = sb->findChild<QLineEdit *> ();
+  else if (GTK_IS_RANGE (w))
+    if (auto *sl = qw->findChild<QAbstractSlider *> (); sl && sl != qw) child = sl;
+  if (!child || child->property ("_gtkqt_overlay").toBool ()) return;
+  child->setProperty ("_gtkqt_overlay", true);
+  child->installEventFilter (new GtkQtDrawOverlay (w, child));
+  child->update ();
+}
+
 bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 {
   GtkWidget *w = widget;
@@ -2078,16 +2095,7 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
       if (w->priv->destroyed) return true;
       /* a child that covers the widget (a spin button's line edit) would
        * paint over the drawing: it goes over that child instead */
-      if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw))
-        if (auto *le = sb->findChild<QLineEdit *> ()) {
-          /* (no update on every paint: a child that is not opaque repaints
-           * its parent, and that would never end) */
-          if (!le->property ("_gtkqt_overlay").toBool ()) {
-            le->setProperty ("_gtkqt_overlay", true);
-            le->installEventFilter (new GtkQtDrawOverlay (w, le));
-            le->update ();
-          }
-        }
+      overlay_covering_child (w, qw);
       gtkqt_draw_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;
     }
@@ -2099,13 +2107,7 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
       if (w->priv->destroyed) return true;
       /* the line edit of a spin button covers it: GTK 2's drawing goes over
        * that too (GIMP 2.10's spin scale labels) */
-      if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw))
-        if (auto *le = sb->findChild<QLineEdit *> ())
-          if (!le->property ("_gtkqt_overlay").toBool ()) {
-            le->setProperty ("_gtkqt_overlay", true);
-            le->installEventFilter (new GtkQtDrawOverlay (w, le));
-            le->update ();
-          }
+      overlay_covering_child (w, qw);
       gtkqt_expose_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;
     }

@@ -293,7 +293,9 @@ G_DEFINE_TYPE (GtkScrollbar, gtk_scrollbar, GTK_TYPE_RANGE)
 G_DEFINE_TYPE (GtkHScrollbar, gtk_hscrollbar, GTK_TYPE_SCROLLBAR)
 G_DEFINE_TYPE (GtkVScrollbar, gtk_vscrollbar, GTK_TYPE_SCROLLBAR)
 
-static void gtk_range_init (GtkRange *) {}
+/* window-less, as in GTK: a GTK 2 program drawing on it (GIMP's colour
+ * scales) draws in its parent window's coordinates, at its allocation */
+static void gtk_range_init (GtkRange *r) { gtk_widget_set_has_window (GTK_WIDGET (r), FALSE); }
 static void gtk_range_constructed (GObject *o)
 {
   G_OBJECT_CLASS (gtk_range_parent_class)->constructed (o);
@@ -495,6 +497,13 @@ void gtk_range_get_range_rect (GtkRange *range, GdkRectangle *rect)
     slider_option (sl, &opt);
     QStyle::ComplexControl cc = qobject_cast<QScrollBar *> (sl) ? QStyle::CC_ScrollBar : QStyle::CC_Slider;
     r = sl->style ()->subControlRect (cc, &opt, cc == QStyle::CC_ScrollBar ? QStyle::SC_ScrollBarGroove : QStyle::SC_SliderGroove, sl);
+    /* a scale's trough in GTK is as thick as its slider (Qt's groove is a
+     * thin line): GIMP's colour scales paint their gradient in it */
+    if (cc == QStyle::CC_Slider) {
+      QRect hr = sl->style ()->subControlRect (cc, &opt, QStyle::SC_SliderHandle, sl);
+      if (sl->orientation () == Qt::Horizontal) { r.setTop (qMin (r.top (), hr.top ())); r.setBottom (qMax (r.bottom (), hr.bottom ())); }
+      else { r.setLeft (qMin (r.left (), hr.left ())); r.setRight (qMax (r.right (), hr.right ())); }
+    }
     if (QWidget *qw = gtkqt_qw (GTK_WIDGET (range))) r.translate (sl->mapTo (qw, QPoint (0, 0)));
   }
   if (rect) *rect = { r.x (), r.y (), r.width (), r.height () };
