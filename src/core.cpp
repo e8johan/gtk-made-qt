@@ -825,7 +825,11 @@ QIcon gtkqt_icon (const gchar *icon_name)
 int gtkqt_icon_size_px (GtkIconSize size)
 {
   switch (size) {
-  case GTK_ICON_SIZE_MENU: case GTK_ICON_SIZE_SMALL_TOOLBAR: case GTK_ICON_SIZE_BUTTON: return 16;
+  /* GTK 1/2: a small tool bar's icons are 18px, a button's 20px (GTK 3
+   * made both 16; GIMP 2.10's Preferences page list uses BUTTON) */
+  case GTK_ICON_SIZE_SMALL_TOOLBAR: return gtkqt_api <= 2 ? 18 : 16;
+  case GTK_ICON_SIZE_BUTTON: return gtkqt_api <= 2 ? 20 : 16;
+  case GTK_ICON_SIZE_MENU: return 16;
   case GTK_ICON_SIZE_LARGE_TOOLBAR: return 24;
   case GTK_ICON_SIZE_DND: return 32;
   case GTK_ICON_SIZE_DIALOG: return 48;

@@ -1,3 +1,7 @@
+#include <QSplitter>
+#include <QHeaderView>
+#include <QTreeView>
+#include <QFileSystemModel>
 /*
  * GTK made Qt - the GTK C API implemented on top of Qt
  * Dialogs: GtkDialog (+ gtk_dialog_run), message/about dialogs, the file
@@ -847,6 +851,35 @@ static void file_dialog_location_key (QFileDialog *fd)
   });
 }
 
+/* Qt's places sidebar shares a splitter with the file list: with a
+ * program's preview and options beside them (GIMP's open dialog) it got
+ * squeezed to a few letters. Give it its preferred width once shown. */
+namespace {
+class SidebarFit : public QObject {
+public:
+  using QObject::QObject;
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    if (e->type () == QEvent::Show)
+      QTimer::singleShot (0, o, [o] {
+        auto *sp = o->findChild<QSplitter *> (QStringLiteral ("splitter"));
+        auto *side = o->findChild<QWidget *> (QStringLiteral ("sidebar"));
+        if (!sp || !side || sp->count () < 2 || sp->indexOf (side) != 0) return;
+        QList<int> sz = sp->sizes ();
+        int want = qMax (side->sizeHint ().width (), 120);
+        if (sz[0] >= want) return;
+        int total = 0;
+        for (int v : sz) total += v;
+        if (total <= want * 2) return;
+        sz[1] -= want - sz[0];
+        sz[0] = want;
+        sp->setSizes (sz);
+      });
+    return false;
+  }
+};
+}
+
 QObject *gtkqt_file_dialog_create (GtkWidget *w)
 {
   auto *fd = new QFileDialog;
@@ -854,6 +887,13 @@ QObject *gtkqt_file_dialog_create (GtkWidget *w)
   fd->setProperty ("gtkqt-self-drawn", true);
   fd->setOption (QFileDialog::DontUseNativeDialog, true);
   fd->setWindowFlag (Qt::Window);
+  fd->installEventFilter (new SidebarFit (fd));
+  /* (its size, type and date columns: wide enough for what they show) */
+  if (auto *model = fd->findChild<QFileSystemModel *> ())
+    QObject::connect (model, &QFileSystemModel::directoryLoaded, fd, [fd] {
+      if (auto *tv = fd->findChild<QTreeView *> (QStringLiteral ("treeView")))
+        QTimer::singleShot (0, tv, [tv] { for (int c = 1; c < tv->header ()->count (); c++) tv->resizeColumnToContents (c); });
+    });
   file_dialog_connect (w, fd);
   gtkqt_connect (w, fd, &QDialog::finished, [] (GtkWidget *dw, int result) {
     int id = result == QDialog::Accepted

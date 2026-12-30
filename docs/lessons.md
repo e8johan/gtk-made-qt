@@ -743,3 +743,10 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
 - GIMP 3's status bar shows "-400.0, -300.0" after the text editor opens:
   "scaled" is emitted more often here, and its measuring string stays
   until the pointer moves. Cosmetic, left as is.
+- GTK 2's icon sizes differ from GTK 3's: a small tool bar's are 18px and
+  a button's 20px (GIMP 2.10's Preferences page list, its toolbox at 96
+  dpi). GTK 3 made both 16.
+- Qt's file dialog with a program's preview and options beside it (GIMP's
+  open dialog) squeezed its places sidebar to a few letters and cut its
+  size and type columns: the sidebar gets its preferred width when shown,
+  the columns their contents' width when a folder has loaded.
