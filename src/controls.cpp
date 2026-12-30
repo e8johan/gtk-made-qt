@@ -231,6 +231,15 @@ static void gtk_label_class_init (GtkLabelClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_float (v, gtk_label_get_xalign (GTK_LABEL (o))); });
   gtkqt_prop (klass, g_param_spec_float ("yalign", nullptr, nullptr, 0, 1, 0.5, RW),
               [] (GObject *o, const GValue *v) { gtk_label_set_yalign (GTK_LABEL (o), g_value_get_float (v)); }, nullptr);
+  /* GtkMisc's padding (GTK 2/3) */
+  for (const char *pad : { "xpad", "ypad" })
+    gtkqt_prop (klass, g_param_spec_int (pad, nullptr, nullptr, 0, G_MAXINT, 0, RW),
+                pad[0] == 'x' ? +[] (GObject *o, const GValue *v) {
+                  gint y; gtk_misc_get_padding (GTK_MISC (o), nullptr, &y); gtk_misc_set_padding (GTK_MISC (o), g_value_get_int (v), y); }
+                              : +[] (GObject *o, const GValue *v) {
+                  gint x; gtk_misc_get_padding (GTK_MISC (o), &x, nullptr); gtk_misc_set_padding (GTK_MISC (o), x, g_value_get_int (v)); },
+                pad[0] == 'x' ? +[] (GObject *o, GValue *v) { gint x; gtk_misc_get_padding (GTK_MISC (o), &x, nullptr); g_value_set_int (v, x); }
+                              : +[] (GObject *o, GValue *v) { gint y; gtk_misc_get_padding (GTK_MISC (o), nullptr, &y); g_value_set_int (v, y); });
   gtkqt_prop (klass, g_param_spec_enum ("justify", nullptr, nullptr, gtk_justification_get_type (), GTK_JUSTIFY_LEFT, RW),
               [] (GObject *o, const GValue *v) { gtk_label_set_justify (GTK_LABEL (o), (GtkJustification) g_value_get_enum (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_enum ("ellipsize", nullptr, nullptr, pango_ellipsize_mode_get_type (), PANGO_ELLIPSIZE_NONE, RW),
@@ -2354,6 +2363,13 @@ void gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction)
 {
   fraction = qBound (0.0, fraction, 1.0);
   g_object_set_data_full (G_OBJECT (entry), "gtkqt-progress", g_memdup2 (&fraction, sizeof fraction), g_free);
+  /* GTK 2: the colours come from the style, which a gtkrc may set later */
+  if (gtkqt_api <= 2 && !g_object_get_data (G_OBJECT (entry), "gtkqt-progress-restyle")) {
+    g_object_set_data (G_OBJECT (entry), "gtkqt-progress-restyle", GINT_TO_POINTER (1));
+    g_signal_connect (entry, "style-set", G_CALLBACK (+[] (GtkWidget *w, GtkStyle *, gpointer) {
+      gtk_entry_set_progress_fraction (GTK_ENTRY (w), gtk_entry_get_progress_fraction (GTK_ENTRY (w)));
+    }), nullptr);
+  }
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
   if (!l) return;
   if (fraction <= 0) { l->setStyleSheet (QString ()); return; }
@@ -2367,6 +2383,13 @@ void gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction)
   } else if (l->styleSheet ().isEmpty ()) base = l->palette ().color (QPalette::Base);
   else base = (l->parentWidget () ? l->parentWidget ()->palette () : QApplication::palette ()).color (QPalette::Base);
   hl.setAlpha (110);
+  /* GTK 2 paints the progress as a box in the SELECTED state: a gtkrc's
+   * bg[SELECTED] (GIMP 2.10's dark grey), when it is not Qt's highlight */
+  if (gtkqt_api <= 2 && ew->style) {
+    const GdkColor &c = ew->style->bg[GTK_STATE_SELECTED];
+    QColor sel (c.red >> 8, c.green >> 8, c.blue >> 8);
+    if (sel.rgb () != QApplication::palette ().color (QPalette::Highlight).rgb ()) hl = sel;
+  }
   /* the theme's colour for the entry's progress node (GIMP's spin scales) */
   GtkQtCssBox box;
   if (gtkqt_css_subnode_box (GTK_WIDGET (entry), { QByteArray ("entry"), QByteArray ("progress") }, &box) && box.bg_set)

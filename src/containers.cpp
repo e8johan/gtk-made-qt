@@ -329,7 +329,10 @@ void gtkqt_window_before_show (GtkWidget *w)
     QPoint bp;
     for (QWidget *c : guard->findChildren<QWidget *> ()) {
       if (!c->isVisibleTo (guard) || !c->isEnabled () || !(c->focusPolicy () & Qt::TabFocus) || c->focusProxy ()) continue;
-      if (qobject_cast<QAbstractButton *> (c)) continue;   /* GTK 2 buttons do take focus, but are never first in practice */
+      /* GTK 2 push buttons do take focus, but are never first in practice;
+       * check and radio buttons are (GIMP's tool options start with them,
+       * not with the spin scale below, whose text Qt would select) */
+      if (qobject_cast<QAbstractButton *> (c) && !qobject_cast<QCheckBox *> (c) && !qobject_cast<QRadioButton *> (c)) continue;
       QPoint p = c->mapTo (guard, QPoint (0, 0));
       if (!best || p.y () < bp.y () || (p.y () == bp.y () && p.x () < bp.x ())) { best = c; bp = p; }
     }
@@ -2159,6 +2162,14 @@ public:
     return false;
   }
   bool last_fill = false;
+  /* Qt places a tab's button itself when it is set (and tabs move):
+   * our placement again, once Qt is done */
+  void buttons_changed ()
+  {
+    stretch_buttons ();
+    QPointer<GtkQtTabBar> self (this);
+    QTimer::singleShot (0, this, [self] { if (self) self->stretch_buttons (); });
+  }
   /* expanded tabs: a tab label widget fills its tab, as in GTK */
   void stretch_buttons ()
   {
@@ -2453,6 +2464,7 @@ static void notebook_place (GtkContainer *c, GtkWidget *child)
       if (QWidget *tw = gtkqt_qw (tab_widget)) {
         t->tabBar ()->setTabButton (idx, QTabBar::LeftSide, tw);
         if (tab_widget->priv->visible) tw->show ();
+        if (auto *tb = dynamic_cast<GtkQtTabBar *> (t->tabBar ())) tb->buttons_changed ();
       }
     }
   }
@@ -2479,7 +2491,7 @@ static void notebook_unplace (GtkContainer *c, GtkWidget *child)
         b->hide ();
         b->setParent (nullptr);
       }
-    if (removed >= 0) t->removeTab (removed);
+    if (removed >= 0) { t->removeTab (removed); if (auto *tb = dynamic_cast<GtkQtTabBar *> (t->tabBar ())) tb->buttons_changed (); }
     cw->hide ();
     cw->setParent (nullptr);
   }
@@ -2754,6 +2766,7 @@ void gtk_notebook_set_tab_label (GtkNotebook *notebook, GtkWidget *child, GtkWid
     if (QWidget *tw = gtkqt_qw (tab_label)) {
       t->tabBar ()->setTabButton (i, QTabBar::LeftSide, tw);
       if (tab_label->priv->visible) tw->show ();
+      if (auto *tb = dynamic_cast<GtkQtTabBar *> (t->tabBar ())) tb->buttons_changed ();
     }
   }
 }

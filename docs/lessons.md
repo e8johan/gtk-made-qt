@@ -695,3 +695,13 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   size hint and minimum size hint, not only its minimum size: Qt's layouts
   grow a widget's size hint to its minimum size hint, and QGroupBox's adds
   a title margin (GIMP's "Allow growing" row was 8px too tall).
+- Qt places a tab's button itself when it is set, a tab is removed or
+  tabs move; our placement (GTK 2 tab borders, filling tabs) must run
+  again afterwards, or a dock tab dragged into another dockbook left the
+  other tab icons 10px off and overlapping.
+- GTK 2 paints an entry's progress as a SELECTED box: bg[SELECTED] from a
+  gtkrc, which reaches the widget after GIMP first sets the fraction, so
+  it is applied again on "style-set".
+- A window's first focus: check and radio buttons count (GIMP's tool
+  options start with them); skipping them put the focus, and Qt's
+  select-all, on the first spin scale.

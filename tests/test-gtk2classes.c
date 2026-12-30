@@ -515,6 +515,18 @@ int main (int argc, char **argv)
   CHECK (close->allocation.x - (help->allocation.x + help->allocation.width) > 100);
   gtk_widget_destroy (dlg);
 
+  /* GtkMisc's padding as properties (GIMP sets "xpad" on its labels) */
+  {
+    GtkWidget *l = g_object_new (GTK_TYPE_LABEL, "label", "x", "xpad", 3, "ypad", 2, NULL);
+    gint xp = -1, yp = -1;
+    gtk_misc_get_padding (GTK_MISC (l), &xp, &yp);
+    CHECK (xp == 3 && yp == 2);
+    g_object_get (l, "xpad", &xp, NULL);
+    CHECK (xp == 3);
+    g_object_ref_sink (l);
+    g_object_unref (l);
+  }
+
   /* radio and check buttons without an indicator (set_mode FALSE) look
    * and size like toggle buttons; the "draw-indicator" property follows */
   {
