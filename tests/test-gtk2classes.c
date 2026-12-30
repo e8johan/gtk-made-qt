@@ -601,6 +601,25 @@ int main (int argc, char **argv)
     gtk_widget_destroy (w2);
   }
 
+  /* an icon-only toggle button is as wide as a button with that icon
+   * (GIMP's text style toggles), not as wide as Qt's empty push button */
+  {
+    GtkWidget *w2 = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *hb = gtk_hbox_new (FALSE, 0);
+    GtkWidget *t = gtk_toggle_button_new (), *b = gtk_button_new ();
+    gtk_container_add (GTK_CONTAINER (t), gtk_image_new_from_stock (GTK_STOCK_BOLD, GTK_ICON_SIZE_MENU));
+    gtk_container_add (GTK_CONTAINER (b), gtk_image_new_from_stock (GTK_STOCK_BOLD, GTK_ICON_SIZE_MENU));
+    gtk_box_pack_start (GTK_BOX (hb), t, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (hb), b, FALSE, FALSE, 0);
+    gtk_container_add (GTK_CONTAINER (w2), hb);
+    gtk_widget_show_all (w2);
+    GtkRequisition tr, br;
+    gtk_widget_size_request (t, &tr);
+    gtk_widget_size_request (b, &br);
+    CHECK (tr.width == br.width);
+    gtk_widget_destroy (w2);
+  }
+
   /* GTK's double-click distance (GIMP tells a click from a drag by it) */
   {
     gint dist = 0;

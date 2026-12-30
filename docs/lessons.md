@@ -733,3 +733,13 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   box. It is Qt's double-click distance now.
 - Scripted clicks with xdotool are in screen coordinates: a side-by-side
   screenshot puts ours 1024 pixels to the right.
+- GTK has icons of its own behind any theme (GTK 2's stock icons under
+  their icon names, GTK 3's built-in Adwaita): GIMP's theme lacks
+  "format-text-bold" and relies on that. Qt's fallback theme is set to
+  Adwaita where it is installed, and its symbolic icons count.
+- An empty QPushButton is sized as if it read "XXXX": a toggle button
+  holding only an icon was 42px wide, a plain button 34px. Toggle buttons
+  use the plain button's sizing now.
+- GIMP 3's status bar shows "-400.0, -300.0" after the text editor opens:
+  "scaled" is emitted more often here, and its measuring string stays
+  until the pointer moves. Cosmetic, left as is.

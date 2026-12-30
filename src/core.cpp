@@ -710,12 +710,27 @@ private:
  * colour "foo"): a symbolic icon is only one the theme really has. The
  * names in the current theme, the themes it inherits and hicolor, kept
  * until the theme or the search path changes. */
+/* GTK falls back on icons of its own (GTK 2's stock icons under their
+ * icon names, GTK 3's Adwaita): a program's theme (GIMP's) need not have
+ * "format-text-bold". Qt's fallback theme is Adwaita where installed. */
+static void ensure_fallback_theme ()
+{
+  static bool done;
+  if (done) return;
+  done = true;
+  QString f = QIcon::fallbackThemeName ();
+  if (!f.isEmpty () && f != QLatin1String ("hicolor")) return;
+  for (const QString &base : QIcon::themeSearchPaths ())
+    if (QFile::exists (base + QLatin1String ("/Adwaita/index.theme"))) { QIcon::setFallbackThemeName (QStringLiteral ("Adwaita")); return; }
+}
+
 static bool theme_has_icon (const QString &name)
 {
   static QString cached_key;
   static QSet<QString> names;
+  ensure_fallback_theme ();
   QStringList paths = QIcon::themeSearchPaths ();
-  QString key = QIcon::themeName () + QLatin1Char ('|') + paths.join (QLatin1Char (':'));
+  QString key = QIcon::themeName () + QLatin1Char ('|') + QIcon::fallbackThemeName () + QLatin1Char ('|') + paths.join (QLatin1Char (':'));
   if (key != cached_key) {
     cached_key = key;
     names.clear ();
@@ -734,6 +749,7 @@ static bool theme_has_icon (const QString &name)
         while (it.hasNext ()) names.insert (QFileInfo (it.next ()).completeBaseName ());
       }
       if (themes.isEmpty () && !done.contains (QStringLiteral ("hicolor"))) themes << QStringLiteral ("hicolor");
+      if (themes.isEmpty () && !done.contains (QIcon::fallbackThemeName ())) themes << QIcon::fallbackThemeName ();
     }
   }
   return names.contains (name);
@@ -748,6 +764,7 @@ static QIcon symbolic_icon (const QString &name)
 QIcon gtkqt_icon (const gchar *icon_name)
 {
   if (!icon_name || !*icon_name) return QIcon ();
+  ensure_fallback_theme ();
   if (gtkqt_user_icons.contains (QString::fromUtf8 (icon_name))) return gtkqt_user_icons.value (QString::fromUtf8 (icon_name));
   if (QIcon set; gtkqt_icon_set_lookup (QString::fromUtf8 (icon_name), &set)) return set;
   if (const StockItem *s = find_stock (icon_name)) {

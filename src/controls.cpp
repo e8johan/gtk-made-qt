@@ -931,7 +931,7 @@ static void gtk_button_class_init (GtkButtonClass *klass)
 /* GtkToggleButton */
 static QObject *toggle_create (GtkWidget *w)
 {
-  auto *b = new GtkQtToggle<QPushButton>;
+  auto *b = new GtkQtToggle<GtkQtPushButton>;   /* (sized as a button: an empty QPushButton is as wide as "XXXX") */
   button_connect (w, b);
   toggle_connect (w, b);
   return b;
