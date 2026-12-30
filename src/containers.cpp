@@ -318,6 +318,20 @@ void gtkqt_window_before_show (GtkWidget *w)
    * style is computed then ("style-updated"), where programs set their
    * default size (GIMP's dock windows) */
   gtk_widget_realize (w);
+  /* a popup window parked off-screen (GIMP's text proxy, an invisible
+   * helper) gets no input in GTK unless grabbed; a Qt popup takes every
+   * key while it is open, so it becomes a plain unfocusable window */
+  if (d->type == GTK_WINDOW_POPUP && !GTK_IS_DIALOG (w) && (qw->windowFlags () & Qt::Popup) == Qt::Popup) {
+    /* (not resized yet: an unshown window's size is Qt's default, not its own) */
+    QRect g (qw->pos (), qw->testAttribute (Qt::WA_Resized) ? qw->size () : qw->sizeHint ().expandedTo (QSize (1, 1)));
+    bool on_screen = false;
+    for (QScreen *sc : QGuiApplication::screens ()) on_screen |= sc->geometry ().intersects (g);
+    if (!on_screen) {
+      qw->setWindowFlags (Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::X11BypassWindowManagerHint);
+      qw->setAttribute (Qt::WA_ShowWithoutActivating);
+      qw->move (g.topLeft ());
+    }
+  }
   if (d->modal) qw->setWindowModality (gtkqt_window_modality (GTK_WINDOW (w)));
   /* GTK focuses the first focusable widget in geometric order (top to
    * bottom, then left to right), Qt the first one created: for dialogs
@@ -325,6 +339,7 @@ void gtkqt_window_before_show (GtkWidget *w)
   QPointer<QWidget> guard (qw);
   QTimer::singleShot (0, qw, [guard] {
     if (!guard || guard->property ("gtkqt-focus-chosen").toBool ()) return;
+    if (guard->windowFlags () & Qt::WindowDoesNotAcceptFocus) return;
     QWidget *best = nullptr;
     QPoint bp;
     for (QWidget *c : guard->findChildren<QWidget *> ()) {
@@ -347,7 +362,16 @@ void gtkqt_window_before_show (GtkWidget *w)
   /* GTK works out a new window's size on its next frame, after the code
    * that showed it has filled it (GIMP shows a dock window, then moves a
    * page into it): look once more then */
-  QTimer::singleShot (0, qw, [guard, w] { if (guard && w->priv && !w->priv->destroyed) window_place (w, true); });
+  auto *weak = g_new0 (GWeakRef, 1);
+  g_weak_ref_init (weak, w);
+  QTimer::singleShot (0, qw, [guard, weak] {
+    auto *w = (GtkWidget *) g_weak_ref_get (weak);
+    g_weak_ref_clear (weak);
+    g_free (weak);
+    if (!w) return;
+    if (guard && w->priv && !w->priv->destroyed) window_place (w, true);
+    g_object_unref (w);
+  });
 }
 
 /* a window's first size and place; "again": the same once its content has

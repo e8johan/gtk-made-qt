@@ -25,6 +25,40 @@ static void my_frame_size_request (GtkWidget *w, GtkRequisition *r)
 static void my_frame_class_init (MyFrameClass *k) { GTK_WIDGET_CLASS (k)->size_request = my_frame_size_request; }
 static void my_frame_init (MyFrame *f) { (void) f; }
 
+/* a container placing its child itself (GIMP's overlay box): allocated
+ * again when a child is added or shown, as GTK queues a resize then */
+typedef struct { GtkContainer parent; GtkWidget *child; int allocs; } MyOverlay;
+typedef struct { GtkContainerClass parent_class; } MyOverlayClass;
+G_DEFINE_TYPE (MyOverlay, my_overlay, GTK_TYPE_CONTAINER)
+static void my_overlay_size_allocate (GtkWidget *w, GtkAllocation *a)
+{
+  MyOverlay *o = (MyOverlay *) w;
+  w->allocation = *a;
+  o->allocs++;
+  if (o->child && gtk_widget_get_visible (o->child)) {
+    GtkAllocation ca = { a->x + 10, a->y + 10, 50, 20 };
+    gtk_widget_size_allocate (o->child, &ca);
+  }
+}
+static void my_overlay_forall (GtkContainer *c, gboolean inc, GtkCallback cb, gpointer d)
+{
+  (void) inc;
+  MyOverlay *o = (MyOverlay *) c;
+  if (o->child) cb (o->child, d);
+}
+static void my_overlay_remove (GtkContainer *c, GtkWidget *child)
+{
+  MyOverlay *o = (MyOverlay *) c;
+  if (o->child == child) { gtk_widget_unparent (child); o->child = NULL; }
+}
+static void my_overlay_class_init (MyOverlayClass *k)
+{
+  GTK_WIDGET_CLASS (k)->size_allocate = my_overlay_size_allocate;
+  GTK_CONTAINER_CLASS (k)->forall = my_overlay_forall;
+  GTK_CONTAINER_CLASS (k)->remove = my_overlay_remove;
+}
+static void my_overlay_init (MyOverlay *o) { gtk_widget_set_has_window (GTK_WIDGET (o), TRUE); }
+
 /* a box with a "weight" child property of its own */
 typedef struct { GtkVBox parent; } MyBox;
 typedef struct { GtkVBoxClass parent_class; } MyBoxClass;
@@ -564,6 +598,33 @@ int main (int argc, char **argv)
     gtk_widget_size_request (fc, &cr);
     CHECK (fr.height == cr.height + 2);
     CHECK (f->allocation.height == fr.height);
+    gtk_widget_destroy (w2);
+  }
+
+  /* GTK's double-click distance (GIMP tells a click from a drag by it) */
+  {
+    gint dist = 0;
+    g_object_get (gtk_settings_get_default (), "gtk-double-click-distance", &dist, NULL);
+    CHECK (dist > 0);
+  }
+
+  /* a program container is allocated again once a child is added and
+   * shown, and its own placement of the child holds */
+  {
+    GtkWidget *w2 = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    MyOverlay *o = g_object_new (my_overlay_get_type (), NULL);
+    gtk_widget_set_size_request (GTK_WIDGET (o), 200, 150);
+    gtk_container_add (GTK_CONTAINER (w2), GTK_WIDGET (o));
+    gtk_widget_show_all (w2);
+    for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+    int before = o->allocs;
+    GtkWidget *b = gtk_button_new_with_label ("x");
+    o->child = b;
+    gtk_widget_set_parent (b, GTK_WIDGET (o));
+    gtk_widget_show (b);
+    for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+    CHECK (o->allocs > before);
+    CHECK (b->allocation.x == GTK_WIDGET (o)->allocation.x + 10 && b->allocation.width == 50);
     gtk_widget_destroy (w2);
   }
 

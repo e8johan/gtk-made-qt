@@ -705,3 +705,31 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
 - A window's first focus: check and radio buttons count (GIMP's tool
   options start with them); skipping them put the focus, and Qt's
   select-all, on the first spin scale.
+
+## GIMP's text tool (2.10 and 3)
+
+- GIMP's on-canvas text editor lives in an overlay box: a program
+  container whose children sit in offscreen GDK windows it composites
+  through a matrix. Here the child is a real Qt child of the box, moved to
+  where the window's "to-embedder" signal maps its origin. The box must be
+  allocated again when a child is added, shown or resized, as GTK queues a
+  resize then; without that the editor stayed at the box's corner.
+- `gdk_window_process_updates` on an offscreen window must not repaint:
+  GIMP calls it from the box's own expose, which recursed.
+- GIMP's text proxy is a GtkTextView in a `GTK_WINDOW_POPUP` moved to
+  (-200, -200). A Qt popup takes every key while it is open, so the typing
+  went into the hidden proxy. A popup window placed wholly off-screen is
+  made a plain window that takes no focus. Check where it is from its
+  position and size hint: an unshown window's size is Qt's 640x480 default.
+- A window class with its own key handler (GimpWindow: canvas and text
+  first, then accelerators) gets each key before any accelerator in GTK.
+  Qt's shortcuts fire at the ShortcutOverride stage, before the key press,
+  so with focus on a program-drawn widget the window's "key-press-event"
+  is emitted there; if it takes the key, the override is accepted and the
+  press is not sent again. GIMP 3's application accelerators are not in
+  its accel groups, so a key the window leaves goes on to Qt's shortcuts.
+- "gtk-double-click-distance" read 0: GIMP 3 counted a click that moved by
+  2 pixels between press and release as a drag, and cancelled the new text
+  box. It is Qt's double-click distance now.
+- Scripted clicks with xdotool are in screen coordinates: a side-by-side
+  screenshot puts ours 1024 pixels to the right.

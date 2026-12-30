@@ -11,6 +11,7 @@
 #include <gobject/gvaluecollector.h>
 
 #include <QtWidgets>
+#include <QStyleHints>
 #include <QDesktopServices>
 #include <QClipboard>
 #include <QMimeData>
@@ -228,7 +229,13 @@ void gdk_window_set_back_pixmap (GdkWindow *window, GdkPixmap *pixmap, gboolean)
   if (window->back_pixmap) g_object_unref (window->back_pixmap);
   window->back_pixmap = pixmap;
 }
-void gdk_window_process_updates (GdkWindow *window, gboolean) { if (QWidget *qw = drawable_qwidget (window)) qw->repaint (); }
+/* (an offscreen window's pixels are its embedded widget's, which Qt paints
+ * in place: no repaint of the embedder from inside its own expose) */
+void gdk_window_process_updates (GdkWindow *window, gboolean)
+{
+  if (window && gdk_offscreen_window_get_surface (window)) return;
+  if (QWidget *qw = drawable_qwidget (window)) qw->repaint ();
+}
 void gdk_window_process_all_updates (void) { QCoreApplication::processEvents (QEventLoop::ExcludeUserInputEvents); }
 void gdk_window_raise (GdkWindow *window) { if (QWidget *qw = drawable_qwidget (window)) qw->window ()->raise (); }
 GdkPixbuf *gdk_pixbuf_get_from_surface (cairo_surface_t *surface, gint src_x, gint src_y, gint width, gint height)
@@ -1546,6 +1553,7 @@ static void settings_get_property (GObject *o, guint, GValue *v, GParamSpec *psp
   } else if (G_VALUE_HOLDS_INT (v)) {
     if (h.contains (name)) { g_value_set_int (v, h.value (name).toInt ()); return; }
     if (name == "gtk-double-click-time") { g_value_set_int (v, QApplication::doubleClickInterval ()); return; }
+    if (name == "gtk-double-click-distance") { g_value_set_int (v, QGuiApplication::styleHints ()->mouseDoubleClickDistance ()); return; }
     if (name == "gtk-cursor-blink-time") { g_value_set_int (v, QApplication::cursorFlashTime ()); return; }
     if (name == "gtk-dnd-drag-threshold") { g_value_set_int (v, QApplication::startDragDistance ()); return; }
     if (name == "gtk-xft-dpi") { g_value_set_int (v, (int) (screen_dpi () * PANGO_SCALE)); return; }
