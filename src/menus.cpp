@@ -730,6 +730,8 @@ void gtk_menu_shell_insert (GtkMenuShell *menu_shell, GtkWidget *child, gint pos
   if (child->parent) return;
   child->priv->grid_left = position;
   gtkqt_container_adopt (GTK_CONTAINER (menu_shell), child);
+  if (GTK_IS_TEAROFF_MENU_ITEM (child))
+    if (auto *m = gtkqt_q<QMenu> (GTK_WIDGET (menu_shell))) m->setTearOffEnabled (true);
   /* the list in menu order, as the items were placed */
   GtkWidgetPrivate *p = GTK_WIDGET (menu_shell)->priv;
   if (position >= 0 && position < (gint) g_list_length (p->children) - 1) {
@@ -1185,6 +1187,21 @@ static void gtk_separator_menu_item_class_init (GtkSeparatorMenuItemClass *klass
 {
   gtkqt_set_create (GTK_WIDGET_CLASS (klass), separator_item_create);
 }
+
+/* the item itself is not shown: Qt draws the menu's tear-off line */
+static QObject *tearoff_item_create (GtkWidget *)
+{
+  auto *a = new QAction (nullptr);
+  a->setVisible (false);
+  return a;
+}
+G_DEFINE_TYPE (GtkTearoffMenuItem, gtk_tearoff_menu_item, GTK_TYPE_MENU_ITEM)
+static void gtk_tearoff_menu_item_init (GtkTearoffMenuItem *) {}
+static void gtk_tearoff_menu_item_class_init (GtkTearoffMenuItemClass *klass)
+{
+  gtkqt_set_create (GTK_WIDGET_CLASS (klass), tearoff_item_create);
+}
+extern "C" GtkWidget *gtk_tearoff_menu_item_new (void) { return (GtkWidget *) g_object_new (GTK_TYPE_TEAROFF_MENU_ITEM, nullptr); }
 
 G_DEFINE_TYPE (GtkImageMenuItem, gtk_image_menu_item, GTK_TYPE_MENU_ITEM)
 static void gtk_image_menu_item_init (GtkImageMenuItem *) {}

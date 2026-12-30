@@ -4043,7 +4043,7 @@ void gtk_item_factory_create_item (GtkItemFactory *f, GtkItemFactoryEntry *entry
   if (!shell) return;
   GtkWidget *item = nullptr, *submenu = nullptr;
   if (type == "<Separator>") item = gtk_separator_menu_item_new ();
-  else if (type == "<Tearoff>") return;   /* Qt menus are not torn off */
+  else if (type == "<Tearoff>") item = gtk_tearoff_menu_item_new ();
   else if (type == "<CheckItem>" || type == "<ToggleItem>") item = gtk_check_menu_item_new_with_mnemonic (label8.constData ());
   else if (type == "<RadioItem>") item = gtk_radio_menu_item_new_with_mnemonic (nullptr, label8.constData ());
   else if (type.startsWith ('/')) {

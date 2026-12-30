@@ -760,3 +760,9 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   contents, the last column taking the rest. gtk_tree_view_column_cell_get_position
   lays the cells out over the column's width as painting does, so an
   expanding cell fills it, as GTK reports.
+- Tear-off menus: GtkTearoffMenuItem turns on QMenu's tear-off (Qt's
+  dashed strip; a click opens the menu as a window). The UI manager's
+  add-tearoffs puts one first in menus and popups, and items are placed
+  after it, as GTK counts positions. GTK also takes UI definitions with
+  several top-level elements and no <ui> around them; one XML document has
+  one root, so they get wrapped.

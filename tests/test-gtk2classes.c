@@ -157,10 +157,35 @@ static int test_state_colours (void)
   return 0;
 }
 
+/* a UI manager with add-tearoffs puts a tear-off item first in its menus
+ * and popups, as GTK 2 does (GIMP's menus) */
+static int test_tearoffs (void)
+{
+  GtkUIManager *m = gtk_ui_manager_new ();
+  GtkActionGroup *g = gtk_action_group_new ("g");
+  GtkActionEntry e[] = { { "file", NULL, "_File" }, { "quit", NULL, "_Quit" } };
+  gtk_action_group_add_actions (g, e, 2, NULL);
+  gtk_ui_manager_insert_action_group (m, g, 0);
+  gtk_ui_manager_set_add_tearoffs (m, TRUE);
+  CHECK (gtk_ui_manager_add_ui_from_string (m,
+    "<menubar name='mb'><menu action='file'><menuitem action='quit'/></menu></menubar>"
+    "<popup name='p'><menuitem action='quit'/></popup>", -1, NULL));
+  GtkWidget *item = gtk_ui_manager_get_widget (m, "/mb/file");
+  CHECK (item && GTK_IS_MENU_ITEM (item));
+  GList *kids = gtk_container_get_children (GTK_CONTAINER (gtk_menu_item_get_submenu (GTK_MENU_ITEM (item))));
+  CHECK (kids && GTK_IS_TEAROFF_MENU_ITEM (kids->data));
+  g_list_free (kids);
+  kids = gtk_container_get_children (GTK_CONTAINER (gtk_ui_manager_get_widget (m, "/p")));
+  CHECK (kids && GTK_IS_TEAROFF_MENU_ITEM (kids->data) && kids->next);
+  g_list_free (kids);
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
   if (test_state_colours ()) return 1;
+  if (test_tearoffs ()) return 1;
 
   /* the font selection dialog's fontsel speaks for the dialog; the GTK 2
    * widget on its own too */

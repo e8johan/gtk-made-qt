@@ -1641,7 +1641,12 @@ static void node_drop_proxy (GtkUIManager *m, UINode *n)
 
 static void insert_into (GtkWidget *shell, GtkWidget *w, int pos)
 {
-  if (GTK_IS_MENU_SHELL (shell)) gtk_menu_shell_insert (GTK_MENU_SHELL (shell), w, pos);
+  if (GTK_IS_MENU_SHELL (shell)) {
+    /* positions count after a menu's tear-off item, as in GTK */
+    GList *first = GTK_WIDGET (shell)->priv->children;
+    if (pos >= 0 && first && GTK_IS_TEAROFF_MENU_ITEM (first->data)) pos++;
+    gtk_menu_shell_insert (GTK_MENU_SHELL (shell), w, pos);
+  }
   else if (GTK_IS_TOOLBAR (shell)) gtk_toolbar_insert (GTK_TOOLBAR (shell), GTK_TOOL_ITEM (w), pos);
 }
 
@@ -1704,6 +1709,11 @@ static void node_update (GtkUIManager *m, UINode *n)
       if (!n->proxy) {
         GtkWidget *w = gtk_menu_new ();
         if (n->popup_accels) gtk_menu_set_accel_group (GTK_MENU (w), p->accel_group);
+        if (p->add_tearoffs) {   /* (GTK 2 gives popups one too: GIMP's canvas menu) */
+          GtkWidget *t = gtk_tearoff_menu_item_new ();
+          gtk_widget_show (t);
+          gtk_menu_shell_append (GTK_MENU_SHELL (w), t);
+        }
         node_take_proxy (m, n, w);
       }
       break;
@@ -1715,6 +1725,11 @@ static void node_update (GtkUIManager *m, UINode *n)
           GtkWidget *menu = gtk_menu_new ();
           gtk_widget_set_name (menu, n->name.constData ());
           gtk_menu_set_accel_group (GTK_MENU (menu), p->accel_group);
+          if (p->add_tearoffs) {
+            GtkWidget *t = gtk_tearoff_menu_item_new ();
+            gtk_widget_show (t);
+            gtk_menu_shell_append (GTK_MENU_SHELL (menu), t);
+          }
           gtk_menu_item_set_submenu (GTK_MENU_ITEM (item), menu);
           node_take_proxy (m, n, item);
           insert_into (shell, item, node_position (n, owner, shell));
@@ -1919,7 +1934,7 @@ void gtk_ui_manager_set_add_tearoffs (GtkUIManager *m, gboolean add_tearoffs)
 {
   g_return_if_fail (GTK_IS_UI_MANAGER (m));
   if (up (m)->add_tearoffs == (add_tearoffs != FALSE)) return;
-  up (m)->add_tearoffs = add_tearoffs != FALSE;   /* Qt menus have no tear-off items */
+  up (m)->add_tearoffs = add_tearoffs != FALSE;   /* for the menus built from now on */
   g_object_notify (G_OBJECT (m), "add-tearoffs");
 }
 gboolean gtk_ui_manager_get_add_tearoffs (GtkUIManager *m) { return up (m)->add_tearoffs; }
@@ -2009,6 +2024,17 @@ guint gtk_ui_manager_add_ui_from_string (GtkUIManager *m, const gchar *buffer, g
   g_return_val_if_fail (GTK_IS_UI_MANAGER (m) && buffer, 0);
   gtkqt_ensure_app ();
   QByteArray xml = length < 0 ? QByteArray (buffer) : QByteArray (buffer, (int) length);
+  /* GTK takes several top-level elements without a <ui> around them (one
+   * XML document has one root): wrap them, after any XML declaration */
+  {
+    QXmlStreamReader peek (xml);
+    while (!peek.atEnd () && !peek.isStartElement ()) peek.readNext ();
+    if (peek.isStartElement () && peek.name () != u"ui") {
+      int start = 0;
+      if (xml.trimmed ().startsWith ("<?xml")) start = xml.indexOf ("?>") + 2;
+      xml = "<ui>" + xml.mid (start) + "</ui>";
+    }
+  }
   guint id = gtk_ui_manager_new_merge_id (m);
   if (!ui_parse (m, xml, id, error)) {
     gtk_ui_manager_remove_ui (m, id);
