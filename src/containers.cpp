@@ -1601,8 +1601,26 @@ public:
     f.setBold (true);
     return qMax (0, QFontMetrics (f).horizontalAdvance (title ()) - fontMetrics ().horizontalAdvance (title ()));
   }
-  QSize minimumSizeHint () const override { QSize s = QGroupBox::minimumSizeHint (); s.rwidth () += bold_extra (); return s; }
-  QSize sizeHint () const override { QSize s = QGroupBox::sizeHint (); s.rwidth () += bold_extra (); return s; }
+  QSize minimumSizeHint () const override
+  {
+    QSize s = QGroupBox::minimumSizeHint ();
+    s.rwidth () += bold_extra ();
+    /* (Qt's layouts grow a size hint to the minimum size hint) */
+    auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
+    if (gw && gtkqt_program_requests_size (gw) && minimumHeight () > 0) s.setHeight (minimumHeight ());
+    return s;
+  }
+  QSize sizeHint () const override
+  {
+    QSize s = QGroupBox::sizeHint ();
+    s.rwidth () += bold_extra ();
+    /* GTK 2: a program class's requisition (GimpFrame's: its title row,
+     * label-spacing and a visible child) is the size it gets, not only its
+     * least (Qt's group box adds its title margin) */
+    auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
+    if (gw && gtkqt_program_requests_size (gw) && minimumHeight () > 0) s.setHeight (minimumHeight ());
+    return s;
+  }
 };
 
 static QObject *frame_create (GtkWidget *)

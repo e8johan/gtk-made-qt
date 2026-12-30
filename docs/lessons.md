@@ -679,3 +679,19 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   themselves do not.
 - Compare GIMP runs in the same backend: the offscreen and xcb platforms
   lay out GIMP's tool options a few pixels differently.
+
+## Check buttons, radio buttons and GTK 2 frames in GIMP 2.10
+
+- `gtk_toggle_button_set_mode (FALSE)` (property "draw-indicator") makes a
+  check or radio button look like a toggle button: GIMP's icon choices
+  (Flip's Transform: layer / selection / path / image) are radio buttons
+  without indicators, with relief NONE so only the chosen one is framed.
+  A child widget (the icon) sits after the indicator, or is padded as a
+  button's when there is none.
+- A program gtkrc's colours: GTK 2 draws the indicator as base[] inside a
+  text[] outline; Qt's outline is a shade of the window colour and
+  vanished on GIMP's dark base. A ticked button's label is in fg[ACTIVE].
+- A program class's requisition (GimpFrame's) must be the group box's
+  size hint and minimum size hint, not only its minimum size: Qt's layouts
+  grow a widget's size hint to its minimum size hint, and QGroupBox's adds
+  a title margin (GIMP's "Allow growing" row was 8px too tall).

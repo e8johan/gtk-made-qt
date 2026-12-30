@@ -1283,6 +1283,7 @@ static bool program_requests_size (GtkWidget *w)
 {
   return gtkqt_api <= 2 && GTK_WIDGET_GET_CLASS (w)->size_request != widget_real_size_request;
 }
+bool gtkqt_program_requests_size (GtkWidget *w) { return w && w->priv && !w->priv->destroyed && program_requests_size (w); }
 
 /* the requisition GTK 2 gives: the class's, or the size request set on it */
 static GtkRequisition program_requisition (GtkWidget *w)

@@ -9,6 +9,22 @@
 
 #define CHECK(c) do { if (!(c)) { fprintf (stderr, "%s:%d: FAILED: %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
 
+/* a frame computing its own requisition, as GIMP's GimpFrame: the label
+ * widget, 2px, and the child only when visible */
+typedef struct { GtkFrame parent; } MyFrame;
+typedef struct { GtkFrameClass parent_class; } MyFrameClass;
+G_DEFINE_TYPE (MyFrame, my_frame, GTK_TYPE_FRAME)
+static void my_frame_size_request (GtkWidget *w, GtkRequisition *r)
+{
+  GtkWidget *l = gtk_frame_get_label_widget (GTK_FRAME (w)), *c = gtk_bin_get_child (GTK_BIN (w));
+  r->width = r->height = 0;
+  if (l) gtk_widget_size_request (l, r);
+  r->height += 2;
+  if (c && gtk_widget_get_visible (c)) { GtkRequisition cr; gtk_widget_size_request (c, &cr); r->height += cr.height; }
+}
+static void my_frame_class_init (MyFrameClass *k) { GTK_WIDGET_CLASS (k)->size_request = my_frame_size_request; }
+static void my_frame_init (MyFrame *f) { (void) f; }
+
 /* a box with a "weight" child property of its own */
 typedef struct { GtkVBox parent; } MyBox;
 typedef struct { GtkVBoxClass parent_class; } MyBoxClass;
@@ -498,6 +514,46 @@ int main (int argc, char **argv)
   for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
   CHECK (close->allocation.x - (help->allocation.x + help->allocation.width) > 100);
   gtk_widget_destroy (dlg);
+
+  /* radio and check buttons without an indicator (set_mode FALSE) look
+   * and size like toggle buttons; the "draw-indicator" property follows */
+  {
+    GtkWidget *w2 = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *vb = gtk_vbox_new (FALSE, 0);
+    GtkWidget *r1 = gtk_radio_button_new (NULL);
+    GtkWidget *r2 = gtk_radio_button_new_from_widget (GTK_RADIO_BUTTON (r1));
+    gtk_container_add (GTK_CONTAINER (r1), gtk_image_new_from_stock (GTK_STOCK_OPEN, GTK_ICON_SIZE_MENU));
+    gtk_container_add (GTK_CONTAINER (r2), gtk_image_new_from_stock (GTK_STOCK_SAVE, GTK_ICON_SIZE_MENU));
+    gboolean di = FALSE;
+    g_object_get (r1, "draw-indicator", &di, NULL);
+    CHECK (di && gtk_toggle_button_get_mode (GTK_TOGGLE_BUTTON (r1)));
+    GtkRequisition with, without;
+    gtk_widget_size_request (r2, &with);
+    gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (r1), FALSE);
+    g_object_set (r2, "draw-indicator", FALSE, NULL);
+    CHECK (!gtk_toggle_button_get_mode (GTK_TOGGLE_BUTTON (r2)));
+    gtk_widget_size_request (r2, &without);
+    CHECK (without.width > 0 && without.height > 0);
+    gtk_box_pack_start (GTK_BOX (vb), r1, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (vb), r2, FALSE, FALSE, 0);
+    /* the frame's requisition is its height, the hidden child left out */
+    GtkWidget *f = g_object_new (my_frame_get_type (), NULL);
+    GtkWidget *fc = gtk_check_button_new_with_label ("Allow growing");
+    gtk_frame_set_label_widget (GTK_FRAME (f), fc);
+    GtkWidget *hidden = gtk_button_new_with_label ("hidden");
+    gtk_container_add (GTK_CONTAINER (f), hidden);
+    gtk_widget_set_no_show_all (hidden, TRUE);
+    gtk_box_pack_start (GTK_BOX (vb), f, FALSE, FALSE, 0);
+    gtk_container_add (GTK_CONTAINER (w2), vb);
+    gtk_widget_show_all (w2);
+    for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+    GtkRequisition fr, cr;
+    gtk_widget_size_request (f, &fr);
+    gtk_widget_size_request (fc, &cr);
+    CHECK (fr.height == cr.height + 2);
+    CHECK (f->allocation.height == fr.height);
+    gtk_widget_destroy (w2);
+  }
 
   gtk_widget_destroy (win);
   printf ("ok\n");
