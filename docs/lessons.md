@@ -766,3 +766,9 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   after it, as GTK counts positions. GTK also takes UI definitions with
   several top-level elements and no <ui> around them; one XML document has
   one root, so they get wrapped.
+- QTabBar::setCurrentIndex places the old and new current tabs' widgets
+  itself (layoutTab), with no tabLayoutChange after: our own placement of
+  tab label widgets (GTK 2 tab borders, expanded tabs) was undone and
+  GIMP's dock tab icons overlapped after a dockable was added. The tab bar
+  now places its tab widgets again whenever one is moved. The script's
+  dump prints each tab's rectangle.

@@ -2189,8 +2189,23 @@ public:
   bool last_fill = false;
   /* Qt places a tab's button itself when it is set (and tabs move):
    * our placement again, once Qt is done */
+  /* Qt places a tab's widget itself when the current tab changes
+   * (QTabBar::setCurrentIndex lays those two tabs out, no tabLayoutChange):
+   * a moved tab widget is placed again (GIMP's dock tabs overlapped) */
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    if (e->type () == QEvent::Move && (last_fill || css_box ()) && !restretch_queued) {
+      restretch_queued = true;
+      QPointer<GtkQtTabBar> self (this);
+      QTimer::singleShot (0, this, [self] { if (self) { self->restretch_queued = false; self->stretch_buttons (); } });
+    }
+    return false;
+  }
+  bool restretch_queued = false;
   void buttons_changed ()
   {
+    for (int i = 0; i < count (); i++)
+      if (QWidget *b = tabButton (i, LeftSide)) { b->removeEventFilter (this); b->installEventFilter (this); }
     stretch_buttons ();
     QPointer<GtkQtTabBar> self (this);
     QTimer::singleShot (0, this, [self] { if (self) self->stretch_buttons (); });

@@ -181,11 +181,42 @@ static int test_tearoffs (void)
   return 0;
 }
 
+/* widget tab labels with GTK 2 tab borders stay inside their own tabs when
+ * the current page changes (Qt places the two tabs' widgets itself then:
+ * GIMP's dock tabs overlapped) */
+static int test_tab_widgets (void)
+{
+  GtkWidget *w = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *nb = gtk_notebook_new ();
+  g_object_set (nb, "tab-border", 1, NULL);
+  GtkWidget *tabs[4];
+  for (int i = 0; i < 4; i++) {
+    tabs[i] = gtk_image_new_from_stock (GTK_STOCK_OPEN, GTK_ICON_SIZE_MENU);
+    gtk_notebook_append_page (GTK_NOTEBOOK (nb), gtk_label_new ("page"), tabs[i]);
+  }
+  gtk_container_add (GTK_CONTAINER (w), nb);
+  gtk_window_set_default_size (GTK_WINDOW (w), 200, 100);
+  gtk_widget_show_all (w);
+  for (int k = 0; k < 2; k++) {
+    gtk_notebook_set_current_page (GTK_NOTEBOOK (nb), k ? 2 : 0);
+    for (int i = 0; i < 30; i++) { while (gtk_events_pending ()) gtk_main_iteration (); g_usleep (5000); }
+    for (int i = 0; i < 3; i++) {
+      GtkAllocation a, b;
+      gtk_widget_get_allocation (tabs[i], &a);
+      gtk_widget_get_allocation (tabs[i + 1], &b);
+      CHECK (a.width > 0 && a.x + a.width <= b.x);
+    }
+  }
+  gtk_widget_destroy (w);
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
   if (test_state_colours ()) return 1;
   if (test_tearoffs ()) return 1;
+  if (test_tab_widgets ()) return 1;
 
   /* the font selection dialog's fontsel speaks for the dialog; the GTK 2
    * widget on its own too */

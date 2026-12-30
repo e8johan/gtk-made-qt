@@ -1,3 +1,4 @@
+#include <QTabBar>
 /*
  * GTK made Qt - scripted input for headless testing.
  *
@@ -326,6 +327,12 @@ static void run_steps (QStringList steps)
           printf ("%*s%s %s%s%s %dx%d+%d+%d%s%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
                   text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (), qPrintable (hints),
                   QApplication::focusWidget () == w ? " [focus]" : !w->isVisible () ? " [hidden]" : "");
+          if (auto *tb = qobject_cast<QTabBar *> (w))   /* its tabs: where Qt laid them out */
+            for (int i = 0; i < tb->count (); i++) {
+              QRect r = tb->tabRect (i);
+              printf ("%*s  tab %d %dx%d+%d+%d%s%s\n", depth * 2, "", i, r.width (), r.height (), r.x (), r.y (),
+                      tb->isTabVisible (i) ? "" : " [hidden]", i == tb->currentIndex () ? " [current]" : "");
+            }
           if (w->autoFillBackground ()) printf ("%*s  (fills %s%s)\n", depth * 2, "", qPrintable (w->palette ().color (w->backgroundRole ()).name ()),
                                                 w->isEnabled () ? "" : ", disabled");
           for (QObject *c : w->children ()) if (auto *cw = qobject_cast<QWidget *> (c); cw && !cw->isWindow ()) dump (cw, depth + 1);
