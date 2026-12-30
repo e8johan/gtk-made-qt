@@ -753,3 +753,10 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
 - A dialog with a parent window was always centred on it, even when the
   program asked for GTK_WIN_POS_MOUSE (GIMP's filter and tool dialogs):
   only CENTER_ON_PARENT and NONE centre on the parent now.
+- Tree view columns were user-resizable by default, so Qt left each at its
+  100px default section width: in GIMP's Layers list every click up to
+  x=100 landed in the eye column (no rename on double click, the eye
+  toggled from the name). GTK's default is not resizable, sized to the
+  contents, the last column taking the rest. gtk_tree_view_column_cell_get_position
+  lays the cells out over the column's width as painting does, so an
+  expanding cell fills it, as GTK reports.

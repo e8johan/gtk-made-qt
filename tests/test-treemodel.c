@@ -230,11 +230,49 @@ static void test_placeholder_store (void)
   g_object_unref (st);
 }
 
+/* GTK's columns are not resizable by default: sized to their contents, the
+ * last one taking the rest; an expanding cell fills its column (GIMP's
+ * Layers list finds the clicked cell from these) */
+static void test_column_widths (void)
+{
+  GtkWidget *w = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkListStore *st = gtk_list_store_new (2, G_TYPE_BOOLEAN, G_TYPE_STRING);
+  GtkTreeIter it;
+  gtk_list_store_append (st, &it);
+  gtk_list_store_set (st, &it, 0, TRUE, 1, "test.png", -1);
+  GtkWidget *tv = gtk_tree_view_new_with_model (GTK_TREE_MODEL (st));
+  GtkTreeViewColumn *c0 = gtk_tree_view_column_new (), *c1 = gtk_tree_view_column_new ();
+  GtkCellRenderer *rt = gtk_cell_renderer_toggle_new (), *rx = gtk_cell_renderer_text_new ();
+  gtk_tree_view_column_pack_start (c0, rt, FALSE);
+  gtk_tree_view_column_set_attributes (c0, rt, "active", 0, NULL);
+  gtk_tree_view_append_column (GTK_TREE_VIEW (tv), c0);
+  gtk_tree_view_column_pack_start (c1, rx, TRUE);
+  gtk_tree_view_column_set_attributes (c1, rx, "text", 1, NULL);
+  gtk_tree_view_append_column (GTK_TREE_VIEW (tv), c1);
+  CHECK (!gtk_tree_view_column_get_resizable (c0));
+  gtk_container_add (GTK_CONTAINER (w), tv);
+  gtk_window_set_default_size (GTK_WINDOW (w), 300, 100);
+  gtk_widget_show_all (w);
+  for (int i = 0; i < 50; i++) { while (gtk_events_pending ()) gtk_main_iteration (); g_usleep (5000); }
+  GtkTreePath *p = gtk_tree_path_new_first ();
+  GdkRectangle a0, a1;
+  gtk_tree_view_get_cell_area (GTK_TREE_VIEW (tv), p, c0, &a0);
+  gtk_tree_view_get_cell_area (GTK_TREE_VIEW (tv), p, c1, &a1);
+  CHECK (a0.width > 0 && a0.width < 60);
+  CHECK (a1.x >= a0.x + a0.width && a1.width > 200);
+  gint start = -1, width = -1;
+  CHECK (gtk_tree_view_column_cell_get_position (c1, rx, &start, &width));
+  CHECK (start == 0 && width > 200);
+  gtk_tree_path_free (p);
+  gtk_widget_destroy (w);
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
   GtkTreeIter it, it2;
   test_placeholder_store ();
+  test_column_widths ();
 
   /* ---------- interfaces ---------- */
   GtkListStore *ls = gtk_list_store_new (2, G_TYPE_INT, G_TYPE_STRING);

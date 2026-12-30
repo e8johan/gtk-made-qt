@@ -834,7 +834,7 @@ struct Cell {
 struct ColumnData {
   QString title;
   QList<Cell> cells;
-  bool resizable = true;
+  bool resizable = false;   /* GTK's default: sized to its contents, not by the user */
   GtkTreeViewColumnSizing sizing = GTK_TREE_VIEW_COLUMN_GROW_ONLY;
   GtkWidget *view = nullptr;
 };
@@ -859,7 +859,8 @@ static void column_sort_clicked (GtkTreeViewColumn *c);
 static void gtk_tree_view_column_init (GtkTreeViewColumn *c)
 {
   c->gtkqt_priv = new ColumnData;
-  c->visible = c->resizable = 1;
+  c->visible = 1;
+  c->resizable = 0;
   c->sort_column_id = -1;
   c->fixed_width = c->min_width = c->max_width = -1;
   c->column_type = GTK_TREE_VIEW_COLUMN_GROW_ONLY;
@@ -3455,6 +3456,24 @@ gint gtk_tree_view_column_get_x_offset (GtkTreeViewColumn *c)
 /* a cell's place in its column: the cells before it at their natural width */
 gboolean gtk_tree_view_column_cell_get_position (GtkTreeViewColumn *c, GtkCellRenderer *cell, gint *x_offset, gint *width)
 {
+  /* in a view, as the cells are laid out over the column's width: an
+   * expanding cell takes the space left (GIMP finds the clicked cell so) */
+  GtkWidget *vw = cd (c)->view;
+  ViewData *d = vw ? vd (vw) : nullptr;
+  auto *tv = vw ? gtkqt_q<QTreeView> (vw) : nullptr;
+  int ci = d ? (int) d->columns.indexOf (c) : -1;
+  if (tv && ci >= 0 && ci < tv->header ()->count ()) {
+    QList<Cell> &cells = cd (c)->cells;
+    int k = 0;
+    for (; k < cells.size (); k++) if (cells[k].renderer == cell) break;
+    if (k == cells.size ()) return FALSE;
+    int colw = tv->header ()->sectionSize (ci);
+    if (ci == qMax (0, tv->treePosition ())) colw -= tv->indentation () * (tv->rootIsDecorated () ? 1 : 0);
+    QVector<QRect> areas = GtkQtCellDelegate::layout_cells (&cells, vw, QRect (0, 0, qMax (0, colw), 1));
+    if (x_offset) *x_offset = areas[k].x ();
+    if (width) *width = cell->visible ? areas[k].width () : 0;
+    return TRUE;
+  }
   int x = 0;
   for (const Cell &k : cd (c)->cells) {
     gint mn = 0, nat = 0;
