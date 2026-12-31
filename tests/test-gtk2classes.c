@@ -265,10 +265,85 @@ static int test_tab_widgets (void)
   return 0;
 }
 
+/* GIMP 2.10's dock and colour dialog details: an entry's picture icon at
+ * its own size; insensitive text embossed (a white copy, GTK 2's default
+ * engine); a radio button without a label sized as GTK's (indicator,
+ * spacing, focus room); a radio drawn as a toggle as narrow as its label;
+ * a scale's minimum slider size its slider's length */
+static int test_gimp_details (void)
+{
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *box = gtk_vbox_new (FALSE, 2);
+  gtk_container_add (GTK_CONTAINER (win), box);
+  GtkWidget *e = gtk_entry_new ();
+  GdkPixbuf *red = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 8, 8);
+  gdk_pixbuf_fill (red, 0xff0000ff);
+  gtk_entry_set_icon_from_pixbuf (GTK_ENTRY (e), GTK_ENTRY_ICON_SECONDARY, red);
+  gtk_box_pack_start (GTK_BOX (box), e, FALSE, FALSE, 0);
+  GtkWidget *bare = gtk_radio_button_new (NULL);
+  gtk_box_pack_start (GTK_BOX (box), bare, FALSE, FALSE, 0);
+  GtkWidget *tog = gtk_radio_button_new_with_label (NULL, "0..100");
+  gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (tog), FALSE);
+  gtk_box_pack_start (GTK_BOX (box), tog, FALSE, FALSE, 0);
+  GtkWidget *sc = gtk_hscale_new_with_range (0, 100, 1);
+  gtk_scale_set_draw_value (GTK_SCALE (sc), FALSE);
+  gtk_box_pack_start (GTK_BOX (box), sc, FALSE, FALSE, 0);
+  gtk_widget_set_size_request (win, 200, -1);
+  gtk_widget_show_all (win);
+  g_timeout_add (300, quit_soon, NULL);
+  gtk_main ();
+
+  GdkPixbuf *pb = gdk_pixbuf_get_from_drawable (NULL, gtk_widget_get_window (e), NULL, e->allocation.x, e->allocation.y,
+                                                0, 0, e->allocation.width, e->allocation.height);
+  CHECK (pb);
+  int reds = 0, n = gdk_pixbuf_get_n_channels (pb), rs = gdk_pixbuf_get_rowstride (pb);
+  const guchar *px = gdk_pixbuf_get_pixels (pb);
+  for (int y = 0; y < gdk_pixbuf_get_height (pb); y++)
+    for (int x = 0; x < gdk_pixbuf_get_width (pb); x++) {
+      const guchar *p = px + y * rs + x * n;
+      if (p[0] > 240 && p[1] < 20 && p[2] < 20) reds++;
+    }
+  g_object_unref (pb);
+  CHECK (reds == 64);
+
+  GtkRequisition r;
+  gtk_widget_size_request (bare, &r);
+  CHECK (r.width >= 20 && r.height >= 20);
+  gtk_widget_size_request (tog, &r);
+  CHECK (r.width < 80);
+  gint s0, s1;
+  gtk_range_get_slider_range (GTK_RANGE (sc), &s0, &s1);
+  CHECK (gtk_range_get_min_slider_size (GTK_RANGE (sc)) == s1 - s0);
+
+  GdkPixmap *pm = gdk_pixmap_new (gtk_widget_get_window (win), 60, 24, -1);
+  cairo_t *cr = gdk_cairo_create (pm);
+  cairo_set_source_rgb (cr, 0, 0, 0);
+  cairo_paint (cr);
+  cairo_destroy (cr);
+  GtkStyle *st = gtk_style_copy (gtk_widget_get_style (e));
+  st->text[GTK_STATE_INSENSITIVE].red = st->text[GTK_STATE_INSENSITIVE].green = st->text[GTK_STATE_INSENSITIVE].blue = 0;
+  PangoLayout *lay = gtk_widget_create_pango_layout (e, "filter");
+  gtk_paint_layout (st, pm, GTK_STATE_INSENSITIVE, TRUE, NULL, e, NULL, 2, 2, lay);
+  g_object_unref (lay);
+  g_object_unref (st);
+  pb = gdk_pixbuf_get_from_drawable (NULL, pm, NULL, 0, 0, 0, 0, 60, 24);
+  CHECK (pb);
+  int bright = 0;
+  n = gdk_pixbuf_get_n_channels (pb); rs = gdk_pixbuf_get_rowstride (pb); px = gdk_pixbuf_get_pixels (pb);
+  for (int y = 0; y < 24; y++)
+    for (int x = 0; x < 60; x++) if (px[y * rs + x * n] > 200) bright++;
+  g_object_unref (pb);
+  g_object_unref (pm);
+  CHECK (bright > 10);
+  gtk_widget_destroy (win);
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
   if (test_state_colours ()) return 1;
+  if (test_gimp_details ()) return 1;
   if (test_tearoffs ()) return 1;
   if (test_tab_widgets ()) return 1;
   if (test_scale_draws_over ()) return 1;

@@ -787,3 +787,18 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   QApplication::palette().color(role) (Active) says "different" for every
   disabled widget. Compare one group (XMMS's disabled check boxes took the
   gtkrc-theme indicator path).
+- GTK 2's default engine draws insensitive text embossed: a white copy
+  one pixel down and right, then the state's colour. Themes count on it:
+  GIMP's Dark theme sets text[INSENSITIVE] to its window colour, and the
+  tag entries' "filter" hint is readable only through the white copy.
+- Qt's line edit stretches an icon to its icon size; GTK draws an entry's
+  picture at its own size (GIMP's 8x8 tag entry arrow): pad it.
+- A scale's min slider size is its slider-length in GTK, and GIMP's colour
+  scales centre markers and gradients on half of it: report the Qt
+  handle's length, not Qt's scroll bar minimum.
+- Fusion gives every push button with text at least 80 pixels; GTK has no
+  such floor outside button boxes, so radio buttons drawn as toggles
+  (GIMP's 0..100 / 0..255) came out twice as wide.
+- Under Xvfb Qt's application font is 9 pt while GTK's default is Sans 10:
+  side-by-side screenshots show all our text about 10% smaller. That is
+  the test machine, not a bug; on a desktop Qt follows its settings.

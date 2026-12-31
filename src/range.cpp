@@ -466,9 +466,18 @@ void gtk_range_set_min_slider_size (GtkRange *range, gboolean min_size)
 {
   g_object_set_data (G_OBJECT (range), "gtkqt-min-slider", GINT_TO_POINTER (min_size));
 }
+static void slider_option (QAbstractSlider *sl, QStyleOptionSlider *opt);
 gint gtk_range_get_min_slider_size (GtkRange *range)
 {
   if (gint v = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-min-slider"))) return v;
+  /* a scale's is its slider's length (GTK sets it from slider-length):
+     GIMP's colour scales centre their markers and gradients on it */
+  if (auto *sl = qobject_cast<QSlider *> (gtkqt_inner<QAbstractSlider> (GTK_WIDGET (range)))) {
+    QStyleOptionSlider opt;
+    slider_option (sl, &opt);
+    QRect hr = sl->style ()->subControlRect (QStyle::CC_Slider, &opt, QStyle::SC_SliderHandle, sl);
+    if (int len = sl->orientation () == Qt::Horizontal ? hr.width () : hr.height ()) return len;
+  }
   return QApplication::style ()->pixelMetric (QStyle::PM_ScrollBarSliderMin, nullptr, gtkqt_qw (GTK_WIDGET (range)));
 }
 gboolean gtk_range_get_slider_size_fixed (GtkRange *range) { return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (range), "gtkqt-slider-fixed")); }

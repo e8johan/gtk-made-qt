@@ -643,12 +643,42 @@ template <class Base> class GtkQtCheckLike : public GtkQtToggle<Base> {
       return QSize (l.width () + 2 * frame, qMax (l.height (), qt.height ()));
     }
     QSize c = this->fontMetrics ().size (Qt::TextShowMnemonic, o.text);
-    return this->style ()->sizeFromContents (QStyle::CT_PushButton, &o, c, this);
+    QSize sz = this->style ()->sizeFromContents (QStyle::CT_PushButton, &o, c, this);
+    /* without the 80 pixels Qt gives a push button with text: these are
+       choices side by side (GIMP's 0..100 / 0..255, LCh / HSV), as narrow
+       as their labels in GTK */
+    if (!o.text.isEmpty ()) {
+      QStyle *st = this->style ();
+      int w = c.width () + st->pixelMetric (QStyle::PM_ButtonMargin, &o, this)
+              + 2 * st->pixelMetric (QStyle::PM_DefaultFrameWidth, &o, this);
+      if (!o.icon.isNull ()) w += o.iconSize.width () + 4;
+      sz.setWidth (qMin (sz.width (), w));
+    }
+    return sz;
   }
 public:
   bool no_indicator () const { return this->property ("_gtkqt_no_indicator").toBool (); }
-  QSize sizeHint () const override { return no_indicator () ? button_size (Base::sizeHint ()) : Base::sizeHint (); }
-  QSize minimumSizeHint () const override { return no_indicator () ? button_size (Base::minimumSizeHint ()) : Base::minimumSizeHint (); }
+  /* GTK 2: a button with no label is its indicator with indicator-spacing
+     and the focus line and padding round it (GIMP's colour scales' radio
+     buttons, which have their labels beside them) */
+  /* the room before the indicator, -1 for a button with a label */
+  int bare_inset () const
+  {
+    auto *gw = (GtkWidget *) this->property ("_gtkqt_widget").template value<void *> ();
+    if (gtkqt_api > 2 || !gw || !this->text ().isEmpty () || this->layout () || GTK_BIN (gw)->child) return -1;
+    gint sp = 2, fw = 1, fp = 1;
+    gtk_widget_style_get (gw, "indicator-spacing", &sp, "focus-line-width", &fw, "focus-padding", &fp, nullptr);
+    return sp + fw + fp;
+  }
+  QSize bare_size (QSize qt) const
+  {
+    int in = bare_inset ();
+    if (in < 0) return qt;
+    int ind = this->style ()->pixelMetric (radio ? QStyle::PM_ExclusiveIndicatorWidth : QStyle::PM_IndicatorWidth, nullptr, this);
+    return QSize (qMax (qt.width (), ind + 2 * in), qMax (qt.height (), ind + 2 * in));
+  }
+  QSize sizeHint () const override { return no_indicator () ? button_size (Base::sizeHint ()) : bare_size (Base::sizeHint ()); }
+  QSize minimumSizeHint () const override { return no_indicator () ? button_size (Base::minimumSizeHint ()) : bare_size (Base::minimumSizeHint ()); }
   bool hitButton (const QPoint &pos) const override { return no_indicator () ? this->rect ().contains (pos) : Base::hitButton (pos); }
 protected:
   void paintEvent (QPaintEvent *e) override
@@ -665,10 +695,20 @@ protected:
      * vanishes on a dark theme's base) */
     bool rc = (!b || (!b->bg_set && !b->border_color_set)) && gtkqt_api <= 2 && gw &&
               this->palette ().color (QPalette::Active, QPalette::Base) != QApplication::palette ().color (QPalette::Active, QPalette::Base);
-    if (!rc && (!b || (!b->bg_set && !b->border_color_set))) { Base::paintEvent (e); return; }
+    int inset = bare_inset ();
+    if (!rc && (!b || (!b->bg_set && !b->border_color_set))) {
+      if (inset <= 0) { Base::paintEvent (e); return; }
+      QStylePainter p (this);
+      QStyleOptionButton opt;
+      this->initStyleOption (&opt);
+      opt.rect.adjust (inset, 0, 0, 0);
+      p.drawControl (radio ? QStyle::CE_RadioButton : QStyle::CE_CheckBox, opt);
+      return;
+    }
     QStylePainter p (this);
     QStyleOptionButton opt;
     this->initStyleOption (&opt);
+    if (inset > 0) opt.rect.adjust (inset, 0, 0, 0);
     QStyle *st = this->style ();
     QStyleOptionButton lo = opt;
     lo.rect = st->subElementRect (radio ? QStyle::SE_RadioButtonContents : QStyle::SE_CheckBoxContents, &opt, this);
@@ -2239,7 +2279,25 @@ void gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition ic
 
 void gtk_entry_set_icon_from_pixbuf (GtkEntry *entry, GtkEntryIconPosition icon_pos, GdkPixbuf *pixbuf)
 {
-  entry_set_icon (entry, icon_pos, pixbuf ? QIcon (QPixmap::fromImage (gtkqt_pixbuf_image (pixbuf))) : QIcon (), !pixbuf);
+  /* GTK draws the picture at its own size; Qt's line edit stretches an
+     icon to its icon size, so a smaller picture goes in the middle of a
+     transparent one that size (GIMP's tag entries' 8x8 arrow) */
+  QIcon icon;
+  if (pixbuf) {
+    QImage img = gtkqt_pixbuf_image (pixbuf);
+    QLineEdit *l = editable_line (GTK_EDITABLE (entry));
+    int s = l ? l->style ()->pixelMetric (QStyle::PM_SmallIconSize, nullptr, l) : 16;
+    if (img.width () < s && img.height () < s) {
+      QImage pad (s, s, QImage::Format_ARGB32_Premultiplied);
+      pad.fill (Qt::transparent);
+      QPainter p (&pad);
+      p.drawImage ((s - img.width ()) / 2, (s - img.height ()) / 2, img);
+      p.end ();
+      img = pad;
+    }
+    icon = QIcon (QPixmap::fromImage (img));
+  }
+  entry_set_icon (entry, icon_pos, icon, !pixbuf);
 }
 
 /* GTK 2: the window the text is drawn in; ours is the entry's own */

@@ -1367,6 +1367,14 @@ void gtk_paint_layout (GtkStyle *style, GdkWindow *window, GtkStateType state, g
   if (!target || !layout) return;
   cairo_t *cr = cairo_create (target);
   if (area) { gdk_cairo_rectangle (cr, area); cairo_clip (cr); }
+  /* GTK 2's default engine draws insensitive text embossed: a white copy
+     one pixel down and right first (on a dark base that copy is what one
+     reads: GIMP's tag entries' "filter") */
+  if (state == GTK_STATE_INSENSITIVE && gtkqt_api <= 2) {
+    cairo_set_source_rgb (cr, 1, 1, 1);
+    cairo_move_to (cr, x + 1, y + 1);
+    pango_cairo_show_layout (cr, layout);
+  }
   if (style) gdk_cairo_set_source_color (cr, use_text ? &style->text[state] : &style->fg[state]);
   cairo_move_to (cr, x, y);
   pango_cairo_show_layout (cr, layout);
