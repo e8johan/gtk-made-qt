@@ -710,12 +710,27 @@ private:
  * colour "foo"): a symbolic icon is only one the theme really has. The
  * names in the current theme, the themes it inherits and hicolor, kept
  * until the theme or the search path changes. */
+/* GTK falls back on icons of its own (GTK 2's stock icons under their
+ * icon names, GTK 3's Adwaita): a program's theme (GIMP's) need not have
+ * "format-text-bold". Qt's fallback theme is Adwaita where installed. */
+static void ensure_fallback_theme ()
+{
+  static bool done;
+  if (done) return;
+  done = true;
+  QString f = QIcon::fallbackThemeName ();
+  if (!f.isEmpty () && f != QLatin1String ("hicolor")) return;
+  for (const QString &base : QIcon::themeSearchPaths ())
+    if (QFile::exists (base + QLatin1String ("/Adwaita/index.theme"))) { QIcon::setFallbackThemeName (QStringLiteral ("Adwaita")); return; }
+}
+
 static bool theme_has_icon (const QString &name)
 {
   static QString cached_key;
   static QSet<QString> names;
+  ensure_fallback_theme ();
   QStringList paths = QIcon::themeSearchPaths ();
-  QString key = QIcon::themeName () + QLatin1Char ('|') + paths.join (QLatin1Char (':'));
+  QString key = QIcon::themeName () + QLatin1Char ('|') + QIcon::fallbackThemeName () + QLatin1Char ('|') + paths.join (QLatin1Char (':'));
   if (key != cached_key) {
     cached_key = key;
     names.clear ();
@@ -734,6 +749,7 @@ static bool theme_has_icon (const QString &name)
         while (it.hasNext ()) names.insert (QFileInfo (it.next ()).completeBaseName ());
       }
       if (themes.isEmpty () && !done.contains (QStringLiteral ("hicolor"))) themes << QStringLiteral ("hicolor");
+      if (themes.isEmpty () && !done.contains (QIcon::fallbackThemeName ())) themes << QIcon::fallbackThemeName ();
     }
   }
   return names.contains (name);
@@ -748,6 +764,7 @@ static QIcon symbolic_icon (const QString &name)
 QIcon gtkqt_icon (const gchar *icon_name)
 {
   if (!icon_name || !*icon_name) return QIcon ();
+  ensure_fallback_theme ();
   if (gtkqt_user_icons.contains (QString::fromUtf8 (icon_name))) return gtkqt_user_icons.value (QString::fromUtf8 (icon_name));
   if (QIcon set; gtkqt_icon_set_lookup (QString::fromUtf8 (icon_name), &set)) return set;
   if (const StockItem *s = find_stock (icon_name)) {
@@ -808,7 +825,11 @@ QIcon gtkqt_icon (const gchar *icon_name)
 int gtkqt_icon_size_px (GtkIconSize size)
 {
   switch (size) {
-  case GTK_ICON_SIZE_MENU: case GTK_ICON_SIZE_SMALL_TOOLBAR: case GTK_ICON_SIZE_BUTTON: return 16;
+  /* GTK 1/2: a small tool bar's icons are 18px, a button's 20px (GTK 3
+   * made both 16; GIMP 2.10's Preferences page list uses BUTTON) */
+  case GTK_ICON_SIZE_SMALL_TOOLBAR: return gtkqt_api <= 2 ? 18 : 16;
+  case GTK_ICON_SIZE_BUTTON: return gtkqt_api <= 2 ? 20 : 16;
+  case GTK_ICON_SIZE_MENU: return 16;
   case GTK_ICON_SIZE_LARGE_TOOLBAR: return 24;
   case GTK_ICON_SIZE_DND: return 32;
   case GTK_ICON_SIZE_DIALOG: return 48;
@@ -1277,12 +1298,35 @@ void gtkqt_sync_visible (GtkWidget *w)
 }
 
 static void widget_real_size_request (GtkWidget *w, GtkRequisition *r);
+static QPointer<QWidget> s_key_taken_by_window;   /* its key press already went to its GTK window */
+static void base_size_allocate (GtkWidget *w, GtkAllocation *a) { if (a) w->allocation = *a; }
+/* GTK 1/2: a program container placing its children itself (GIMP's overlay
+ * box): GTK allocates it again after a resize is queued (a child added,
+ * moved or resized), so do we */
+static void program_allocate_later (GtkWidget *w)
+{
+  if (gtkqt_api > 2 || !w->priv || w->priv->destroyed || !GTK_IS_CONTAINER (w) ||
+      GTK_WIDGET_GET_CLASS (w)->size_allocate == base_size_allocate || !(w->flags & GTK_REALIZED))
+    return;
+  if (g_object_get_data (G_OBJECT (w), "gtkqt-allocate-pending")) return;
+  g_object_set_data (G_OBJECT (w), "gtkqt-allocate-pending", GINT_TO_POINTER (1));
+  g_idle_add_full (G_PRIORITY_HIGH_IDLE + 20, [] (gpointer p) -> gboolean {
+    auto *w = (GtkWidget *) p;
+    g_object_set_data (G_OBJECT (w), "gtkqt-allocate-pending", nullptr);
+    if (!w->priv->destroyed && gtkqt_qw (w)) {
+      GtkAllocation a = w->allocation;
+      GTK_WIDGET_GET_CLASS (w)->size_allocate (w, &a);
+    }
+    return G_SOURCE_REMOVE;
+  }, g_object_ref (w), g_object_unref);
+}
 /* GTK 1/2: a program class that computes its own requisition (GimpFrame
  * over our frame) */
 static bool program_requests_size (GtkWidget *w)
 {
   return gtkqt_api <= 2 && GTK_WIDGET_GET_CLASS (w)->size_request != widget_real_size_request;
 }
+bool gtkqt_program_requests_size (GtkWidget *w) { return w && w->priv && !w->priv->destroyed && program_requests_size (w); }
 
 /* the requisition GTK 2 gives: the class's, or the size request set on it */
 static GtkRequisition program_requisition (GtkWidget *w)
@@ -1500,7 +1544,7 @@ static void gtk_widget_class_init (GtkWidgetClass *klass)
   klass->map = [] (GtkWidget *) {};
   klass->unmap = [] (GtkWidget *) {};
   klass->unrealize = [] (GtkWidget *w) { w->flags &= ~GTK_REALIZED; };
-  klass->size_allocate = [] (GtkWidget *w, GtkAllocation *a) { if (a) w->allocation = *a; };
+  klass->size_allocate = base_size_allocate;
   klass->draw = [] (GtkWidget *, cairo_t *) -> gboolean { return FALSE; };
   klass->style_updated = [] (GtkWidget *) {};
   klass->state_flags_changed = [] (GtkWidget *, GtkStateFlags) {};
@@ -1962,6 +2006,23 @@ bool GtkQtDrawOverlay::eventFilter (QObject *o, QEvent *e)
   return true;
 }
 
+/* a child that covers the widget (a spin button's line edit, the slider
+ * inside a scale) would paint over the program's drawing: it gets drawn
+ * over too (GIMP 2.10's spin scale labels and colour scales). No update
+ * on every paint: a child that is not opaque repaints its parent, and that
+ * would never end. */
+static void overlay_covering_child (GtkWidget *w, QWidget *qw)
+{
+  QWidget *child = nullptr;
+  if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw)) child = sb->findChild<QLineEdit *> ();
+  else if (GTK_IS_RANGE (w))
+    if (auto *sl = qw->findChild<QAbstractSlider *> (); sl && sl != qw) child = sl;
+  if (!child || child->property ("_gtkqt_overlay").toBool ()) return;
+  child->setProperty ("_gtkqt_overlay", true);
+  child->installEventFilter (new GtkQtDrawOverlay (w, child));
+  child->update ();
+}
+
 bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
 {
   GtkWidget *w = widget;
@@ -2034,16 +2095,7 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
       if (w->priv->destroyed) return true;
       /* a child that covers the widget (a spin button's line edit) would
        * paint over the drawing: it goes over that child instead */
-      if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw))
-        if (auto *le = sb->findChild<QLineEdit *> ()) {
-          /* (no update on every paint: a child that is not opaque repaints
-           * its parent, and that would never end) */
-          if (!le->property ("_gtkqt_overlay").toBool ()) {
-            le->setProperty ("_gtkqt_overlay", true);
-            le->installEventFilter (new GtkQtDrawOverlay (w, le));
-            le->update ();
-          }
-        }
+      overlay_covering_child (w, qw);
       gtkqt_draw_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;
     }
@@ -2055,13 +2107,7 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
       if (w->priv->destroyed) return true;
       /* the line edit of a spin button covers it: GTK 2's drawing goes over
        * that too (GIMP 2.10's spin scale labels) */
-      if (auto *sb = qobject_cast<QAbstractSpinBox *> (qw))
-        if (auto *le = sb->findChild<QLineEdit *> ())
-          if (!le->property ("_gtkqt_overlay").toBool ()) {
-            le->setProperty ("_gtkqt_overlay", true);
-            le->installEventFilter (new GtkQtDrawOverlay (w, le));
-            le->update ();
-          }
+      overlay_covering_child (w, qw);
       gtkqt_expose_over (w, qw, qw, static_cast<QPaintEvent *> (e)->region ());
       return true;
     }
@@ -2177,9 +2223,45 @@ bool GtkQtBridge::eventFilter (QObject *watched, QEvent *e)
     ev.scroll.delta_y = -d.y () / 120.0;
     return gtkqt_emit_event (w, &ev, "scroll-event");
   }
+  case QEvent::ShortcutOverride: {
+    /* GTK 2/3: a window class with a key handler of its own (GIMP's: the
+     * canvas and text first, then accelerators) gets each key before any
+     * accelerator; Qt's shortcuts fire before the key press. A program-
+     * drawn focus widget (Qt's text widgets claim their keys themselves)
+     * hands the key to that window here, and the press is not sent again */
+    if (gtkqt_api > 3 || gtkqt_synthetic_key || QApplication::focusWidget () != qw) return false;
+    if (qobject_cast<QLineEdit *> (qw) || qobject_cast<QTextEdit *> (qw) || qobject_cast<QPlainTextEdit *> (qw) ||
+        qobject_cast<QAbstractSpinBox *> (qw) || qobject_cast<QComboBox *> (qw) || qobject_cast<QAbstractItemView *> (qw))
+      return false;
+    GtkWidget *top = gtk_widget_get_toplevel (w);
+    if (!GTK_IS_WINDOW (top) || top == w) return false;
+    auto *wc = (GtkWidgetClass *) g_type_class_peek (GTK_TYPE_WINDOW);
+    if (!wc || GTK_WIDGET_GET_CLASS (top)->key_press_event == wc->key_press_event) return false;
+    auto *ke = static_cast<QKeyEvent *> (e);
+    QByteArray txt = ke->text ().toUtf8 ();
+    ev.key.type = GDK_KEY_PRESS;
+    ev.key.window = top->window;
+    ev.key.time = ke->timestamp ();
+    ev.key.state = gtkqt_qt_mods_to_gdk (ke->modifiers (), Qt::NoButton);
+    ev.key.keyval = gtkqt_qt_key_to_keyval (ke->key (), ke->text (), ke->modifiers ());
+    ev.key.hardware_keycode = (guint16) ke->nativeScanCode ();
+    ev.key.string = txt.data ();
+    ev.key.length = txt.size ();
+    /* what the window leaves (GIMP 3's application accelerators are not
+     * in its accel groups) goes on to Qt's shortcuts and the press */
+    if (!gtkqt_emit_event (top, &ev, "key-press-event")) return false;
+    e->accept ();
+    s_key_taken_by_window = qw;
+    return true;
+  }
   case QEvent::KeyPress:
   case QEvent::KeyRelease: {
     if (gtkqt_synthetic_key) return false;
+    if (e->type () == QEvent::KeyPress && s_key_taken_by_window) {
+      bool mine = s_key_taken_by_window == qw;
+      s_key_taken_by_window = nullptr;
+      if (mine) return true;
+    }
     /* a key the grabbing window passed on to its focus widget comes back
      * up to it when nobody takes it (Shift alone): GTK delivers it once */
     static QWidget *grab_forwarding = nullptr;
@@ -2311,6 +2393,7 @@ void gtk_widget_show (GtkWidget *widget)
       g_signal_emit (widget, widget_signals[SIG_SHOW], 0);
       g_object_notify (G_OBJECT (widget), "visible");
     }
+    if (widget->parent) program_allocate_later (widget->parent);   /* GTK queues a resize */
   } else if (GTK_IS_WINDOW (widget)) {
     gtkqt_sync_visible (widget);
   }
@@ -2327,6 +2410,7 @@ void gtk_widget_hide (GtkWidget *widget)
   widget->priv->visible = false;
   widget->flags &= ~GTK_VISIBLE;
   gtkqt_sync_visible (widget);
+  if (widget->parent) program_allocate_later (widget->parent);
   if (!widget->priv->destroyed) {
     g_signal_emit (widget, widget_signals[SIG_HIDE], 0);
     g_object_notify (G_OBJECT (widget), "visible");
@@ -2668,7 +2752,7 @@ void gtk_widget_set_parent (GtkWidget *widget, GtkWidget *parent)
    * otherwise treat it like adding to the container */
   if (GTK_IS_CONTAINER (parent) && (g_object_get_data (G_OBJECT (parent), "gtkqt-adding") == widget
                                     || container_add_is_programs (GTK_CONTAINER (parent))))
-    gtkqt_container_adopt (GTK_CONTAINER (parent), widget);
+    { gtkqt_container_adopt (GTK_CONTAINER (parent), widget); program_allocate_later (parent); }
   else if (GTK_IS_CONTAINER (parent)) gtk_container_add (GTK_CONTAINER (parent), widget);
   else {
     widget->parent = parent;
@@ -2760,6 +2844,7 @@ void gtk_widget_queue_draw_area (GtkWidget *widget, gint x, gint y, gint width, 
 void gtk_widget_queue_resize (GtkWidget *widget)
 {
   if (program_requests_size (widget)) gtkqt_apply_size_request (widget);
+  for (GtkWidget *p = widget; p; p = p->parent) program_allocate_later (p);
   if (QWidget *qw = gtkqt_qw (widget)) qw->updateGeometry ();
   gtkqt_queue_check_resize (widget);
 }
@@ -4553,8 +4638,38 @@ extern "C" {
  * the child leaves any layout and gets that geometry. Allocations are in
  * the parent window's coordinates: the container's own window, or the
  * toplevel's for a container without one (as update_allocation reports). */
+/* GTK 2 offscreen embedding (GIMP's overlay box: its children live in
+ * offscreen windows it composites through a matrix): here the child is a
+ * real Qt child, put where the window's "to-embedder" maps its origin
+ * once the container has worked that out */
+static void offscreen_child_place (GtkWidget *widget)
+{
+  auto *ow = (GdkWindow *) g_object_get_data (G_OBJECT (widget), "gtkqt-parent-window");
+  if (!ow || !gdk_offscreen_window_get_surface (ow) || !gdk_offscreen_window_get_embedder (ow)) return;
+  QWidget *cw = gtkqt_qw (widget);
+  if (!cw) return;
+  QPointer<QWidget> guard (cw);
+  g_object_ref (widget);
+  QTimer::singleShot (0, cw, [guard, widget] {
+    auto *ow = (GdkWindow *) g_object_get_data (G_OBJECT (widget), "gtkqt-parent-window");
+    GdkWindow *emb = ow && gdk_offscreen_window_get_surface (ow) ? gdk_offscreen_window_get_embedder (ow) : nullptr;
+    if (guard && emb && guard->parentWidget () && widget->priv && !widget->priv->destroyed) {
+      QWidget *ew = emb->qw ? emb->qw : emb->widget ? gtkqt_qw (emb->widget) : nullptr;
+      gdouble ex = 0, ey = 0;
+      g_signal_emit_by_name (ow, "to-embedder", 0.0, 0.0, &ex, &ey);
+      if (ew) {
+        QPoint p = guard->parentWidget ()->mapFromGlobal (ew->mapToGlobal (QPoint (qRound (ex), qRound (ey))));
+        if (guard->pos () != p) guard->move (p);
+        guard->raise ();
+      }
+    }
+    g_object_unref (widget);
+  });
+}
+
 void gtk_widget_size_allocate (GtkWidget *widget, GtkAllocation *allocation)
 {
+  if (allocation && widget->priv && !widget->priv->destroyed && gtkqt_api <= 3) offscreen_child_place (widget);
   if (!allocation || !widget->priv || widget->priv->destroyed) return;
   QWidget *cw = gtkqt_qw (widget);
   if (!cw) return;

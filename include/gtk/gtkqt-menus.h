@@ -129,6 +129,16 @@ GType      gtk_separator_menu_item_get_type (void) G_GNUC_CONST;
 #define GTK_IS_SEPARATOR_MENU_ITEM(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_SEPARATOR_MENU_ITEM))
 GtkWidget *gtk_separator_menu_item_new (void);
 
+/* GtkTearoffMenuItem (GTK 2/3): turns on the tear-off of the menu it is
+ * put into (Qt's dashed line at the top of the menu) */
+typedef struct _GtkTearoffMenuItem { GtkMenuItem menu_item; guint torn_off : 1; } GtkTearoffMenuItem;
+typedef struct _GtkTearoffMenuItemClass { GtkMenuItemClass parent_class; } GtkTearoffMenuItemClass;
+#define GTK_TYPE_TEAROFF_MENU_ITEM (gtk_tearoff_menu_item_get_type ())
+#define GTK_TEAROFF_MENU_ITEM(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_TEAROFF_MENU_ITEM, GtkTearoffMenuItem))
+#define GTK_IS_TEAROFF_MENU_ITEM(o) (G_TYPE_CHECK_INSTANCE_TYPE ((o), GTK_TYPE_TEAROFF_MENU_ITEM))
+GType      gtk_tearoff_menu_item_get_type (void) G_GNUC_CONST;
+GtkWidget *gtk_tearoff_menu_item_new (void);
+
 GTKQT_SIMPLE_TYPE (GtkImageMenuItem, GtkMenuItem)
 #define GTK_TYPE_IMAGE_MENU_ITEM (gtk_image_menu_item_get_type ())
 #define GTK_IMAGE_MENU_ITEM(o)   (G_TYPE_CHECK_INSTANCE_CAST ((o), GTK_TYPE_IMAGE_MENU_ITEM, GtkImageMenuItem))

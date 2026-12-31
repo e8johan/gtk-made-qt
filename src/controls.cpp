@@ -231,6 +231,15 @@ static void gtk_label_class_init (GtkLabelClass *klass)
               [] (GObject *o, GValue *v) { g_value_set_float (v, gtk_label_get_xalign (GTK_LABEL (o))); });
   gtkqt_prop (klass, g_param_spec_float ("yalign", nullptr, nullptr, 0, 1, 0.5, RW),
               [] (GObject *o, const GValue *v) { gtk_label_set_yalign (GTK_LABEL (o), g_value_get_float (v)); }, nullptr);
+  /* GtkMisc's padding (GTK 2/3) */
+  for (const char *pad : { "xpad", "ypad" })
+    gtkqt_prop (klass, g_param_spec_int (pad, nullptr, nullptr, 0, G_MAXINT, 0, RW),
+                pad[0] == 'x' ? +[] (GObject *o, const GValue *v) {
+                  gint y; gtk_misc_get_padding (GTK_MISC (o), nullptr, &y); gtk_misc_set_padding (GTK_MISC (o), g_value_get_int (v), y); }
+                              : +[] (GObject *o, const GValue *v) {
+                  gint x; gtk_misc_get_padding (GTK_MISC (o), &x, nullptr); gtk_misc_set_padding (GTK_MISC (o), x, g_value_get_int (v)); },
+                pad[0] == 'x' ? +[] (GObject *o, GValue *v) { gint x; gtk_misc_get_padding (GTK_MISC (o), &x, nullptr); g_value_set_int (v, x); }
+                              : +[] (GObject *o, GValue *v) { gint y; gtk_misc_get_padding (GTK_MISC (o), nullptr, &y); g_value_set_int (v, y); });
   gtkqt_prop (klass, g_param_spec_enum ("justify", nullptr, nullptr, gtk_justification_get_type (), GTK_JUSTIFY_LEFT, RW),
               [] (GObject *o, const GValue *v) { gtk_label_set_justify (GTK_LABEL (o), (GtkJustification) g_value_get_enum (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_enum ("ellipsize", nullptr, nullptr, pango_ellipsize_mode_get_type (), PANGO_ELLIPSIZE_NONE, RW),
@@ -606,18 +615,109 @@ protected:
 template <class Base> class GtkQtCheckLike : public GtkQtToggle<Base> {
   static constexpr bool radio = std::is_same<Base, QRadioButton>::value;
   mutable GtkQtCssBoxCache cache;
+  /* gtk_toggle_button_set_mode (FALSE): no indicator, a toggle button's
+   * look (GIMP's icon choices) */
+  QStyleOptionButton button_option () const
+  {
+    QStyleOptionButton o;
+    o.initFrom (this);
+    o.text = this->text ();
+    o.icon = this->icon ();
+    o.iconSize = this->iconSize ();
+    o.features = QStyleOptionButton::None;
+    /* relief NONE: a frame only while pressed in (or under the pointer) */
+    auto *gw = (GtkWidget *) this->property ("_gtkqt_widget").template value<void *> ();
+    if (gw && GPOINTER_TO_INT (g_object_get_data (G_OBJECT (gw), "gtkqt-relief")) == GTK_RELIEF_NONE &&
+        !(o.state & QStyle::State_MouseOver))
+      o.features |= QStyleOptionButton::Flat;
+    if (this->isChecked ()) o.state |= QStyle::State_On;
+    o.state |= this->isDown () || this->isChecked () ? QStyle::State_Sunken : QStyle::State_Raised;
+    return o;
+  }
+  QSize button_size (QSize qt) const
+  {
+    QStyleOptionButton o = button_option ();
+    if (this->layout () && o.text.isEmpty ()) {
+      QSize l = this->layout ()->sizeHint ();
+      int frame = qMin (1, this->style ()->pixelMetric (QStyle::PM_DefaultFrameWidth, nullptr, this));
+      return QSize (l.width () + 2 * frame, qMax (l.height (), qt.height ()));
+    }
+    QSize c = this->fontMetrics ().size (Qt::TextShowMnemonic, o.text);
+    QSize sz = this->style ()->sizeFromContents (QStyle::CT_PushButton, &o, c, this);
+    /* without the 80 pixels Qt gives a push button with text: these are
+       choices side by side (GIMP's 0..100 / 0..255, LCh / HSV), as narrow
+       as their labels in GTK */
+    if (!o.text.isEmpty ()) {
+      QStyle *st = this->style ();
+      int w = c.width () + st->pixelMetric (QStyle::PM_ButtonMargin, &o, this)
+              + 2 * st->pixelMetric (QStyle::PM_DefaultFrameWidth, &o, this);
+      if (!o.icon.isNull ()) w += o.iconSize.width () + 4;
+      sz.setWidth (qMin (sz.width (), w));
+    }
+    return sz;
+  }
+public:
+  bool no_indicator () const { return this->property ("_gtkqt_no_indicator").toBool (); }
+  /* GTK 2: a button with no label is its indicator with indicator-spacing
+     and the focus line and padding round it (GIMP's colour scales' radio
+     buttons, which have their labels beside them) */
+  /* the room before the indicator, -1 for a button with a label */
+  int bare_inset () const
+  {
+    auto *gw = (GtkWidget *) this->property ("_gtkqt_widget").template value<void *> ();
+    if (gtkqt_api > 2 || !gw || !this->text ().isEmpty () || this->layout () || GTK_BIN (gw)->child) return -1;
+    gint sp = 2, fw = 1, fp = 1;
+    gtk_widget_style_get (gw, "indicator-spacing", &sp, "focus-line-width", &fw, "focus-padding", &fp, nullptr);
+    return sp + fw + fp;
+  }
+  QSize bare_size (QSize qt) const
+  {
+    int in = bare_inset ();
+    if (in < 0) return qt;
+    int ind = this->style ()->pixelMetric (radio ? QStyle::PM_ExclusiveIndicatorWidth : QStyle::PM_IndicatorWidth, nullptr, this);
+    return QSize (qMax (qt.width (), ind + 2 * in), qMax (qt.height (), ind + 2 * in));
+  }
+  QSize sizeHint () const override { return no_indicator () ? button_size (Base::sizeHint ()) : bare_size (Base::sizeHint ()); }
+  QSize minimumSizeHint () const override { return no_indicator () ? button_size (Base::minimumSizeHint ()) : bare_size (Base::minimumSizeHint ()); }
+  bool hitButton (const QPoint &pos) const override { return no_indicator () ? this->rect ().contains (pos) : Base::hitButton (pos); }
 protected:
   void paintEvent (QPaintEvent *e) override
   {
+    if (no_indicator ()) {
+      QStylePainter p (this);
+      p.drawControl (QStyle::CE_PushButton, button_option ());
+      return;
+    }
     auto *gw = (GtkWidget *) this->property ("_gtkqt_widget").template value<void *> ();
     const GtkQtCssBox *b = gw ? &cache.get (gw, { QByteArray (radio ? "radio" : "check") }) : nullptr;
-    if (!b || (!b->bg_set && !b->border_color_set)) { Base::paintEvent (e); return; }
+    /* GTK 2: a theme's (gtkrc's) colours: the indicator is GTK's, base[]
+     * inside a text[] outline (Qt's outline, a shade of the window colour,
+     * vanishes on a dark theme's base) */
+    bool rc = (!b || (!b->bg_set && !b->border_color_set)) && gtkqt_api <= 2 && gw &&
+              this->palette ().color (QPalette::Active, QPalette::Base) != QApplication::palette ().color (QPalette::Active, QPalette::Base);
+    int inset = bare_inset ();
+    if (!rc && (!b || (!b->bg_set && !b->border_color_set))) {
+      if (inset <= 0) { Base::paintEvent (e); return; }
+      QStylePainter p (this);
+      QStyleOptionButton opt;
+      this->initStyleOption (&opt);
+      opt.rect.adjust (inset, 0, 0, 0);
+      p.drawControl (radio ? QStyle::CE_RadioButton : QStyle::CE_CheckBox, opt);
+      return;
+    }
     QStylePainter p (this);
     QStyleOptionButton opt;
     this->initStyleOption (&opt);
+    if (inset > 0) opt.rect.adjust (inset, 0, 0, 0);
     QStyle *st = this->style ();
     QStyleOptionButton lo = opt;
     lo.rect = st->subElementRect (radio ? QStyle::SE_RadioButtonContents : QStyle::SE_CheckBoxContents, &opt, this);
+    /* GTK 2 shows a ticked button in its ACTIVE state: the theme's
+     * fg[ACTIVE] for the label */
+    if (rc && (opt.state & QStyle::State_On) && (opt.state & QStyle::State_Enabled) && gw->style) {
+      const GdkColor &c = gw->style->fg[GTK_STATE_ACTIVE];
+      lo.palette.setColor (QPalette::WindowText, QColor (c.red >> 8, c.green >> 8, c.blue >> 8));
+    }
     p.drawControl (radio ? QStyle::CE_RadioButtonLabel : QStyle::CE_CheckBoxLabel, lo);
     if (opt.state & QStyle::State_HasFocus && this->testAttribute (Qt::WA_KeyboardFocusChange)) {
       QStyleOptionFocusRect fr;
@@ -626,15 +726,20 @@ protected:
       p.drawPrimitive (QStyle::PE_FrameFocusRect, fr);
     }
     QRect ind = st->subElementRect (radio ? QStyle::SE_RadioButtonIndicator : QStyle::SE_CheckBoxIndicator, &opt, this);
-    int sz = qMin (qMin (ind.width (), ind.height ()) + 2, qMax (b->min_width, b->min_height) > 0 ? qMax (b->min_width, b->min_height) : ind.width ());
+    int minsz = rc ? 0 : qMax (b->min_width, b->min_height);
+    int sz = qMin (qMin (ind.width (), ind.height ()) + 2, minsz > 0 ? minsz : ind.width ());
     QRectF r (ind.center ().x () - sz / 2.0 + 0.5, ind.center ().y () - sz / 2.0 + 0.5, sz - 1, sz - 1);
     bool enabled = opt.state & QStyle::State_Enabled;
-    QColor bg = b->bg_set ? QColor::fromRgba (b->bg) : opt.palette.color (QPalette::Base);
+    QColor bg = !rc && b->bg_set ? QColor::fromRgba (b->bg) : opt.palette.color (QPalette::Base);
     if (!enabled) bg = opt.palette.color (QPalette::Window);
-    QColor bd = b->border_color_set ? QColor::fromRgba (b->border_color) : opt.palette.color (QPalette::Mid);
+    QColor bd = !rc && b->border_color_set ? QColor::fromRgba (b->border_color) : opt.palette.color (QPalette::Mid);
     QColor fg = opt.palette.color (enabled ? QPalette::Active : QPalette::Disabled, QPalette::WindowText);
+    if (rc) {
+      bd = opt.palette.color (enabled ? QPalette::Active : QPalette::Disabled, QPalette::Text);
+      fg = bd;
+    }
     p.setRenderHint (QPainter::Antialiasing, radio);
-    p.setPen (b->border[0] > 0 || b->border_color_set ? QPen (bd, qMax (1, b->border[0])) : QPen (Qt::NoPen));
+    p.setPen (rc ? QPen (bd, 1) : b->border[0] > 0 || b->border_color_set ? QPen (bd, qMax (1, b->border[0])) : QPen (Qt::NoPen));
     p.setBrush (bg);
     if (radio) p.drawEllipse (r);
     else p.drawRect (r);
@@ -774,6 +879,20 @@ static void label_mirror_to_button (GtkWidget *label)
   else b->setText (text.replace ('&', QStringLiteral ("&&")));
 }
 
+/* a check or radio button's child sits after its indicator; without one
+ * (set_mode FALSE) it is padded as a button's */
+static void toggle_child_margins (GtkWidget *w)
+{
+  auto *b = gtkqt_q<QAbstractButton> (w);
+  if (!b || !b->layout () || !(qobject_cast<QCheckBox *> (b) || qobject_cast<QRadioButton *> (b))) return;
+  bool radio = qobject_cast<QRadioButton *> (b);
+  if (b->property ("_gtkqt_no_indicator").toBool ()) { b->layout ()->setContentsMargins (8, 4, 8, 4); return; }
+  QStyle *st = b->style ();
+  int ind = st->pixelMetric (radio ? QStyle::PM_ExclusiveIndicatorWidth : QStyle::PM_IndicatorWidth, nullptr, b);
+  int gap = st->pixelMetric (radio ? QStyle::PM_RadioButtonLabelSpacing : QStyle::PM_CheckBoxLabelSpacing, nullptr, b);
+  b->layout ()->setContentsMargins (ind + gap, 0, 0, 0);
+}
+
 static void button_place (GtkContainer *c, GtkWidget *child)
 {
   auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (c));
@@ -790,6 +909,7 @@ static void button_place (GtkContainer *c, GtkWidget *child)
     l->setContentsMargins (8, 4, 8, 4);
     /* the button grows with what is packed into the child later */
     l->setSizeConstraint (QLayout::SetMinimumSize);
+    toggle_child_margins (GTK_WIDGET (c));
   }
   b->layout ()->addWidget (cw);
   cw->setAttribute (Qt::WA_TransparentForMouseEvents);
@@ -851,7 +971,7 @@ static void gtk_button_class_init (GtkButtonClass *klass)
 /* GtkToggleButton */
 static QObject *toggle_create (GtkWidget *w)
 {
-  auto *b = new GtkQtToggle<QPushButton>;
+  auto *b = new GtkQtToggle<GtkQtPushButton>;   /* (sized as a button: an empty QPushButton is as wide as "XXXX") */
   button_connect (w, b);
   toggle_connect (w, b);
   return b;
@@ -868,7 +988,9 @@ static void gtk_toggle_button_class_init (GtkToggleButtonClass *klass)
   gtkqt_prop (klass, g_param_spec_boolean ("active", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (o), g_value_get_boolean (v)); },
               [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (o))); });
-  gtkqt_prop (klass, g_param_spec_boolean ("draw-indicator", nullptr, nullptr, FALSE, RW), [] (GObject *, const GValue *) {}, nullptr);
+  gtkqt_prop (klass, g_param_spec_boolean ("draw-indicator", nullptr, nullptr, FALSE, RW),
+              [] (GObject *o, const GValue *v) { gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (o), g_value_get_boolean (v)); },
+              [] (GObject *o, GValue *v) { g_value_set_boolean (v, gtk_toggle_button_get_mode (GTK_TOGGLE_BUTTON (o))); });
   gtkqt_prop (klass, g_param_spec_boolean ("inconsistent", nullptr, nullptr, FALSE, RW),
               [] (GObject *o, const GValue *v) { gtk_toggle_button_set_inconsistent (GTK_TOGGLE_BUTTON (o), g_value_get_boolean (v)); }, nullptr);
   gtkqt_prop (klass, g_param_spec_object ("group", nullptr, nullptr, GTK_TYPE_WIDGET, RW),
@@ -1200,6 +1322,7 @@ void gtk_button_set_relief (GtkButton *button, GtkReliefStyle relief)
 {
   g_object_set_data (G_OBJECT (button), "gtkqt-relief", GINT_TO_POINTER (relief));
   if (auto *b = gtkqt_q<QPushButton> (GTK_WIDGET (button))) b->setFlat (relief == GTK_RELIEF_NONE);
+  else if (auto *ab = gtkqt_q<QAbstractButton> (GTK_WIDGET (button)); ab && !qobject_cast<QToolButton *> (ab)) ab->update ();
   else if (auto *tb = gtkqt_q<QToolButton> (GTK_WIDGET (button))) tb->setAutoRaise (relief == GTK_RELIEF_NONE);
 }
 
@@ -1385,7 +1508,26 @@ gboolean gtk_toggle_button_get_active (GtkToggleButton *toggle_button)
 }
 
 void gtk_toggle_button_toggled (GtkToggleButton *toggle_button) { g_signal_emit_by_name (toggle_button, "toggled"); }
-void gtk_toggle_button_set_mode (GtkToggleButton *, gboolean) {}
+void gtk_toggle_button_set_mode (GtkToggleButton *toggle_button, gboolean draw_indicator)
+{
+  GtkWidget *w = GTK_WIDGET (toggle_button);
+  auto *b = gtkqt_q<QAbstractButton> (w);
+  if (!b || !(qobject_cast<QCheckBox *> (b) || qobject_cast<QRadioButton *> (b))) return;
+  if (b->property ("_gtkqt_no_indicator").toBool () == !draw_indicator) return;
+  b->setProperty ("_gtkqt_no_indicator", !draw_indicator);
+  b->setAttribute (Qt::WA_Hover, !draw_indicator);
+  toggle_child_margins (w);
+  b->updateGeometry ();
+  b->update ();
+  g_object_notify (G_OBJECT (w), "draw-indicator");
+}
+
+gboolean gtk_toggle_button_get_mode (GtkToggleButton *toggle_button)
+{
+  auto *b = gtkqt_q<QAbstractButton> (GTK_WIDGET (toggle_button));
+  if (!b || !(qobject_cast<QCheckBox *> (b) || qobject_cast<QRadioButton *> (b))) return FALSE;
+  return !b->property ("_gtkqt_no_indicator").toBool ();
+}
 
 void gtk_toggle_button_set_inconsistent (GtkToggleButton *toggle_button, gboolean setting)
 {
@@ -2137,7 +2279,25 @@ void gtk_entry_set_icon_from_icon_name (GtkEntry *entry, GtkEntryIconPosition ic
 
 void gtk_entry_set_icon_from_pixbuf (GtkEntry *entry, GtkEntryIconPosition icon_pos, GdkPixbuf *pixbuf)
 {
-  entry_set_icon (entry, icon_pos, pixbuf ? QIcon (QPixmap::fromImage (gtkqt_pixbuf_image (pixbuf))) : QIcon (), !pixbuf);
+  /* GTK draws the picture at its own size; Qt's line edit stretches an
+     icon to its icon size, so a smaller picture goes in the middle of a
+     transparent one that size (GIMP's tag entries' 8x8 arrow) */
+  QIcon icon;
+  if (pixbuf) {
+    QImage img = gtkqt_pixbuf_image (pixbuf);
+    QLineEdit *l = editable_line (GTK_EDITABLE (entry));
+    int s = l ? l->style ()->pixelMetric (QStyle::PM_SmallIconSize, nullptr, l) : 16;
+    if (img.width () < s && img.height () < s) {
+      QImage pad (s, s, QImage::Format_ARGB32_Premultiplied);
+      pad.fill (Qt::transparent);
+      QPainter p (&pad);
+      p.drawImage ((s - img.width ()) / 2, (s - img.height ()) / 2, img);
+      p.end ();
+      img = pad;
+    }
+    icon = QIcon (QPixmap::fromImage (img));
+  }
+  entry_set_icon (entry, icon_pos, icon, !pixbuf);
 }
 
 /* GTK 2: the window the text is drawn in; ours is the entry's own */
@@ -2261,6 +2421,13 @@ void gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction)
 {
   fraction = qBound (0.0, fraction, 1.0);
   g_object_set_data_full (G_OBJECT (entry), "gtkqt-progress", g_memdup2 (&fraction, sizeof fraction), g_free);
+  /* GTK 2: the colours come from the style, which a gtkrc may set later */
+  if (gtkqt_api <= 2 && !g_object_get_data (G_OBJECT (entry), "gtkqt-progress-restyle")) {
+    g_object_set_data (G_OBJECT (entry), "gtkqt-progress-restyle", GINT_TO_POINTER (1));
+    g_signal_connect (entry, "style-set", G_CALLBACK (+[] (GtkWidget *w, GtkStyle *, gpointer) {
+      gtk_entry_set_progress_fraction (GTK_ENTRY (w), gtk_entry_get_progress_fraction (GTK_ENTRY (w)));
+    }), nullptr);
+  }
   QLineEdit *l = editable_line (GTK_EDITABLE (entry));
   if (!l) return;
   if (fraction <= 0) { l->setStyleSheet (QString ()); return; }
@@ -2274,6 +2441,13 @@ void gtk_entry_set_progress_fraction (GtkEntry *entry, gdouble fraction)
   } else if (l->styleSheet ().isEmpty ()) base = l->palette ().color (QPalette::Base);
   else base = (l->parentWidget () ? l->parentWidget ()->palette () : QApplication::palette ()).color (QPalette::Base);
   hl.setAlpha (110);
+  /* GTK 2 paints the progress as a box in the SELECTED state: a gtkrc's
+   * bg[SELECTED] (GIMP 2.10's dark grey), when it is not Qt's highlight */
+  if (gtkqt_api <= 2 && ew->style) {
+    const GdkColor &c = ew->style->bg[GTK_STATE_SELECTED];
+    QColor sel (c.red >> 8, c.green >> 8, c.blue >> 8);
+    if (sel.rgb () != QApplication::palette ().color (QPalette::Highlight).rgb ()) hl = sel;
+  }
   /* the theme's colour for the entry's progress node (GIMP's spin scales) */
   GtkQtCssBox box;
   if (gtkqt_css_subnode_box (GTK_WIDGET (entry), { QByteArray ("entry"), QByteArray ("progress") }, &box) && box.bg_set)

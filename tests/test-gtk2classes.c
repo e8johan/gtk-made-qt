@@ -9,6 +9,56 @@
 
 #define CHECK(c) do { if (!(c)) { fprintf (stderr, "%s:%d: FAILED: %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
 
+/* a frame computing its own requisition, as GIMP's GimpFrame: the label
+ * widget, 2px, and the child only when visible */
+typedef struct { GtkFrame parent; } MyFrame;
+typedef struct { GtkFrameClass parent_class; } MyFrameClass;
+G_DEFINE_TYPE (MyFrame, my_frame, GTK_TYPE_FRAME)
+static void my_frame_size_request (GtkWidget *w, GtkRequisition *r)
+{
+  GtkWidget *l = gtk_frame_get_label_widget (GTK_FRAME (w)), *c = gtk_bin_get_child (GTK_BIN (w));
+  r->width = r->height = 0;
+  if (l) gtk_widget_size_request (l, r);
+  r->height += 2;
+  if (c && gtk_widget_get_visible (c)) { GtkRequisition cr; gtk_widget_size_request (c, &cr); r->height += cr.height; }
+}
+static void my_frame_class_init (MyFrameClass *k) { GTK_WIDGET_CLASS (k)->size_request = my_frame_size_request; }
+static void my_frame_init (MyFrame *f) { (void) f; }
+
+/* a container placing its child itself (GIMP's overlay box): allocated
+ * again when a child is added or shown, as GTK queues a resize then */
+typedef struct { GtkContainer parent; GtkWidget *child; int allocs; } MyOverlay;
+typedef struct { GtkContainerClass parent_class; } MyOverlayClass;
+G_DEFINE_TYPE (MyOverlay, my_overlay, GTK_TYPE_CONTAINER)
+static void my_overlay_size_allocate (GtkWidget *w, GtkAllocation *a)
+{
+  MyOverlay *o = (MyOverlay *) w;
+  w->allocation = *a;
+  o->allocs++;
+  if (o->child && gtk_widget_get_visible (o->child)) {
+    GtkAllocation ca = { a->x + 10, a->y + 10, 50, 20 };
+    gtk_widget_size_allocate (o->child, &ca);
+  }
+}
+static void my_overlay_forall (GtkContainer *c, gboolean inc, GtkCallback cb, gpointer d)
+{
+  (void) inc;
+  MyOverlay *o = (MyOverlay *) c;
+  if (o->child) cb (o->child, d);
+}
+static void my_overlay_remove (GtkContainer *c, GtkWidget *child)
+{
+  MyOverlay *o = (MyOverlay *) c;
+  if (o->child == child) { gtk_widget_unparent (child); o->child = NULL; }
+}
+static void my_overlay_class_init (MyOverlayClass *k)
+{
+  GTK_WIDGET_CLASS (k)->size_allocate = my_overlay_size_allocate;
+  GTK_CONTAINER_CLASS (k)->forall = my_overlay_forall;
+  GTK_CONTAINER_CLASS (k)->remove = my_overlay_remove;
+}
+static void my_overlay_init (MyOverlay *o) { gtk_widget_set_has_window (GTK_WIDGET (o), TRUE); }
+
 /* a box with a "weight" child property of its own */
 typedef struct { GtkVBox parent; } MyBox;
 typedef struct { GtkVBoxClass parent_class; } MyBoxClass;
@@ -107,10 +157,196 @@ static int test_state_colours (void)
   return 0;
 }
 
+/* a GTK 2 scale subclass drawing over itself (GIMP's colour scales): a
+ * range has no window, so it draws at its allocation in its parent's
+ * window, over the slider, and its trough is as thick as the slider */
+static gboolean draw_scale_on_surface;
+typedef GtkScale DrawScale;
+typedef GtkScaleClass DrawScaleClass;
+G_DEFINE_TYPE (DrawScale, draw_scale, GTK_TYPE_SCALE)
+static void draw_scale_init (DrawScale *s) { (void) s; }
+static gboolean draw_scale_expose (GtkWidget *w, GdkEventExpose *e)
+{
+  (void) e;
+  GdkRectangle r;
+  gtk_range_get_range_rect (GTK_RANGE (w), &r);
+  cairo_t *cr = gdk_cairo_create (gtk_widget_get_window (w));
+  cairo_set_source_rgb (cr, 1, 0, 0);
+  cairo_rectangle (cr, w->allocation.x + r.x + 10, w->allocation.y + r.y, 40, r.height);
+  cairo_fill (cr);
+  /* (the point drawn lies on the surface the drawing goes to) */
+  double x = w->allocation.x + r.x + 30, y = w->allocation.y + r.y + r.height / 2;
+  cairo_user_to_device (cr, &x, &y);
+  cairo_surface_t *t = cairo_get_target (cr);
+  double sx = 1, sy = 1;
+  cairo_surface_get_device_scale (t, &sx, &sy);
+  if (cairo_surface_get_type (t) == CAIRO_SURFACE_TYPE_IMAGE && x >= 0 && y >= 0
+      && x < cairo_image_surface_get_width (t) && y < cairo_image_surface_get_height (t))
+    draw_scale_on_surface = TRUE;
+  cairo_destroy (cr);
+  return FALSE;
+}
+static void draw_scale_class_init (DrawScaleClass *k) { GTK_WIDGET_CLASS (k)->expose_event = draw_scale_expose; }
+
+static int test_scale_draws_over (void)
+{
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *box = gtk_hbox_new (FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (box), gtk_label_new ("A long label first"), FALSE, FALSE, 0);
+  GtkWidget *sc = g_object_new (draw_scale_get_type (), "orientation", GTK_ORIENTATION_HORIZONTAL, "draw-value", FALSE,
+                                "adjustment", gtk_adjustment_new (0, 0, 100, 1, 10, 0), NULL);
+  gtk_box_pack_start (GTK_BOX (box), sc, TRUE, TRUE, 0);
+  gtk_container_add (GTK_CONTAINER (win), box);
+  gtk_widget_set_size_request (win, 300, 30);
+  gtk_widget_show_all (win);
+  g_timeout_add (300, quit_soon, NULL);
+  gtk_main ();
+  CHECK (!gtk_widget_get_has_window (sc));
+  GdkRectangle r;
+  gtk_range_get_range_rect (GTK_RANGE (sc), &r);
+  CHECK (r.height >= 10);
+  CHECK (sc->allocation.x > 20);
+  CHECK (draw_scale_on_surface);
+  gtk_widget_destroy (win);
+  return 0;
+}
+
+/* a UI manager with add-tearoffs puts a tear-off item first in its menus
+ * and popups, as GTK 2 does (GIMP's menus) */
+static int test_tearoffs (void)
+{
+  GtkUIManager *m = gtk_ui_manager_new ();
+  GtkActionGroup *g = gtk_action_group_new ("g");
+  GtkActionEntry e[] = { { "file", NULL, "_File" }, { "quit", NULL, "_Quit" } };
+  gtk_action_group_add_actions (g, e, 2, NULL);
+  gtk_ui_manager_insert_action_group (m, g, 0);
+  gtk_ui_manager_set_add_tearoffs (m, TRUE);
+  CHECK (gtk_ui_manager_add_ui_from_string (m,
+    "<menubar name='mb'><menu action='file'><menuitem action='quit'/></menu></menubar>"
+    "<popup name='p'><menuitem action='quit'/></popup>", -1, NULL));
+  GtkWidget *item = gtk_ui_manager_get_widget (m, "/mb/file");
+  CHECK (item && GTK_IS_MENU_ITEM (item));
+  GList *kids = gtk_container_get_children (GTK_CONTAINER (gtk_menu_item_get_submenu (GTK_MENU_ITEM (item))));
+  CHECK (kids && GTK_IS_TEAROFF_MENU_ITEM (kids->data));
+  g_list_free (kids);
+  kids = gtk_container_get_children (GTK_CONTAINER (gtk_ui_manager_get_widget (m, "/p")));
+  CHECK (kids && GTK_IS_TEAROFF_MENU_ITEM (kids->data) && kids->next);
+  g_list_free (kids);
+  return 0;
+}
+
+/* widget tab labels with GTK 2 tab borders stay inside their own tabs when
+ * the current page changes (Qt places the two tabs' widgets itself then:
+ * GIMP's dock tabs overlapped) */
+static int test_tab_widgets (void)
+{
+  GtkWidget *w = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *nb = gtk_notebook_new ();
+  g_object_set (nb, "tab-border", 1, NULL);
+  GtkWidget *tabs[4];
+  for (int i = 0; i < 4; i++) {
+    tabs[i] = gtk_image_new_from_stock (GTK_STOCK_OPEN, GTK_ICON_SIZE_MENU);
+    gtk_notebook_append_page (GTK_NOTEBOOK (nb), gtk_label_new ("page"), tabs[i]);
+  }
+  gtk_container_add (GTK_CONTAINER (w), nb);
+  gtk_window_set_default_size (GTK_WINDOW (w), 200, 100);
+  gtk_widget_show_all (w);
+  for (int k = 0; k < 2; k++) {
+    gtk_notebook_set_current_page (GTK_NOTEBOOK (nb), k ? 2 : 0);
+    for (int i = 0; i < 30; i++) { while (gtk_events_pending ()) gtk_main_iteration (); g_usleep (5000); }
+    for (int i = 0; i < 3; i++) {
+      GtkAllocation a, b;
+      gtk_widget_get_allocation (tabs[i], &a);
+      gtk_widget_get_allocation (tabs[i + 1], &b);
+      CHECK (a.width > 0 && a.x + a.width <= b.x);
+    }
+  }
+  gtk_widget_destroy (w);
+  return 0;
+}
+
+/* GIMP 2.10's dock and colour dialog details: an entry's picture icon at
+ * its own size; insensitive text embossed (a white copy, GTK 2's default
+ * engine); a radio button without a label sized as GTK's (indicator,
+ * spacing, focus room); a radio drawn as a toggle as narrow as its label;
+ * a scale's minimum slider size its slider's length */
+static int test_gimp_details (void)
+{
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *box = gtk_vbox_new (FALSE, 2);
+  gtk_container_add (GTK_CONTAINER (win), box);
+  GtkWidget *e = gtk_entry_new ();
+  GdkPixbuf *red = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 8, 8);
+  gdk_pixbuf_fill (red, 0xff0000ff);
+  gtk_entry_set_icon_from_pixbuf (GTK_ENTRY (e), GTK_ENTRY_ICON_SECONDARY, red);
+  gtk_box_pack_start (GTK_BOX (box), e, FALSE, FALSE, 0);
+  GtkWidget *bare = gtk_radio_button_new (NULL);
+  gtk_box_pack_start (GTK_BOX (box), bare, FALSE, FALSE, 0);
+  GtkWidget *tog = gtk_radio_button_new_with_label (NULL, "0..100");
+  gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (tog), FALSE);
+  gtk_box_pack_start (GTK_BOX (box), tog, FALSE, FALSE, 0);
+  GtkWidget *sc = gtk_hscale_new_with_range (0, 100, 1);
+  gtk_scale_set_draw_value (GTK_SCALE (sc), FALSE);
+  gtk_box_pack_start (GTK_BOX (box), sc, FALSE, FALSE, 0);
+  gtk_widget_set_size_request (win, 200, -1);
+  gtk_widget_show_all (win);
+  g_timeout_add (300, quit_soon, NULL);
+  gtk_main ();
+
+  GdkPixbuf *pb = gdk_pixbuf_get_from_drawable (NULL, gtk_widget_get_window (e), NULL, e->allocation.x, e->allocation.y,
+                                                0, 0, e->allocation.width, e->allocation.height);
+  CHECK (pb);
+  int reds = 0, n = gdk_pixbuf_get_n_channels (pb), rs = gdk_pixbuf_get_rowstride (pb);
+  const guchar *px = gdk_pixbuf_get_pixels (pb);
+  for (int y = 0; y < gdk_pixbuf_get_height (pb); y++)
+    for (int x = 0; x < gdk_pixbuf_get_width (pb); x++) {
+      const guchar *p = px + y * rs + x * n;
+      if (p[0] > 240 && p[1] < 20 && p[2] < 20) reds++;
+    }
+  g_object_unref (pb);
+  CHECK (reds == 64);
+
+  GtkRequisition r;
+  gtk_widget_size_request (bare, &r);
+  CHECK (r.width >= 20 && r.height >= 20);
+  gtk_widget_size_request (tog, &r);
+  CHECK (r.width < 80);
+  gint s0, s1;
+  gtk_range_get_slider_range (GTK_RANGE (sc), &s0, &s1);
+  CHECK (gtk_range_get_min_slider_size (GTK_RANGE (sc)) == s1 - s0);
+
+  GdkPixmap *pm = gdk_pixmap_new (gtk_widget_get_window (win), 60, 24, -1);
+  cairo_t *cr = gdk_cairo_create (pm);
+  cairo_set_source_rgb (cr, 0, 0, 0);
+  cairo_paint (cr);
+  cairo_destroy (cr);
+  GtkStyle *st = gtk_style_copy (gtk_widget_get_style (e));
+  st->text[GTK_STATE_INSENSITIVE].red = st->text[GTK_STATE_INSENSITIVE].green = st->text[GTK_STATE_INSENSITIVE].blue = 0;
+  PangoLayout *lay = gtk_widget_create_pango_layout (e, "filter");
+  gtk_paint_layout (st, pm, GTK_STATE_INSENSITIVE, TRUE, NULL, e, NULL, 2, 2, lay);
+  g_object_unref (lay);
+  g_object_unref (st);
+  pb = gdk_pixbuf_get_from_drawable (NULL, pm, NULL, 0, 0, 0, 0, 60, 24);
+  CHECK (pb);
+  int bright = 0;
+  n = gdk_pixbuf_get_n_channels (pb); rs = gdk_pixbuf_get_rowstride (pb); px = gdk_pixbuf_get_pixels (pb);
+  for (int y = 0; y < 24; y++)
+    for (int x = 0; x < 60; x++) if (px[y * rs + x * n] > 200) bright++;
+  g_object_unref (pb);
+  g_object_unref (pm);
+  CHECK (bright > 10);
+  gtk_widget_destroy (win);
+  return 0;
+}
+
 int main (int argc, char **argv)
 {
   gtk_init (&argc, &argv);
   if (test_state_colours ()) return 1;
+  if (test_gimp_details ()) return 1;
+  if (test_tearoffs ()) return 1;
+  if (test_tab_widgets ()) return 1;
+  if (test_scale_draws_over ()) return 1;
 
   /* the font selection dialog's fontsel speaks for the dialog; the GTK 2
    * widget on its own too */
@@ -498,6 +734,104 @@ int main (int argc, char **argv)
   for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
   CHECK (close->allocation.x - (help->allocation.x + help->allocation.width) > 100);
   gtk_widget_destroy (dlg);
+
+  /* GtkMisc's padding as properties (GIMP sets "xpad" on its labels) */
+  {
+    GtkWidget *l = g_object_new (GTK_TYPE_LABEL, "label", "x", "xpad", 3, "ypad", 2, NULL);
+    gint xp = -1, yp = -1;
+    gtk_misc_get_padding (GTK_MISC (l), &xp, &yp);
+    CHECK (xp == 3 && yp == 2);
+    g_object_get (l, "xpad", &xp, NULL);
+    CHECK (xp == 3);
+    g_object_ref_sink (l);
+    g_object_unref (l);
+  }
+
+  /* radio and check buttons without an indicator (set_mode FALSE) look
+   * and size like toggle buttons; the "draw-indicator" property follows */
+  {
+    GtkWidget *w2 = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *vb = gtk_vbox_new (FALSE, 0);
+    GtkWidget *r1 = gtk_radio_button_new (NULL);
+    GtkWidget *r2 = gtk_radio_button_new_from_widget (GTK_RADIO_BUTTON (r1));
+    gtk_container_add (GTK_CONTAINER (r1), gtk_image_new_from_stock (GTK_STOCK_OPEN, GTK_ICON_SIZE_MENU));
+    gtk_container_add (GTK_CONTAINER (r2), gtk_image_new_from_stock (GTK_STOCK_SAVE, GTK_ICON_SIZE_MENU));
+    gboolean di = FALSE;
+    g_object_get (r1, "draw-indicator", &di, NULL);
+    CHECK (di && gtk_toggle_button_get_mode (GTK_TOGGLE_BUTTON (r1)));
+    GtkRequisition with, without;
+    gtk_widget_size_request (r2, &with);
+    gtk_toggle_button_set_mode (GTK_TOGGLE_BUTTON (r1), FALSE);
+    g_object_set (r2, "draw-indicator", FALSE, NULL);
+    CHECK (!gtk_toggle_button_get_mode (GTK_TOGGLE_BUTTON (r2)));
+    gtk_widget_size_request (r2, &without);
+    CHECK (without.width > 0 && without.height > 0);
+    gtk_box_pack_start (GTK_BOX (vb), r1, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (vb), r2, FALSE, FALSE, 0);
+    /* the frame's requisition is its height, the hidden child left out */
+    GtkWidget *f = g_object_new (my_frame_get_type (), NULL);
+    GtkWidget *fc = gtk_check_button_new_with_label ("Allow growing");
+    gtk_frame_set_label_widget (GTK_FRAME (f), fc);
+    GtkWidget *hidden = gtk_button_new_with_label ("hidden");
+    gtk_container_add (GTK_CONTAINER (f), hidden);
+    gtk_widget_set_no_show_all (hidden, TRUE);
+    gtk_box_pack_start (GTK_BOX (vb), f, FALSE, FALSE, 0);
+    gtk_container_add (GTK_CONTAINER (w2), vb);
+    gtk_widget_show_all (w2);
+    for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+    GtkRequisition fr, cr;
+    gtk_widget_size_request (f, &fr);
+    gtk_widget_size_request (fc, &cr);
+    CHECK (fr.height == cr.height + 2);
+    CHECK (f->allocation.height == fr.height);
+    gtk_widget_destroy (w2);
+  }
+
+  /* an icon-only toggle button is as wide as a button with that icon
+   * (GIMP's text style toggles), not as wide as Qt's empty push button */
+  {
+    GtkWidget *w2 = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *hb = gtk_hbox_new (FALSE, 0);
+    GtkWidget *t = gtk_toggle_button_new (), *b = gtk_button_new ();
+    gtk_container_add (GTK_CONTAINER (t), gtk_image_new_from_stock (GTK_STOCK_BOLD, GTK_ICON_SIZE_MENU));
+    gtk_container_add (GTK_CONTAINER (b), gtk_image_new_from_stock (GTK_STOCK_BOLD, GTK_ICON_SIZE_MENU));
+    gtk_box_pack_start (GTK_BOX (hb), t, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (hb), b, FALSE, FALSE, 0);
+    gtk_container_add (GTK_CONTAINER (w2), hb);
+    gtk_widget_show_all (w2);
+    GtkRequisition tr, br;
+    gtk_widget_size_request (t, &tr);
+    gtk_widget_size_request (b, &br);
+    CHECK (tr.width == br.width);
+    gtk_widget_destroy (w2);
+  }
+
+  /* GTK's double-click distance (GIMP tells a click from a drag by it) */
+  {
+    gint dist = 0;
+    g_object_get (gtk_settings_get_default (), "gtk-double-click-distance", &dist, NULL);
+    CHECK (dist > 0);
+  }
+
+  /* a program container is allocated again once a child is added and
+   * shown, and its own placement of the child holds */
+  {
+    GtkWidget *w2 = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    MyOverlay *o = g_object_new (my_overlay_get_type (), NULL);
+    gtk_widget_set_size_request (GTK_WIDGET (o), 200, 150);
+    gtk_container_add (GTK_CONTAINER (w2), GTK_WIDGET (o));
+    gtk_widget_show_all (w2);
+    for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+    int before = o->allocs;
+    GtkWidget *b = gtk_button_new_with_label ("x");
+    o->child = b;
+    gtk_widget_set_parent (b, GTK_WIDGET (o));
+    gtk_widget_show (b);
+    for (int i = 0; i < 20; i++) while (gtk_events_pending ()) gtk_main_iteration ();
+    CHECK (o->allocs > before);
+    CHECK (b->allocation.x == GTK_WIDGET (o)->allocation.x + 10 && b->allocation.width == 50);
+    gtk_widget_destroy (w2);
+  }
 
   gtk_widget_destroy (win);
   printf ("ok\n");

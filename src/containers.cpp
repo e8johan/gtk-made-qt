@@ -318,6 +318,20 @@ void gtkqt_window_before_show (GtkWidget *w)
    * style is computed then ("style-updated"), where programs set their
    * default size (GIMP's dock windows) */
   gtk_widget_realize (w);
+  /* a popup window parked off-screen (GIMP's text proxy, an invisible
+   * helper) gets no input in GTK unless grabbed; a Qt popup takes every
+   * key while it is open, so it becomes a plain unfocusable window */
+  if (d->type == GTK_WINDOW_POPUP && !GTK_IS_DIALOG (w) && (qw->windowFlags () & Qt::Popup) == Qt::Popup) {
+    /* (not resized yet: an unshown window's size is Qt's default, not its own) */
+    QRect g (qw->pos (), qw->testAttribute (Qt::WA_Resized) ? qw->size () : qw->sizeHint ().expandedTo (QSize (1, 1)));
+    bool on_screen = false;
+    for (QScreen *sc : QGuiApplication::screens ()) on_screen |= sc->geometry ().intersects (g);
+    if (!on_screen) {
+      qw->setWindowFlags (Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::X11BypassWindowManagerHint);
+      qw->setAttribute (Qt::WA_ShowWithoutActivating);
+      qw->move (g.topLeft ());
+    }
+  }
   if (d->modal) qw->setWindowModality (gtkqt_window_modality (GTK_WINDOW (w)));
   /* GTK focuses the first focusable widget in geometric order (top to
    * bottom, then left to right), Qt the first one created: for dialogs
@@ -325,11 +339,15 @@ void gtkqt_window_before_show (GtkWidget *w)
   QPointer<QWidget> guard (qw);
   QTimer::singleShot (0, qw, [guard] {
     if (!guard || guard->property ("gtkqt-focus-chosen").toBool ()) return;
+    if (guard->windowFlags () & Qt::WindowDoesNotAcceptFocus) return;
     QWidget *best = nullptr;
     QPoint bp;
     for (QWidget *c : guard->findChildren<QWidget *> ()) {
       if (!c->isVisibleTo (guard) || !c->isEnabled () || !(c->focusPolicy () & Qt::TabFocus) || c->focusProxy ()) continue;
-      if (qobject_cast<QAbstractButton *> (c)) continue;   /* GTK 2 buttons do take focus, but are never first in practice */
+      /* GTK 2 push buttons do take focus, but are never first in practice;
+       * check and radio buttons are (GIMP's tool options start with them,
+       * not with the spin scale below, whose text Qt would select) */
+      if (qobject_cast<QAbstractButton *> (c) && !qobject_cast<QCheckBox *> (c) && !qobject_cast<QRadioButton *> (c)) continue;
       QPoint p = c->mapTo (guard, QPoint (0, 0));
       if (!best || p.y () < bp.y () || (p.y () == bp.y () && p.x () < bp.x ())) { best = c; bp = p; }
     }
@@ -344,7 +362,16 @@ void gtkqt_window_before_show (GtkWidget *w)
   /* GTK works out a new window's size on its next frame, after the code
    * that showed it has filled it (GIMP shows a dock window, then moves a
    * page into it): look once more then */
-  QTimer::singleShot (0, qw, [guard, w] { if (guard && w->priv && !w->priv->destroyed) window_place (w, true); });
+  auto *weak = g_new0 (GWeakRef, 1);
+  g_weak_ref_init (weak, w);
+  QTimer::singleShot (0, qw, [guard, weak] {
+    auto *w = (GtkWidget *) g_weak_ref_get (weak);
+    g_weak_ref_clear (weak);
+    g_free (weak);
+    if (!w) return;
+    if (guard && w->priv && !w->priv->destroyed) window_place (w, true);
+    g_object_unref (w);
+  });
 }
 
 /* a window's first size and place; "again": the same once its content has
@@ -380,7 +407,8 @@ static void window_place (GtkWidget *w, bool again)
   if (again && sz == d->placed_size) return;
   d->placed_size = sz;
   if (g_object_get_data (G_OBJECT (w), "gtkqt-positioned")) { d->placed_pos = qw->pos (); return; }
-  if (parent && (d->position == GTK_WIN_POS_CENTER_ON_PARENT || d->position == GTK_WIN_POS_NONE || GTK_IS_DIALOG (w))) {
+  /* (an explicit position wins over the parent: GIMP's tool dialogs open at the mouse) */
+  if (parent && (d->position == GTK_WIN_POS_CENTER_ON_PARENT || d->position == GTK_WIN_POS_NONE)) {
     QRect pr = parent->frameGeometry ();
     QPoint p = pr.center () - QPoint (sz.width () / 2, sz.height () / 2);
     /* a big window over a small one (a dialog over XMMS's player) stays on the screen */
@@ -1601,8 +1629,26 @@ public:
     f.setBold (true);
     return qMax (0, QFontMetrics (f).horizontalAdvance (title ()) - fontMetrics ().horizontalAdvance (title ()));
   }
-  QSize minimumSizeHint () const override { QSize s = QGroupBox::minimumSizeHint (); s.rwidth () += bold_extra (); return s; }
-  QSize sizeHint () const override { QSize s = QGroupBox::sizeHint (); s.rwidth () += bold_extra (); return s; }
+  QSize minimumSizeHint () const override
+  {
+    QSize s = QGroupBox::minimumSizeHint ();
+    s.rwidth () += bold_extra ();
+    /* (Qt's layouts grow a size hint to the minimum size hint) */
+    auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
+    if (gw && gtkqt_program_requests_size (gw) && minimumHeight () > 0) s.setHeight (minimumHeight ());
+    return s;
+  }
+  QSize sizeHint () const override
+  {
+    QSize s = QGroupBox::sizeHint ();
+    s.rwidth () += bold_extra ();
+    /* GTK 2: a program class's requisition (GimpFrame's: its title row,
+     * label-spacing and a visible child) is the size it gets, not only its
+     * least (Qt's group box adds its title margin) */
+    auto *gw = (GtkWidget *) property ("_gtkqt_widget").value<void *> ();
+    if (gw && gtkqt_program_requests_size (gw) && minimumHeight () > 0) s.setHeight (minimumHeight ());
+    return s;
+  }
 };
 
 static QObject *frame_create (GtkWidget *)
@@ -2141,6 +2187,29 @@ public:
     return false;
   }
   bool last_fill = false;
+  /* Qt places a tab's button itself when it is set (and tabs move):
+   * our placement again, once Qt is done */
+  /* Qt places a tab's widget itself when the current tab changes
+   * (QTabBar::setCurrentIndex lays those two tabs out, no tabLayoutChange):
+   * a moved tab widget is placed again (GIMP's dock tabs overlapped) */
+  bool eventFilter (QObject *o, QEvent *e) override
+  {
+    if (e->type () == QEvent::Move && (last_fill || css_box ()) && !restretch_queued) {
+      restretch_queued = true;
+      QPointer<GtkQtTabBar> self (this);
+      QTimer::singleShot (0, this, [self] { if (self) { self->restretch_queued = false; self->stretch_buttons (); } });
+    }
+    return false;
+  }
+  bool restretch_queued = false;
+  void buttons_changed ()
+  {
+    for (int i = 0; i < count (); i++)
+      if (QWidget *b = tabButton (i, LeftSide)) { b->removeEventFilter (this); b->installEventFilter (this); }
+    stretch_buttons ();
+    QPointer<GtkQtTabBar> self (this);
+    QTimer::singleShot (0, this, [self] { if (self) self->stretch_buttons (); });
+  }
   /* expanded tabs: a tab label widget fills its tab, as in GTK */
   void stretch_buttons ()
   {
@@ -2435,6 +2504,7 @@ static void notebook_place (GtkContainer *c, GtkWidget *child)
       if (QWidget *tw = gtkqt_qw (tab_widget)) {
         t->tabBar ()->setTabButton (idx, QTabBar::LeftSide, tw);
         if (tab_widget->priv->visible) tw->show ();
+        if (auto *tb = dynamic_cast<GtkQtTabBar *> (t->tabBar ())) tb->buttons_changed ();
       }
     }
   }
@@ -2461,7 +2531,7 @@ static void notebook_unplace (GtkContainer *c, GtkWidget *child)
         b->hide ();
         b->setParent (nullptr);
       }
-    if (removed >= 0) t->removeTab (removed);
+    if (removed >= 0) { t->removeTab (removed); if (auto *tb = dynamic_cast<GtkQtTabBar *> (t->tabBar ())) tb->buttons_changed (); }
     cw->hide ();
     cw->setParent (nullptr);
   }
@@ -2736,6 +2806,7 @@ void gtk_notebook_set_tab_label (GtkNotebook *notebook, GtkWidget *child, GtkWid
     if (QWidget *tw = gtkqt_qw (tab_label)) {
       t->tabBar ()->setTabButton (i, QTabBar::LeftSide, tw);
       if (tab_label->priv->visible) tw->show ();
+      if (auto *tb = dynamic_cast<GtkQtTabBar *> (t->tabBar ())) tb->buttons_changed ();
     }
   }
 }

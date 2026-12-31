@@ -679,3 +679,126 @@ spelling ("Ctrl+Shift+C", "Del") is not GTK's ("Shift+Ctrl+C", "Delete").
   themselves do not.
 - Compare GIMP runs in the same backend: the offscreen and xcb platforms
   lay out GIMP's tool options a few pixels differently.
+
+## Check buttons, radio buttons and GTK 2 frames in GIMP 2.10
+
+- `gtk_toggle_button_set_mode (FALSE)` (property "draw-indicator") makes a
+  check or radio button look like a toggle button: GIMP's icon choices
+  (Flip's Transform: layer / selection / path / image) are radio buttons
+  without indicators, with relief NONE so only the chosen one is framed.
+  A child widget (the icon) sits after the indicator, or is padded as a
+  button's when there is none.
+- A program gtkrc's colours: GTK 2 draws the indicator as base[] inside a
+  text[] outline; Qt's outline is a shade of the window colour and
+  vanished on GIMP's dark base. A ticked button's label is in fg[ACTIVE].
+- A program class's requisition (GimpFrame's) must be the group box's
+  size hint and minimum size hint, not only its minimum size: Qt's layouts
+  grow a widget's size hint to its minimum size hint, and QGroupBox's adds
+  a title margin (GIMP's "Allow growing" row was 8px too tall).
+- Qt places a tab's button itself when it is set, a tab is removed or
+  tabs move; our placement (GTK 2 tab borders, filling tabs) must run
+  again afterwards, or a dock tab dragged into another dockbook left the
+  other tab icons 10px off and overlapping.
+- GTK 2 paints an entry's progress as a SELECTED box: bg[SELECTED] from a
+  gtkrc, which reaches the widget after GIMP first sets the fraction, so
+  it is applied again on "style-set".
+- A window's first focus: check and radio buttons count (GIMP's tool
+  options start with them); skipping them put the focus, and Qt's
+  select-all, on the first spin scale.
+
+## GIMP's text tool (2.10 and 3)
+
+- GIMP's on-canvas text editor lives in an overlay box: a program
+  container whose children sit in offscreen GDK windows it composites
+  through a matrix. Here the child is a real Qt child of the box, moved to
+  where the window's "to-embedder" signal maps its origin. The box must be
+  allocated again when a child is added, shown or resized, as GTK queues a
+  resize then; without that the editor stayed at the box's corner.
+- `gdk_window_process_updates` on an offscreen window must not repaint:
+  GIMP calls it from the box's own expose, which recursed.
+- GIMP's text proxy is a GtkTextView in a `GTK_WINDOW_POPUP` moved to
+  (-200, -200). A Qt popup takes every key while it is open, so the typing
+  went into the hidden proxy. A popup window placed wholly off-screen is
+  made a plain window that takes no focus. Check where it is from its
+  position and size hint: an unshown window's size is Qt's 640x480 default.
+- A window class with its own key handler (GimpWindow: canvas and text
+  first, then accelerators) gets each key before any accelerator in GTK.
+  Qt's shortcuts fire at the ShortcutOverride stage, before the key press,
+  so with focus on a program-drawn widget the window's "key-press-event"
+  is emitted there; if it takes the key, the override is accepted and the
+  press is not sent again. GIMP 3's application accelerators are not in
+  its accel groups, so a key the window leaves goes on to Qt's shortcuts.
+- "gtk-double-click-distance" read 0: GIMP 3 counted a click that moved by
+  2 pixels between press and release as a drag, and cancelled the new text
+  box. It is Qt's double-click distance now.
+- Scripted clicks with xdotool are in screen coordinates: a side-by-side
+  screenshot puts ours 1024 pixels to the right.
+- GTK has icons of its own behind any theme (GTK 2's stock icons under
+  their icon names, GTK 3's built-in Adwaita): GIMP's theme lacks
+  "format-text-bold" and relies on that. Qt's fallback theme is set to
+  Adwaita where it is installed, and its symbolic icons count.
+- An empty QPushButton is sized as if it read "XXXX": a toggle button
+  holding only an icon was 42px wide, a plain button 34px. Toggle buttons
+  use the plain button's sizing now.
+- GIMP 3's status bar shows "-400.0, -300.0" after the text editor opens:
+  "scaled" is emitted more often here, and its measuring string stays
+  until the pointer moves. Cosmetic, left as is.
+- GTK 2's icon sizes differ from GTK 3's: a small tool bar's are 18px and
+  a button's 20px (GIMP 2.10's Preferences page list, its toolbox at 96
+  dpi). GTK 3 made both 16.
+- Qt's file dialog with a program's preview and options beside it (GIMP's
+  open dialog) squeezed its places sidebar to a few letters and cut its
+  size and type columns: the sidebar gets its preferred width when shown,
+  the columns their contents' width when a folder has loaded.
+- A dialog with a parent window was always centred on it, even when the
+  program asked for GTK_WIN_POS_MOUSE (GIMP's filter and tool dialogs):
+  only CENTER_ON_PARENT and NONE centre on the parent now.
+- Tree view columns were user-resizable by default, so Qt left each at its
+  100px default section width: in GIMP's Layers list every click up to
+  x=100 landed in the eye column (no rename on double click, the eye
+  toggled from the name). GTK's default is not resizable, sized to the
+  contents, the last column taking the rest. gtk_tree_view_column_cell_get_position
+  lays the cells out over the column's width as painting does, so an
+  expanding cell fills it, as GTK reports.
+- Tear-off menus: GtkTearoffMenuItem turns on QMenu's tear-off (Qt's
+  dashed strip; a click opens the menu as a window). The UI manager's
+  add-tearoffs puts one first in menus and popups, and items are placed
+  after it, as GTK counts positions. GTK also takes UI definitions with
+  several top-level elements and no <ui> around them; one XML document has
+  one root, so they get wrapped.
+- QTabBar::setCurrentIndex places the old and new current tabs' widgets
+  itself (layoutTab), with no tabLayoutChange after: our own placement of
+  tab label widgets (GTK 2 tab borders, expanded tabs) was undone and
+  GIMP's dock tab icons overlapped after a dockable was added. The tab bar
+  now places its tab widgets again whenever one is moved. The script's
+  dump prints each tab's rectangle.
+- GIMP 2.10's colour scales (GimpColorScale, a GtkScale drawing its own
+  gradient in expose_event) stayed plain grey, for three reasons:
+  GtkRange had a window of its own here, so GIMP's drawing at its
+  allocation fell off the surface (GTK's ranges have none); a scale's
+  range rect was Qt's thin groove, so GIMP's gradient had no height (GTK's
+  trough is as thick as the slider); and the QSlider inside our scale
+  covered drawing done on the scale (it now gets drawn over, as a spin
+  button's line edit already was).
+- QWidget::grab (gdk_pixbuf_get_from_drawable on a Qt-painted window) does
+  not show drawing a program does over a child widget; the screen does.
+- QWidget::palette().color(role) is the current colour group's: for a
+  disabled widget that is the Disabled colour, so comparing it against
+  QApplication::palette().color(role) (Active) says "different" for every
+  disabled widget. Compare one group (XMMS's disabled check boxes took the
+  gtkrc-theme indicator path).
+- GTK 2's default engine draws insensitive text embossed: a white copy
+  one pixel down and right, then the state's colour. Themes count on it:
+  GIMP's Dark theme sets text[INSENSITIVE] to its window colour, and the
+  tag entries' "filter" hint is readable only through the white copy.
+- Qt's line edit stretches an icon to its icon size; GTK draws an entry's
+  picture at its own size (GIMP's 8x8 tag entry arrow): pad it.
+- A scale's min slider size is its slider-length in GTK, and GIMP's colour
+  scales centre markers and gradients on half of it: report the Qt
+  handle's length, not Qt's scroll bar minimum.
+- Fusion gives every push button with text at least 80 pixels; GTK has no
+  such floor outside button boxes, so radio buttons drawn as toggles
+  (GIMP's 0..100 / 0..255) came out twice as wide.
+- Under Xvfb Qt's application font is 9 pt while GTK's default is Sans 10:
+  side-by-side screenshots show all our text about 10% smaller. That is
+  the test machine, not a bug; on a desktop Qt follows its settings.

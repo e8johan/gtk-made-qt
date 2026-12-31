@@ -1,3 +1,4 @@
+#include <QTabBar>
 /*
  * GTK made Qt - scripted input for headless testing.
  *
@@ -28,7 +29,9 @@
 #include <QtWidgets>
 #include <cstdio>
 
-static QString plain (QString s) { return s.remove ('&').remove (QStringLiteral ("...")).remove (QChar (0x2026)).trimmed (); }
+/* an item's name as a script gives it: no mnemonic, ellipsis or shortcut
+ * (menu items holding boxes show theirs after a tab) */
+static QString plain (QString s) { return s.section ('\t', 0, 0).remove ('&').remove (QStringLiteral ("...")).remove (QChar (0x2026)).trimmed (); }
 
 static QList<QWidget *> visible_windows ()
 {
@@ -108,7 +111,7 @@ static bool trigger_shortcut (const QKeySequence &seq)
   return false;
 }
 
-static QAction *find_menu_action (const QStringList &path)
+static QAction *find_menu_action (const QStringList &path, QStringList *seen = nullptr)
 {
   for (QWidget *top : visible_windows ())
     for (QMenuBar *bar : top->findChildren<QMenuBar *> ()) {
@@ -118,7 +121,11 @@ static QAction *find_menu_action (const QStringList &path)
         found = nullptr;
         for (QAction *a : level)
           if (plain (a->text ()) == plain (part)) { found = a; break; }
-        if (!found) break;
+        if (!found) {
+          /* what there was, for the error message */
+          if (seen) for (QAction *a : level) if (!a->isSeparator ()) seen->append (plain (a->text ()));
+          break;
+        }
         if (found->menu ()) {
           Q_EMIT found->menu ()->aboutToShow ();   /* programs update items here */
           level = found->menu ()->actions ();
@@ -168,8 +175,9 @@ static void run_steps (QStringList steps)
       QWidget *t = focus_target ();
       for (QChar c : rest) if (t) send_key (t, c.toUpper ().unicode (), c.isUpper () ? Qt::ShiftModifier : Qt::NoModifier, QString (c));
     } else if (cmd == "menu") {
-      QAction *act = find_menu_action (rest.split ('/'));
-      if (!act) fprintf (stderr, "script: no menu item: %s\n", qPrintable (rest));
+      QStringList seen;
+      QAction *act = find_menu_action (rest.split ('/'), &seen);
+      if (!act) fprintf (stderr, "script: no menu item: %s (there: %s)\n", qPrintable (rest), qPrintable (seen.join (", ")));
       else {
         QStringList later = steps;
         /* the item may open a modal dialog: run the rest of the script from inside it */
@@ -326,6 +334,12 @@ static void run_steps (QStringList steps)
           printf ("%*s%s %s%s%s %dx%d+%d+%d%s%s\n", depth * 2, "", w->metaObject ()->className (), g ? G_OBJECT_TYPE_NAME (g) : "",
                   text.isEmpty () ? "" : " ", qPrintable (text), w->width (), w->height (), w->x (), w->y (), qPrintable (hints),
                   QApplication::focusWidget () == w ? " [focus]" : !w->isVisible () ? " [hidden]" : "");
+          if (auto *tb = qobject_cast<QTabBar *> (w))   /* its tabs: where Qt laid them out */
+            for (int i = 0; i < tb->count (); i++) {
+              QRect r = tb->tabRect (i);
+              printf ("%*s  tab %d %dx%d+%d+%d%s%s\n", depth * 2, "", i, r.width (), r.height (), r.x (), r.y (),
+                      tb->isTabVisible (i) ? "" : " [hidden]", i == tb->currentIndex () ? " [current]" : "");
+            }
           if (w->autoFillBackground ()) printf ("%*s  (fills %s%s)\n", depth * 2, "", qPrintable (w->palette ().color (w->backgroundRole ()).name ()),
                                                 w->isEnabled () ? "" : ", disabled");
           for (QObject *c : w->children ()) if (auto *cw = qobject_cast<QWidget *> (c); cw && !cw->isWindow ()) dump (cw, depth + 1);
